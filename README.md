@@ -146,7 +146,9 @@ vim ~/.easybot/.env
 cargo run -- --debug
 ```
 
-> 💡 **无需手动编辑 gateway.yaml** — 在 `.env` 中设置令牌即可自动启用对应平台适配器。
+> 💡 **bot 定义在 `bots.yaml`**（v0.0.48 起）：管理后台「Bots」页可直接增删改并立即生效；
+> `.env` 只放**密钥**，`bots.yaml` 用 `${VAR}` 引用（不再"设了变量就自动启用"）。
+> 升级旧部署：`easybot bots import` → 删除 `gateway.yaml` 的 `adapters:` → 重启。
 
 生产模式会拒绝弱管理密码、未确认的反向代理部署、伪应用 TLS、开发 CORS、关闭限流、原始 payload 透传和非 HTTPS Webhook。EasyBot 当前监听器仅支持 HTTP，必须置于可信 TLS 反向代理后的私网。完整上线要求见[商用上线门禁](docs/05%20commercial-readiness.md)。
 
@@ -160,7 +162,7 @@ cargo run -- --debug
 # 拉取镜像
 docker pull ghcr.io/easyindie/easybot:latest
 
-# 运行（通过环境变量传入令牌，自动启用对应适配器；未设令牌的平台自动跳过）
+# 运行（首启按检测到的令牌自动生成 bots.yaml；之后用 Bots 页或 easybot bots add 管理）
 docker run -d --name easybot \
   -p 127.0.0.1:8080:8080 \
   -v easybot-data:/var/lib/easybot \
@@ -184,7 +186,7 @@ curl http://127.0.0.1:8080/api/v1/live
 ### Docker Compose 部署（使用已发布镜像）
 
 ```bash
-# 复制环境变量模板并填入令牌（适配器按已设令牌自动启用）
+# 复制环境变量模板并填入令牌（密钥）；bot 定义在 bots.yaml
 cp .env.example .env && vim .env
 
 # 一键启动（基于已发布镜像，无需构建）
@@ -200,7 +202,7 @@ curl http://127.0.0.1:8080/api/v1/live
 # 构建镜像
 docker build -t easybot .
 
-# 运行（通过环境变量传入令牌，自动启用对应适配器）
+# 运行（首启自动生成 bots.yaml；推荐用 `easybot bots add` 或 Bots 页管理 bot）
 docker run -p 127.0.0.1:8080:8080 \
   -e EASYBOT_ALLOW_PLAINTEXT=true \
   -e TELEGRAM_BOT_TOKEN="your_token_here" \
@@ -270,7 +272,7 @@ logging:
 ```
 
 ```bash
-# .env — 唯一需要编辑的文件，设置令牌即自动启用对应平台
+# .env — 只放密钥；bot 定义在 bots.yaml（${VAR} 引用）
 TELEGRAM_BOT_TOKEN=123456:ABC-DEF...
 DISCORD_BOT_TOKEN=your_token
 FEISHU_APP_ID=cli_xxx

@@ -66,7 +66,9 @@ QQ_CLIENT_SECRET=your_qq_client_secret
 EASYBOT_ADMIN_PASSWORD=replace-with-a-long-random-password
 ```
 
-设置令牌后对应适配器自动启用，无需在 gateway.yaml 中声明。
+令牌写在 `.env`（密钥），bot 定义在 `%APPDATA%\easybot\bots.yaml`：
+首启会按已检测到的令牌自动生成一次；之后请在管理后台「Bots」页或
+`easybot bots add --id <ID> --platform <P> --token-env <VAR>` 管理。
 
 ## 4. 控制适配器（gateway.local.yaml）
 

@@ -1,8 +1,11 @@
 # 进程外插件架构 — 任务清单（供经济模型执行）
 
-> 依据 `docs/other/rfc-out-of-process-plugins.md` 拆解。每个任务尽量小、自包含、可独立验收。
+> **归档（Archive）**：本文是已完成使命的历史记录，**不再维护**，也不代表当前实现。
+> 现状请以代码与 `docs/` 顶层正式文档为准；索引见 `docs/other/archive/README.md`。
+
+> 依据 `docs/other/archive/rfc-out-of-process-plugins.md` 拆解。每个任务尽量小、自包含、可独立验收。
 > 执行模型请**逐任务执行并验证**，不要一次做完再测；**不要 git commit**（除非用户明确要求）。
-> 证据与 PoC 见 `docs/other/plugin-out-of-process-poc.md`。
+> 证据与 PoC 见 `docs/other/archive/plugin-out-of-process-poc.md`。
 
 ## 执行状态（更新 2026-10-03）
 
@@ -29,7 +32,7 @@
 - `crates/easybot-core/src/plugin/ipc.rs` + `loader.rs`（进程外）；`manifest.rs` 增 `command/protocol/runtime`
 - `crates/easybot-core/tests/ipc_adapter.rs`（6 端到端测试）
 - `crates/easybot-plugin-sdk/src/runner.rs` + `run_plugin!`；`testing.rs` 的 `ProcessPluginTestHost`
-- `.github/workflows/plugin-publish.yml`（产物改 bin）；`docs/other/plugin-cdylib-to-process-migration.md`
+- `.github/workflows/plugin-publish.yml`（产物改 bin）；`docs/other/archive/plugin-cdylib-to-process-migration.md`
 - `plugin/loader.rs` 已改为进程外（dlopen/FFI/`declare_plugin!`/`mock-adapter` 全部移除）
 
 ---

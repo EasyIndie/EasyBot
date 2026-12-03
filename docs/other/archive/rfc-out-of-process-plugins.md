@@ -1,7 +1,10 @@
 # RFC-0001：统一进程外插件架构
 
+> **归档（Archive）**：本文是已完成使命的历史记录，**不再维护**，也不代表当前实现。
+> 现状请以代码与 `docs/` 顶层正式文档为准；索引见 `docs/other/archive/README.md`。
+
 > 状态：**Draft（待评审）** ｜ 2026-10-03
-> 前置证据与 PoC：`docs/other/plugin-out-of-process-poc.md`
+> 前置证据与 PoC：`docs/other/archive/plugin-out-of-process-poc.md`
 > 适用范围：全平台（Linux / macOS / Windows），P6 插件市场
 
 ---

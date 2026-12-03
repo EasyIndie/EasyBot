@@ -1,5 +1,8 @@
 # GHCR 保留策略：正式 release 包 + main 最新镜像 — 方案
 
+> **归档（Archive）**：本文是已完成使命的历史记录，**不再维护**，也不代表当前实现。
+> 现状请以代码与 `docs/` 顶层正式文档为准；索引见 `docs/other/archive/README.md`。
+
 状态：**已批准 · 实现完成**（`scripts/ghcr-reconcile.py` 已实测；M1/M2 工作流未提交）。日期 2026-09-05。
 需求：**保留**正式 release 包（全部）+ main 分支最新镜像；**不保留**历史 dev（sha7）/孤儿/幽灵条目；**要求**列表不随 CI 复涨。
 

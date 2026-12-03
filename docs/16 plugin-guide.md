@@ -268,22 +268,58 @@ if let Some(bus) = &self.event_bus {
 
 `name` / `sdk_version` 必须正确（见上文清单表）。
 
-### 宿主侧（gateway.yaml）
+### 宿主侧（bots.yaml）
 
-插件注册后就是一个普通适配器，凭据/参数放 `adapters:` 段：
+插件注册后就是一个普通 transport 类型，bot 实例在 **`bots.yaml`** 里声明
+（自 v0.0.48 起 `gateway.yaml` 的 `adapters:` 段已取消，出现即拒绝启动）：
 
 ```yaml
-adapters:
-  my-adapter:
+# bots.yaml
+bots:
+  - id: my-adapter                 # 路由身份（会话 key / target 前缀）
+    platform: my-adapter           # transport 类型（= 插件 platform_name）
     enabled: true
-    token: "${MY_PLATFORM_TOKEN}"    # 从 .env 或环境变量读取
+    token: "${MY_PLATFORM_TOKEN}"  # 从 .env 或环境变量读取
     base_url: "https://api.example.com"
+    dataDir: bots/my-adapter       # 可省略，缺省 bots/<id>
     extra: {}
 ```
 
-`AdapterConfig` 字段：`enabled: Option<bool>`、`token`、`api_key`、`base_url`（自定义 API 基础 URL，测试/代理用）、`extra: serde_json::Value`。**凭据字段 Debug 已脱敏**（`***REDACTED***`）。
+也可以完全通过管理后台「Bots」页 / `POST /api/v1/bots` 创建，**立即生效**。
+
+`AdapterConfig` 字段：`enabled: Option<bool>`、`token`、`api_key`、`base_url`、`extra: serde_json::Value`（`dataDir` / 实例身份不进 `AdapterConfig`，见下节）。**凭据字段 Debug 已脱敏**。
 
 凭据优先级：`export` / Docker `environment:` > `.env` 文件（`~/.easybot/.env`，chmod 600）。
+
+### 多实例（同一个插件跑多个 bot）
+
+同一个平台类型可以声明**多个 bot 实例**（例如两个不同租户的 token）。
+宿主的行为：
+
+- 每个实例 **spawn 一个独立插件进程**（崩溃隔离、独立资源上限）；
+- `AdapterManager` 在 `init` 前调用 `set_instance()`，把实例身份注入子进程：
+  环境变量 `EASYBOT_PLUGIN_INSTANCE_ID` / `EASYBOT_PLUGIN_DATA_DIR`，
+  并通过 `init` 参数的 `instance: { id, platform, data_dir }` 一并下发；
+- `data_dir` 缺省为 `{配置目录}/bots/{id}`，由宿主创建。
+
+**插件作者必须做的事**：把**任何自有持久化状态**（凭据、游标、缓存文件）放到
+`data_dir`（或至少用 `instance_id` 作为命名空间前缀），否则同一插件类型的两个
+实例会互相覆盖。SDK 提供两个便捷函数：
+
+```rust
+// 本进程所属 bot 实例的 id（单实例部署下等于平台名）
+let id = easybot_plugin_sdk::instance_id().unwrap_or_else(|| "default".into());
+// 实例专属可写目录（宿主已解析为绝对路径）
+let dir = easybot_plugin_sdk::data_dir().unwrap_or_else(std::env::temp_dir);
+
+let state_file = dir.join("cursor.txt");
+```
+
+**向后兼容**：`instance` 是协议 v1 的**可选新增字段**，旧插件会忽略它（退化为
+单实例行为），因此 `PROTOCOL_VERSION` 不变。
+
+> 内置适配器同样遵循该约定（例如微信把凭据/游标写在实例目录下），
+> 这是"同平台多机器人不串扰"的基础。
 
 ### 插件市场段（gateway.yaml `plugins:`）
 

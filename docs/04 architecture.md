@@ -714,8 +714,12 @@ interface AdapterManager {
 }
 ```
 
-- 自动检测凭据环境变量启用适配器（`enabled: None` = auto，`Some(false)` = 强制关闭，`Some(true)` = 强制启用）
-- **被跳过的平台不进入健康监控**：`AdapterManager` 用两个 map 区分「配置里声明的平台」（`declared_configs`，含 `enabled: false`，仅供 `plugin enable` 热启用读取）与「真正启动过的平台」（`configs`，健康监控/重连的唯一来源，仅由 `start()` 写入、`stop()` 移除）。因此 `enabled: false` 或凭据缺失而被跳过的平台不会被当作「有配置、无实例」重新拉起。
+- **不做凭据环境变量自动检测**（RFC-0002 D2）：适配器是否启动完全由 `bots.yaml` 的实例条目决定
+  （`enabled: false` 表示该 bot 暂不启动）。环境变量只提供密钥（`${VAR}` 引用 / `tokenFile`）。
+- **未启动的实例不进入健康监控**：`AdapterManager` 的 `adapters` / `statuses` / `configs` 三张 map
+  都以 `bot_id` 为键，仅由 `start()` 写入、`stop()` 移除。因此 `enabled: false` 的 bot 不会被健康
+  监测器当作「有配置、无实例」重新拉起；`plugin enable` 直接从 `bots.yaml` 读取该类型下所有
+  enabled 实例（不再有 `declared_configs` 反推）。
 - 健康监控每 30 秒检查所有适配器心跳（120s 过期阈值 → Degraded）
 - **分级响应**：传输重试 `retry_transport()`（不鉴权，5 次/30s）→ 完整重连 `reconnect_adapter()`（含鉴权，指数退避 5s→300s）→ 慢重试（20 次后 30min 间隔）
 - **错误分类**（结构化优先）：`AuthFailed/Unauthorized/Forbidden` → 永久（立即 Failed）；`Transient/RequestTimeout/RateLimited` → 瞬态（分级重试）。启发式兜底且网络信号优先——网络层失败（如 `"QQ auth failed: ... connection timed out"`）判瞬态，凭据被拒才判永久。适配器网络层错误用 `GatewayError::Transient` 标记，connect 失败用 `ConnectResult::failed(_, kind)` 透传分类。
@@ -776,7 +780,7 @@ EasyBot 启动
 6. 首次创建适配器时 spawn 插件进程：handshake（校验 PROTOCOL_VERSION）→ init → connect
     │
     ▼
-8. 自动检测凭据，若存在则启动适配器
+7. `bots.yaml` 里该类型下 enabled 的实例逐个启动（无凭据或 `enabled: false` 则跳过）
 ```
 
 生产模式（`--production` / `EASYBOT_ENV=production`）在启动时**扫描签名**：存在未签名插件且未设 `plugins.allowUntrusted` → 拒绝启动。

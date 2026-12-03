@@ -200,7 +200,7 @@ EasyBot 在入站事件中统一输出 `sender.role`（取值 `Owner`/`Admin`/`M
 
 1. 管理后台：创建 API Key，勾选 `MessagesSend / WebSocketConnect`，授权
    `admin_group` 与 `admin_dm` 两个会话；
-2. 启动 EasyBot 与各平台适配器（设置令牌 → 自动启用）；
+2. 启动 EasyBot 与各平台 bot（`.env` 放令牌 + `bots.yaml` 声明实例；首启可按令牌自动生成一次）；
 3. 启动 Minecraft 服务器加载 OrzMC，`config/easybot.yml` 填 §3/§4 的值；
 4. 群内发 `$h` → 收到帮助菜单；发 `$w 玩家名` → 收到白名单状态回复（一问一答链路）；
 5. 触发一条服务器事件（如玩家上线）→ 群收到通知（PUBLIC 下行链路）；

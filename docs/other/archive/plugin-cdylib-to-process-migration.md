@@ -1,5 +1,8 @@
 # cdylib → 进程外插件 迁移指引
 
+> **归档（Archive）**：本文是已完成使命的历史记录，**不再维护**，也不代表当前实现。
+> 现状请以代码与 `docs/` 顶层正式文档为准；索引见 `docs/other/archive/README.md`。
+
 > 适用：把旧的 **cdylib（`dlopen` 动态库）插件**迁移为**进程外插件**（独立可执行文件 + stdio JSON 协议）。
 > 面向插件作者（含官方样例仓库 [`EasyIndie/easybot-hello-adapter`](https://github.com/EasyIndie/easybot-hello-adapter)）。
 
@@ -106,8 +109,8 @@ macOS 的 `MACOSX_DEPLOYMENT_TARGET` 需 ≤ 宿主。进程外模式下**不再
 
 ## 参考
 
-- 架构与决策：`docs/other/rfc-out-of-process-plugins.md`
-- 任务清单：`docs/other/plugin-oop-tasks.md`
+- 架构与决策：`docs/other/archive/rfc-out-of-process-plugins.md`
+- 任务清单：`docs/other/archive/plugin-oop-tasks.md`
 - 协议定义：`crates/easybot-plugin-protocol/`
 - 宿主侧实现：`crates/easybot-core/src/plugin/{ipc.rs,loader.rs}`
 - 官方教学样例（含插件开发指南）：<https://github.com/EasyIndie/easybot-hello-adapter>

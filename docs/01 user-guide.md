@@ -275,24 +275,48 @@ vim ~/.easybot/.env
 └── manage-service.ps1          # 服务管理脚本（Windows）
 ```
 
-### 4.2 配置流程
+### 4.2 配置流程（bot 定义在 `bots.yaml`）
 
 ```
-easybot --init  ──→  编辑 .env  ──→  easybot --debug
-                    （填入令牌）
+easybot --init  ──→  管理后台「Bots」页新建 bot  ──→  自动连接
+                 └─ 或编辑 bots.yaml（等价，唯一真值）
+                 └─ .env 只放密钥，bots.yaml 用 ${VAR} 引用
 ```
 
-系统自动检测已设置令牌的平台，自动启用对应适配器。
+**机器人（bot）的唯一真值是 `{配置目录}/bots.yaml`**：
 
-**启用规则**（`adapters.<platform>.enabled`）：
+```yaml
+version: 1
+bots:
+  - id: telegram                 # 路由身份：会话 key / target 前缀 / 授权粒度
+    platform: telegram           # transport 类型
+    enabled: true
+    token: ${TELEGRAM_BOT_TOKEN}
+    dataDir: bots/telegram       # 可省略，缺省 bots/<id>
+  - id: telegram-work            # 同平台第二个机器人
+    platform: telegram
+    token: ${TELEGRAM_WORK_TOKEN}
+```
 
-| 值 | 含义 |
+| 规则 | 说明 |
 |---|---|
-| 缺省（`None`） | 自动：凭据环境变量齐全则启用；无凭据的平台（如个人微信）不启用 |
-| `true` | 强制启用（即使凭据未就绪） |
-| `false` | 强制关闭：启动时跳过，**健康监控也不会把它重新拉起**（不会被当作「有配置、无实例」重连） |
+| 同名平台可以多实例 | 每个 `id` 一个实例；会话、消息、授权、指标都按 `id` 隔离 |
+| **没有**凭据环境变量自动检测 | 只设 `TELEGRAM_BOT_TOKEN` 不会启动任何 bot，必须在 `bots.yaml` 声明（自 v0.0.48 起） |
+| `gateway.yaml` 里出现 `adapters:` | **启动失败**并提示迁移（避免两套真值漂移） |
+| `enabled: false` | 保留定义但不启动；健康监控不会把它拉起 |
+| 凭据 | 建议用 `${VAR}` 引用，`.env` 只放密钥；文件权限必须 `0600` |
+| 热生效 | 管理后台「Bots」页 / `POST /api/v1/bots` 的增删改**立即生效**，无需重启 |
 
-> 个人微信无凭据（扫码登录），自 v0.0.44 起**默认关闭**，需显式 `adapters.wechat.enabled: true` 才会启动。
+**从旧版本升级（v0.0.47 及更早）**：
+
+```bash
+easybot bots import        # 把旧 adapters: 段 + 已设置的凭据环境变量迁移为 bots.yaml
+easybot bots list          # 确认结果（凭据只显示「已配置」）
+```
+
+然后删除 `gateway.yaml` 中的 `adapters:` 段并重启。迁移只写入 `${VAR}` 引用，不会把密钥写进文件。
+
+> 个人微信无凭据（扫码登录），需在 `bots.yaml` 显式声明 `platform: wechat` 的 bot。
 
 ### 4.3 环境变量（.env）
 
@@ -311,7 +335,10 @@ FEISHU_APP_SECRET=xxxxxxxxxxxxxxxxxxxxxxxx
 QQ_APP_ID=your_app_id
 QQ_CLIENT_SECRET=your_client_secret
 
-# 微信 — 扫码登录，无需环境变量（需在 gateway.yaml 写 adapters.wechat.enabled: true）
+# 微信 — 扫码登录，无需环境变量（在 bots.yaml 声明 platform: wechat 的 bot 即可）
+
+# 第二个 Telegram bot（多实例）
+# TELEGRAM_WORK_TOKEN=987654:XYZ
 ```
 
 **优先级：** Shell export / Docker `environment:` > `.env` 文件 > `gateway.yaml` 默认值
@@ -397,22 +424,54 @@ plugins:
 # 覆盖基础配置，无需修改 gateway.yaml
 server:
   host: "0.0.0.0"
-
-adapters:
-  telegram:
-    apiUrl: "https://api.telegram.org"  # 自定义 Telegram API 地址
-  qq:
-    sandbox: true                        # QQ 沙箱模式
+logging:
+  level: "debug"
 ```
 
-### 4.6 配置优先级
+> bot（含自定义 API 地址、沙箱、多实例）**不在这里配置** —— 见 §4.2 与 `bots.yaml`。
+
+
+### 4.6 运维命令速查
+
+```bash
+# 体检（离线）：配置/权限/bots.yaml/平台注册/凭据/存储版本/端口/ulimit/管理密码
+easybot doctor                # 有 error 时退出码非 0
+easybot doctor --json         # CI 可解析
+
+# bot 管理（离线写 bots.yaml；--hot 走管理 API 立即生效）
+easybot bots list
+easybot bots add --id telegram-work --platform telegram --token-env TELEGRAM_WORK_TOKEN
+easybot bots set telegram-work --disable
+easybot bots rm telegram-work --yes
+easybot bots add --id ops --platform telegram --token-env T --hot --api-key eb_xxx
+
+# 凭据与状态
+easybot api-key create --name ci --permissions messages:send,adaptersread --expires 30d
+easybot status --api-key eb_xxx          # 运行中实例一览（/health + /bots）
+easybot status --api-key eb_xxx --json
+
+# 备份（数据库 + 配置；配置包不含密钥）
+scripts/easybot-backup.sh backup sqlite ~/.easybot/data/gateway.db ./backup \
+    --include-config ~/.easybot
+scripts/easybot-backup.sh restore-config ./backup/easybot-config-<ts>.tar.gz ~/.easybot
+```
+
+> `bots.yaml` 的 `tokenFile:` 支持从文件读凭据（Docker secrets / K8s secret）：
+> ```yaml
+> bots:
+>   - id: telegram
+>     platform: telegram
+>     tokenFile: /run/secrets/telegram-token   # 必须 0600 普通文件
+> ```
+
+### 4.7 配置优先级
 
 ```
 CLI 参数 (--dir) → 环境变量 (EASYBOT_HOME) → gateway.local.yaml → gateway.yaml
 → ${VAR_NAME} 替换 → .env 文件 → 代码内建默认值
 ```
 
-### 4.7 日志与磁盘占用
+### 4.8 日志与磁盘占用
 
 日志的两条独立“阀门”：**应用写多大**（`logging.*`）与**容器 JSON 日志留多久**（Docker `log-opts`）。长期 24×7 运行时两者都要设，否则可能把盘写满（写满后表现为重启或写 SQLite 时才失败，很难第一时间关联到日志）。
 
@@ -484,7 +543,7 @@ logging:
 的 `request completed` 只在 **debug** 级别输出；业务请求仍是 info。需要排障时用
 `easybot --debug` 或 `RUST_LOG=easybot_api=debug` 打开。
 
-### 4.8 媒体 URL 与出站访问
+### 4.9 媒体 URL 与出站访问
 
 发送媒体（`POST /api/v1/messages/send` 的 `media.url`）时，网关会**代你下载**该 URL 再上传到平台。
 这条出站请求受三重约束（实现：`easybot_adapter_kit::media`）：
@@ -503,7 +562,7 @@ EASYBOT_ALLOW_PRIVATE_MEDIA_URLS=1
 
 > 这是需要**主动做出的决定**，不会被任何默认配置悄悄打开。放行后请自行保证该内网地址不暴露管理面。
 
-### 4.9 配置变更
+### 4.10 配置变更
 
 运行组件使用启动时的一致配置快照。修改配置文件后，通过受审阅的滚动重启应用；`PUT /api/v1/config` 会返回 409 并留下审计记录，防止部分组件更新、部分组件仍使用旧值。生产环境先在预生产运行 readiness、消息和回滚检查，再逐实例替换。
 
@@ -583,15 +642,17 @@ QQ_CLIENT_SECRET=your_secret
 
 基于 [iLink Bot API v2](https://github.com/Tencent/openclaw-weixin)（官方 OpenClaw 平台）实现，**无需环境变量**，启动后扫码登录。协议版本 `channel_version: "2.2.0"`。
 
-个人微信无凭据要求，自 v0.0.44 起是 **opt-in**：仅在配置里显式开启才会启动（否则启动日志为
-`Skipping adapter 'wechat' (个人微信) — no credentials; requires explicit enabled: true`）。
+个人微信无凭据要求，因此必须**显式声明**才会启动（在 `bots.yaml` 里加一条即可）：
 
 ```yaml
-# gateway.yaml 或 gateway.local.yaml
-adapters:
-  wechat:
-    enabled: true      # 开启个人微信（扫码登录）
+# bots.yaml
+bots:
+  - id: wechat
+    platform: wechat
+    enabled: true        # 扫码登录
 ```
+
+也可以在管理后台「Bots」页点「➕ 新建 bot」→ 平台选「微信」→ 保存，效果相同。
 
 ```bash
 # 查看日志中的扫码信息
@@ -599,7 +660,9 @@ easybot --debug
 # [INFO] easybot_adapter_wechat::adapter 个人微信适配器启动，请扫描屏幕二维码登录
 ```
 
-想要关闭时写 `enabled: false` 即可（启动时跳过，且健康监控不会把它重新拉起）。
+想要临时停用：管理后台「停止」按钮，或 `enabled: false`（启动时跳过，健康监控也不会拉起）。
+凭据与长轮询游标保存在该 bot 的 `dataDir`（缺省 `bots/wechat/`）下，
+**同一平台两个微信实例互不覆盖**。
 
 **发送消息：** `target: "wechat:{wxid}"`
 

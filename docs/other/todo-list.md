@@ -15,6 +15,36 @@
 | **P5 Plugin System** | 100% ✅ | Plugin SDK、动态加载、开发者文档 |
 | **P6 Plugin Market** | 100% ✅ | GitHub Releases 分发、ed25519 签名、多注册表 Taps、信任语义、脚手架/DX、plugin-publish.yml |
 
+### 待评审 RFC
+
+| RFC | 状态 | 说明 |
+|-----|------|------|
+| [`rfc-0002-multi-bot-instances.md`](rfc-0002-multi-bot-instances.md) | 已冻结 · 阶段 1 进行中 | 同平台多机器人（`platform` = transport 类型，`bot_id` = 路由身份）。D1–D6 已定；M1 内置适配器多 bot + 页面 CRUD（含 EventBus 解耦、并发重连、内存上限），M2 插件多实例 + 文档 |
+
+#### 阶段 1 进度（RFC-0002）
+
+- [x] `bots.yaml` 配置层：类型/校验/原子写(0600)/脱敏/`${VAR}` 引用/旧配置导入（`core/src/config/bots.rs`，14 项单测）
+- [x] `EasyBotPaths::{bots_file,bots_dir}` + 目录树提示
+- [x] `resolve_env_vars_with` 可注入解析器（测试无 `set_var`）
+- [x] 删除环境变量自动检测（`credential_env_vars` / `auto_enable_without_credentials` / `inject_credentials` 全部移除；`start_all` 改为遍历 `bots.yaml`）
+- [x] `PlatformAdapter::set_instance` + `AdapterInstance`；manager 全部 map rekey 到 `bot_id`（含 `cursor_states`，修掉两 Telegram bot 共享 offset）
+- [x] `easybot bots import | list | path` CLI + 启动拒绝门槛（`adapters:` 残留 / 缺 `bots.yaml` 且有旧凭据环境变量）
+- [x] 事件带 `bot_id`（`InboundMessage` / `SessionSource` / session bridge / 5 个适配器 / 状态摘要）；事件载荷同时给 `platform`（类型）与 `botId`
+- [x] 微信凭据/游标/context_tokens 参数化为实例级数据目录，**删除 `CONFIG_ROOT_OVERRIDE`**（D4）
+- [x] 全仓 `cargo test --workspace --features "default,plugin-system"` 通过 + clippy `-D warnings` 干净
+- [x] 阶段 2：存储 v5 —— `sessions`/`messages`/`outbound_deliveries`/`target_grants` 增 `bot_id`（逐表容错 + 回填 + 索引）、SQLite/PG 查询改造、`target_grants` 唯一键改 `(subject, bot_id, chat_id)`、迁移演练脚本 `scripts/migrate-bots-drill.sh`（v4→v5→回滚 全绿）
+- [x] D3 落地：`create_target_grant` 拒绝 `bot_id='*'`；`target_authorized` 仅精确匹配 bot；启动时 `expand_wildcard_target_grants` 把存量通配行展开为每 bot 一行（含审计）
+- [x] 阶段 3：`conformance` 新增 `instance_identity` 契约断言（set_instance 后 status_summary.bot_id 必须一致且不含 `:`）
+- [x] 阶段 4a：EventBus 容量 256→1024；`MessagePersister` 拆为「订阅（广播→有界队列 4096，永不阻塞）」+「写入（攒批重试）」，队列满按 D6 丢弃并计数；新增指标 `persister_queue_depth` / `persister_dropped_total`；1000 条突发基准测试（不丢、全落库）
+- [x] 阶段 4b：健康监控**有界并发**重连（`buffer_unordered(8)`；`AppState`/健康监控不再串行 O(N)），新增 `reconnect_inflight` 指标 + 「多 bot 同轮全部推进」回归测试
+- [x] 阶段 4c：`storage.maxSessions` 内存会话上限（最旧优先淘汰，DB 行保留）+ 3 项单测（含「淘汰不删库」）
+- [x] 阶段 5：`/bots` CRUD 热生效（`BotAdmin`：原子写 + 启动失败回滚 + Mutex 串行化）、`/adapters` 与 `/bots` 分页（limit/offset/total，D5）、`?bot=` 过滤（messages）、WS/事件带 `botId`、metrics 增 `bot` label、webhook `bots:` 过滤、OpenAPI 注册 + 快照、权限复用 AdaptersRead/AdaptersManage
+- [x] 阶段 6：Admin「Bots」页（列表/分页/新建/编辑/删除/启停、凭据密码框只写不回显、平台下拉自动取已注册类型、错误内联提示）+ adapters 页展示 bot_id + sessions 页 Bot 列 + messages `?bot=` 过滤；前端 ESLint + vitest 覆盖（`renderBotsTable` XSS 转义等）
+- [x] 阶段 7：插件多实例（每 bot 一进程；`InitParams.instance` + `EASYBOT_PLUGIN_INSTANCE_ID`/`EASYBOT_PLUGIN_DATA_DIR`；SDK `instance_id()`/`data_dir()`；`plugin enable` 启动该类型全部 enabled bot + 失败回滚；工厂不再 init）
+- [x] 代码与配置瘦身：删除配置热重载死代码（`ConfigManager` 5 个方法 + watcher）、`RateLimiter::start_cleanup`、`rollback_to_pg`、`sqlite::persist_*_message`、`Heartbeat::is_fresh`、`SessionMutation` 两个 builder、`UpdateChecker::precheck_result`、前端 `cachedApi`；修复 `PluginLoader.home` 从未注入（插件子进程缺 `EASYBOT_HOME`）与 catalog schemaVersion 常量未参与校验；清理 `[workspace.package]` 无效字段 + 未用依赖（`cargo check` 告警 0）
+- [x] 运维体验收口（P0/P1/P2）：首启 `bots.yaml` 自动生成、`easybot bots add/set/rm`、`easybot doctor`、`easybot status`、`easybot api-key create`、`bots.yaml` 的 `tokenFile`、备份含配置（`--include-config` / `restore-config`）、`--init` 交互引导、Bots 页复制/批量导入/凭据提示、`check-update` 迁移提示、systemd 注入 `EASYBOT_HOME`、6 处文档对齐
+- [x] 阶段 8：文档收口（`docs/01` 用户指南 §4.2/§4.5/§5.5、`docs/16` 插件指南「多实例」、`CLAUDE.md`、`gateway.yaml`、CHANGELOG、RFC 状态→Implemented + 实施差异表）
+
 ---
 
 ## 已完成项 (当前开发)

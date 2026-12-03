@@ -1,7 +1,113 @@
 ## [Unreleased]
 
+## [0.0.48] - 2026-12-03
+
+### Added
+
+- **同平台多机器人（bot 实例）—— RFC-0002**：`platform` 表示 transport 类型，
+  新的 `bot_id` 表示路由身份（会话 key 首段 / target 前缀 / 授权粒度 / 指标 label /
+  实例数据目录）。默认 bot 的 `bot_id == platform`，单 bot 部署零 key 迁移。
+  - **`bots.yaml` 是 bot 的唯一真值**（`{配置目录}/bots.yaml`，权限 0600）：
+    ```yaml
+    version: 1
+    bots:
+      - { id: telegram,      platform: telegram, token: "${TELEGRAM_BOT_TOKEN}" }
+      - { id: telegram-work, platform: telegram, token: "${TELEGRAM_WORK_TOKEN}" }
+    ```
+  - **管理后台新增「Bots」页**：列表/分页、新建/编辑/删除/启停，
+    **即建即用**（写入 `bots.yaml` 并立即连接，启动失败自动回滚），凭据只写不回显。
+  - **REST**：`GET/POST /api/v1/bots`、`PATCH/DELETE /api/v1/bots/{id}`、
+    `POST /api/v1/bots/{id}/{start|stop}`；`GET /adapters` 与 `GET /bots` 支持
+    `limit`/`offset`/`total` 分页；`GET /messages` 新增 `?bot=` 过滤。
+  - **CLI**：`easybot bots import | list | path`（从旧 `adapters:` 段与凭据环境变量
+    迁移，只写 `${VAR}` 引用，不落盘密钥）。
+  - **指标**：`messages_inbound_total` / `messages_outbound_total` / `adapter_status`
+    新增 `bot` label；新增 `persister_queue_depth`、`persister_dropped_total`、
+    `reconnect_inflight`。
+  - **webhook**：新增 `bots:` 过滤（与 `platforms:` 并存）。
+  - **插件多实例**：同一插件可执行文件按 bot 实例 spawn 多进程；
+    `InitParams.instance` + 环境变量 `EASYBOT_PLUGIN_INSTANCE_ID` /
+    `EASYBOT_PLUGIN_DATA_DIR`（协议 v1 可选字段，旧插件忽略即可）；
+    SDK 新增 `instance_id()` / `data_dir()` 便捷函数。`plugin enable` 现在会启动
+    该插件类型下**所有 enabled 的 bot**。
+- **部署与运维体验（RFC-0002 收尾）**：
+  - **首启自动生成 bot 定义**：容器/裸机首启若检测到凭据环境变量但没有 `bots.yaml`，
+    会**一次性**生成（`${VAR}` 引用），不再"拒绝启动"；`EASYBOT_BOOTSTRAP_BOTS=0` 可关闭。
+  - **`easybot bots add | set | rm`**：离线增删改 bot（容器内 `docker exec` 可用）；
+    加 `--hot` 走管理 API 立即生效（`--api-key` / `EASYBOT_API_KEY`）。
+    `bots list` 现在展示凭据**来源**（`${VAR}` / `file:路径` / `*** (literal)`），不回显密钥。
+  - **`easybot doctor`**：一次性体检（配置/权限/`bots.yaml` 校验/平台是否注册/凭据缺失/
+    `dataDir` 可写/存储与 schema 版本/端口占用/`ulimit -n`/管理密码/旧 `adapters:` 残留），
+    给出修复建议；`--json` 供 CI，有错误时退出码非 0。
+  - **`easybot status`**：读取运行中实例（`/health` + `/bots`），表格或 `--json`。
+  - **`easybot api-key create`**：离线创建 API Key（明文只打印一次），支持
+    `--permissions messages:send,adaptersread`、`--expires 30d`、`--requests-per-minute`。
+  - **`bots.yaml` 支持 `tokenFile:`**：从文件读取凭据（Docker secrets / K8s secret），
+    校验普通文件 + 0600 + ≤64 KiB；`bots.yaml` 里出现字面量 token 时启动会给出提示。
+  - **备份包含配置**：`scripts/easybot-backup.sh backup … --include-config <CONFIG_DIR>`
+    额外打包 `bots.yaml`(0600)/`gateway*.yaml`/`plugins/.trust`/`certs/`（**不含**密钥），
+    并新增 `restore-config` 子命令；恢复后提示需重新注入凭据。
+  - **`easybot --init` 交互引导**（TTY）：直接选平台 + 粘凭据 → 写 `.env`(0600) +
+    `bots.yaml`（`${VAR}` 引用）；非交互环境保持静默。
+  - **管理后台 Bots 页**：新增「复制 bot」「批量导入（粘贴 YAML）」和
+    「已注册平台但没有实例」的引导卡片。
+  - **`easybot check-update`** 现在会提示 `bots.yaml` 迁移需求，并建议升级后跑 `easybot doctor`。
+  - systemd 单元注入 `EASYBOT_HOME`（与 macOS plist 对齐），避免自定义 `--dir` 安装读写错目录。
+- **代码与配置瘦身（死代码/无用配置清理）**：
+  - 删除从未被调用的实现：`ConfigManager` 的整套配置热重载（`with_path` / `swap` /
+    `check_for_changes` / `start_config_watcher` / 文件 mtime 字段，配置变更早已是
+    「审阅后重启」，`PUT /config` 返回 409）、`RateLimiter::start_cleanup`（实际生效的是
+    `start_shared_cleanup`）、`SlidingWindow::new`（改 `#[cfg(test)]`）、
+    `rollback_to_pg`（PG 侧只做前向迁移）、`sqlite::persist_*_message`、
+    `Heartbeat::is_fresh`、`SessionMutation::with_reset_policy` / `with_metadata`、
+    `UpdateChecker::precheck_result`、前端 `cachedApi` / `requestCache`、
+    `GitHubClient` 中只写不读的 `token` 字段。
+  - **接线修复**（字段存在但从未生效）：`PluginLoader.home` 恒为 `None`，导致插件子进程
+    从未收到 `EASYBOT_HOME` —— 现由 `plugins_dir.parent()` 推导后注入；
+    `CATALOG_SCHEMA_VERSION` / `PLUGIN_META_SCHEMA_VERSION` 现在真正参与校验
+    （目录/元数据 schemaVersion 过新 → 明确报错或跳过该 Release，不静默按旧语义解析）。
+  - 配置清理：`[workspace.package]` 移除从未被继承的 `description` / `documentation` /
+    `readme` / `authors`（Cargo 会逐条告警），并让所有成员继承 `rust-version`（MSRV 真正生效）；
+    移除未使用依赖（QQ 的 `fixtures` dev-dep、`tests/integration` 的 `easybot-plugin-sdk`、
+    `example-slack-plugin` 的 `serde` / `tokio`），`tests/e2e` 的适配器/wiremock/fixtures
+    移到 `dev-dependencies`（消除按 target 判定的 unused 告警）；`bin` 的
+    `easybot-plugin-sdk` 改为 optional（仅 `plugin-system` 特性需要）。
+  - **文档归档**：8 份已完成使命的过程文档（`HANDOFF` / `frontend-tasks` / `plugin-oop-tasks` /
+    `plugin-cdylib-to-process-migration` / `plugin-out-of-process-poc` /
+    `rfc-out-of-process-plugins` / `security_audit` / `ghcr-retention-policy`）移入
+    `docs/other/archive/`，新增 `archive/README.md` 索引与每个文件的「已归档、不再维护」提示头，
+    并同步更新代码注释 / CHANGELOG / RFC 中的引用路径。
+  - **依赖重复审计 + 预算门禁**：`cargo tree --duplicates` 的 20 个多版本依赖逐条查明引入方，
+    结论是**全部来自上游锁定**（本仓采用的都是较新版本），不降级合并；
+    新增 `scripts/check-dependency-duplicates.sh`（预算 20，超出失败）并接入
+    `scripts/release-preflight.sh` 与 `make deps-duplicates`，分析记录在
+    `docs/other/dependency-duplicates.md`。
+  - 文档对齐：`docs/04` 移除过时的「环境变量自动检测 / `declared_configs`」描述、
+    `EASYBOT_RAW_PAYLOAD` → `EASYBOT_RAW_PAYLOAD_ENABLED`；`CLAUDE.md` 更正
+    `rollback_to()` 的后端范围；`make drill-bots` 为迁移演练脚本提供入口。
+
 ### Changed
 
+- **BREAKING：取消「凭据环境变量自动检测」** —— 只设置 `TELEGRAM_BOT_TOKEN` 等变量
+  **不再**自动启用适配器；必须在 `bots.yaml` 声明（或通过管理后台创建）。
+  `gateway.yaml` 中出现 `adapters:` 段会**拒绝启动**并提示迁移。
+  升级步骤：`easybot bots import` → 删除 `gateway.yaml` 的 `adapters:` → 重启。
+- **BREAKING：目标授权按 bot 粒度** —— `target_grants` 增加 `bot_id`（唯一键改为
+  `(subject, bot_id, chat_id)`），`bot_id = '*'` **禁止**（通配授权会在启动时展开为
+  每个现有 bot 一行）。`chat_id = '*'` 保留。
+- 存储 schema v5：`sessions` / `messages` / `outbound_deliveries` / `target_grants`
+  增加 `bot_id` 列（回填为 `platform`）+ 索引，支持按实例过滤与统计。
+- **健康监控改为有界并发重连**（`buffer_unordered(8)`）：N 个 bot 同时故障时，
+  恢复时间从 O(N)×单次重连降为 `ceil(N/8)`×单次重连。
+- **消息持久化器与事件总线解耦**：广播订阅不再 `await` 数据库写入，改为
+  有界队列（4096）+ 独立写任务；队列溢出按「不落盘」处理但会计数与告警
+  （`persister_dropped_total`）。事件总线容量 256 → 1024。
+- 新增 `storage.maxSessions`：内存会话上限，超限按 `updated_at` 最旧优先**仅从内存**
+  淘汰（数据库行与历史消息保留）。
+- 个人微信的凭据/游标/context_tokens 改为**实例级数据目录**（`dataDir`），
+  删除全局 `CONFIG_ROOT_OVERRIDE`；同平台两个微信实例不再互相覆盖。
+- 插件工厂不再在 `AdapterFactory` 内调用 `init()`：身份注入（`set_instance`）与
+  `init()` 统一由 `AdapterManager` 完成（此前是双 init，多实例下进程会先于身份注入启动）。
 - **CI 迭代耗时缩减（仅流水线，不改验证覆盖）** —— PR 关键路径原本是 Docker 校验构建
   （fat LTO + `codegen-units=1`，约 8 分钟），macOS/Windows 的交叉检查再花一次 clippy：
   - `build-pr` 只在**构建管线相关文件**变更时执行（`Dockerfile` / `.dockerignore` /
@@ -350,7 +456,7 @@
 - **进程外插件 PoC（Linux 静态宿主插件路线验证）** — 在 `tests/integration` 内新增自包含的
   进程外插件示例（`ipc-mock-plugin` 插件进程 + `IpcPluginAdapter` 宿主代理 + 端到端测试），
   并验证 **musl 静态（`static-pie`）宿主**可拉起进程外插件完成完整生命周期（握手/连接/双向
-  事件/发送），**全程不依赖 dlopen**。结论与迁移建议见 `docs/other/plugin-out-of-process-poc.md`。
+  事件/发送），**全程不依赖 dlopen**。结论与迁移建议见 `docs/other/archive/plugin-out-of-process-poc.md`。
 
 ### Changed
 
@@ -394,7 +500,7 @@
   （新 crate `easybot-plugin-protocol`）通信。
   - **迁移**：`declare_plugin!` → `run_plugin!`（放 `src/main.rs`）；产物 cdylib → bin；
     `plugin.yaml` 的 `library` → `command`（`library` 仍作为别名兼容）。
-    详见 `docs/other/plugin-cdylib-to-process-migration.md`。
+    详见 `docs/other/archive/plugin-cdylib-to-process-migration.md`。
   - **收益**：崩溃隔离（插件退出 → `HealthStatus::Down` → 宿主重连/spawn）、静态宿主可用、
     无 FFI 跨堆分配器问题（旧「FFI 分配器契约」随架构废止）。
   - **注意**：v1 仅提供**崩溃隔离**，**不是安全沙箱**（无 seccomp/降权）；

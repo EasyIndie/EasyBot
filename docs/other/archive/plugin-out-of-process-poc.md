@@ -1,5 +1,8 @@
 # 进程外插件 PoC 结论（Linux 静态宿主下的插件路线）
 
+> **归档（Archive）**：本文是已完成使命的历史记录，**不再维护**，也不代表当前实现。
+> 现状请以代码与 `docs/` 顶层正式文档为准；索引见 `docs/other/archive/README.md`。
+
 > 状态：**PoC 已验证**（2026-10-03）。本文件记录问题、验证与推荐方向，供决策。
 > 相关代码：`tests/integration/src/bin/ipc_mock_plugin.rs`、`tests/integration/tests/ipc_poc.rs`。
 

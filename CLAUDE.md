@@ -57,7 +57,7 @@ Plugins (easybot-plugin-sdk)  进程外适配器插件（独立可执行文件 �
 | `_schema_version` 表 | 记录已执行的迁移历史 |
 | `run_migrations()` | 前向迁移引擎（SQLite），迭代未执行的迁移 |
 | `run_migrations_pg()` | 同上 + `pg_advisory_lock` 互斥（PostgreSQL 多实例） |
-| `rollback_to()` | 反向迁移引擎，执行 rollback_sql |
+| `rollback_to()` | 反向迁移引擎（SQLite），执行 `rollback_sqlite`；PostgreSQL 侧只做前向迁移 |
 
 **新增 schema 迁移时**：向 `MIGRATIONS` 追加 `Migration` 条目，提供 `sql_sqlite` + `sql_postgres` 双后端 SQL，及对应的 `rollback_sqlite/rollback_postgres`。**禁止修改或删除已发行的迁移条目**。
 
@@ -114,7 +114,8 @@ Priority: `--dir` > `EASYBOT_HOME` > `~/.easybot/` (macOS/Linux) / `%APPDATA%\ea
 ```
 ~/.easybot/
 ├── gateway.yaml            # Base config (VCS)
-├── gateway.local.yaml      # Overrides (.gitignore) — adapters MUST go under `adapters:` key
+├── gateway.local.yaml      # Overrides (.gitignore) — 非 bot 配置（bot 见 bots.yaml）
+├── bots.yaml               # bot 实例定义（唯一真值，0600；多 bot 路由身份 bot_id）
 ├── .env                    # Secrets (chmod 600, loaded via dotenvy)
 ├── data/gateway.db         # SQLite (auto-created)
 ├── logs/ certs/ secrets/
@@ -123,7 +124,11 @@ Priority: `--dir` > `EASYBOT_HOME` > `~/.easybot/` (macOS/Linux) / `%APPDATA%\ea
 
 Plugins 目录：`{config_dir}/plugins/`，`plugins/<name>/` 每插件一目录（plugin.yaml + 库文件 + plugin.sig.json）；`plugins/.trust` 是用户级发布者信任状态；`plugins/.marketplace/` 是安装临时下载目录（校验通过才原子落位）。
 
-Config supports `${VAR_NAME}` substitution; `.local.yaml` merges on top. Env priority: export / Docker > `.env`. Run `easybot --init` to scaffold. Adapters auto-enable when their credential env vars are present — no `enabled: true` needed.
+Config supports `${VAR_NAME}` substitution; `.local.yaml` merges on top. Env priority: export / Docker > `.env`. Run `easybot --init` to scaffold.
+
+**运维 CLI**：`easybot doctor [--json]`（离线体检）、`easybot status --api-key …`（运行态）、`easybot bots add|set|rm|list|import|path`（离线管 `bots.yaml`，`--hot` 走 API 热生效）、`easybot api-key create`（离线建 key，明文只打印一次）。容器内可 `docker exec <ctr> easybot bots add …`（对文件生效，重启或 `--hot` 生效）。
+
+**Bot 定义（RFC-0002）**：bot 的唯一真值是 `bots.yaml`（`platform` = transport 类型，`bot_id` = 路由身份，默认 bot 的 `bot_id == platform`）。**没有**运行期凭据环境变量自动检测；首启缺少 `bots.yaml` 时会根据已设凭据做**一次性** bootstrap（`EASYBOT_BOOTSTRAP_BOTS=0` 关）；`gateway.yaml` 出现 `adapters:` 会**拒绝启动**。升级迁移：`easybot bots import`。日常增删改走 Admin「Bots」页 / `POST /api/v1/bots`（热生效）。凭据可用 `${VAR}` 或 `tokenFile:`（Docker secrets，0600）。
 
 ### Adapter Lifecycle
 
@@ -163,6 +168,9 @@ init(config) → connect() → send()/... → disconnect()
 | `/health` | GET | Health (connected adapters, session count) |
 | `/adapters` | GET | List all with status |
 | `/adapters/{p}/start\|stop\|status` | POST/GET | Lifecycle |
+| `/bots` | GET/POST | bot 实例列表（分页 `limit`/`offset`/`total`）/ 新建（写 `bots.yaml` 并热启动） |
+| `/bots/{id}` | PATCH/DELETE | 修改（运行中先停后起）/ 删除（停实例，会话按 TTL 保留） |
+| `/bots/{id}/start\|stop` | POST | 实例启停（热生效） |
 | `/messages/send` | POST | Send (`target: "platform:chatId"`) |
 | `/messages/batch-send` | POST | Multi-target send |
 | `/messages/{id}` | PUT/DELETE | Edit/delete message |
@@ -199,6 +207,16 @@ init(config) → connect() → send()/... → disconnect()
 | **P5 Plugin System** | SDK, dynamic loading, registry, docs | ✅ |
 | **P6 Plugin Market** | GitHub Releases 分发、ed25519 签名、多注册表 Taps、信任语义、脚手架/DX、plugin-publish.yml | ✅ |
 
+### 依赖与文档卫生（新代码合入前自查）
+
+| 规则 | 检查方式 |
+|---|---|
+| 不引入未使用的依赖（Cargo 会按 target 报 `unused dependency`） | `cargo check --workspace --all-targets` 零告警；只在 `tests/` 用到的依赖放 `[dev-dependencies]` |
+| 多版本依赖有**预算**（当前 20，全部来自上游锁定） | `bash scripts/check-dependency-duplicates.sh`（已接入 `scripts/release-preflight.sh`）；新增时先尝试对齐，无法对齐再上调预算并登记到 `docs/other/dependency-duplicates.md` |
+| **不为减少重复而降级自己的依赖** | 只判断「我们 vs 上游」谁新；上游升级后自然收敛 |
+| 已完成的过程文档进归档，不进 `docs/other/` 根 | `docs/other/archive/`（含 `README.md` 索引）；移动时 `rg 'docs/other/<name>'` 更新引用路径，并给文件加 `> 归档：` 提示头 |
+| 死代码靠 `-D warnings` 拦截，不要用 `#[allow(dead_code)]` 掩盖 | `#[allow]` 只用于：平台条件编译（`cfg_attr`）、宏展开误报（附注释说明原因）、测试专用项（`#[cfg(test)]`） |
+
 ### 不可退让的设计约束
 
 **必须同时支持 Docker 部署和独立运行。** 功能迭代不得引入仅 Docker/仅裸机可用的能力。测试默认在独立运行模式下执行。
@@ -228,6 +246,9 @@ init(config) → connect() → send()/... → disconnect()
 | WeChat iLink API | v2 协议（与官方 openclaw-weixin SDK 一致），`channel_version: "2.2.0"` 常量 `CHANNEL_VERSION`。`message_id` 字段兼容整数和字符串（`deserialize_flexible_id`）。`sendmessage` 请求需 `message_type: 2, message_state: 2`。`getupdates` 需 `base_info.channel_version`。 |
 | Plugin 签名 ≠ 安全 | ed25519 签名只证作者+完整性，**不证代码安全**（VS Code 徽章被滥用教训）。插件无沙箱以宿主权限运行，生产隔离用容器化兜底（`docs/18 plugin-security.md`）。`docs/18 plugin-security.md` 信任模型含威胁模型表。 |
 | Plugin 信任语义 | 信任按**发布者**粒度（VS Code 1.97）：`plugin install --yes` **不自动**写入 `.trust`；显式 `plugin trust <publisher> --public-key <k>` 才加入。状态存 `{plugins_dir}/.trust`。密钥泄露=官方从 `trustedPublishers` 移除公钥→新版拒绝该发布者，不自动卸载已装插件。 |
+| **Bot 实例（RFC-0002）** | `bots.yaml` 是 bot 的唯一真值（`platform` = transport 类型，`bot_id` = 路由身份；默认 bot 的 `bot_id == platform`）。`AdapterManager` 全部表以 `bot_id` 为键；适配器经 `set_instance()` 收到 `{id, platform, data_dir}` 并据此填 `InboundMessage.bot_id`。**没有**凭据环境变量自动检测；`gateway.yaml` 出现 `adapters:` 即拒绝启动。升级用 `easybot bots import`。存储 schema v5 为 `sessions`/`messages`/`outbound_deliveries`/`target_grants` 增加 `bot_id`。 |
+| **插件多实例** | 同一插件可执行文件按 bot 实例 spawn 多进程（工厂只构造，`set_instance` + `init` 由 manager 完成）。子进程收到 `EASYBOT_PLUGIN_INSTANCE_ID` / `EASYBOT_PLUGIN_DATA_DIR` 与 `init.instance`；SDK 暴露 `instance_id()` / `data_dir()`。插件自有状态必须落在 `data_dir`。`plugin enable` 启动该类型下所有 enabled 的 bot，任一失败回滚。 |
+| **持久化与健康监控吞吐** | `MessagePersister` 与事件总线解耦（广播 → 有界队列 4096 → 独立写任务）；队列溢出按 D6 不落盘但计入 `persister_dropped_total`。健康监控按 `buffer_unordered(MAX_CONCURRENT_RECONNECTS=8)` 并发重连（`reconnect_inflight` 指标）。`storage.maxSessions` 限制内存会话（最旧优先仅从内存淘汰，DB 行保留）。 |
 | Plugin 签名对象 | 签名的对象 = **产物字节本身**（插件可执行文件），元数据被 sha256 间接锚定。验签两时点：install 下载后 + load 启动时（防安装后被替换）。`easybot-plugin-sign` 是独立工具（主程序不持私钥），私钥只存发布者 GitHub Actions secret `PUBLISHER_PRIVATE_KEY`。 |
 | Plugin 安装流水线 | `current_target_triple()` 匹配 artifacts → ABI 预检（sdk_version）→ `requires.easybot` semver range → 信任确认 → 下载临时目录 → sha256 + `verify_artifact` 双通过 → **原子 rename** 落位 + 合成 plugin.yaml。name 白名单 `[A-Za-z0-9_-]` 拒绝 `..`/路径穿越。`install --file` 走同流水线跳过下载（离线部署）。`PluginManager` 内部 Mutex 串行化 install/uninstall/enable/disable。 |
 | Plugin 多注册表 | `plugins.registries` 列表（Taps 模型：官方 + 社区源），catalog 合并去重，插件名支持 `publisher/name` 限定。市场不可达明确报错不崩；`plugin update --refresh` 强制清缓存。 |
