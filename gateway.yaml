@@ -3,14 +3,17 @@
 # 配置文件支持环境变量引用: ${VAR_NAME}
 # 使用 gateway.local.yaml 覆盖本配置中的值（不上传到版本控制）
 #
-# 启用适配器: 在 .env 或 Shell 中设置对应平台的环境变量即可自动启用。
-# 无需在配置文件中声明适配器 — 系统会自动检测已注册的平台。
+# 机器人（bot）不在这里配置！
+# bot 定义的唯一真值是 {配置目录}/bots.yaml（RFC-0002）：
+#   - 管理界面：Admin → Bots 页（新增/编辑/启停，立即生效）
+#   - 命令行：  easybot bots import | list | path
+# 旧版的 adapters: 段与「设环境变量即自动启用」已取消。
 #
-# 各平台所需环境变量:
-#   Telegram:  TELEGRAM_BOT_TOKEN
-#   Discord:   DISCORD_BOT_TOKEN
-#   飞书:      FEISHU_APP_ID + FEISHU_APP_SECRET
-#   QQ:        QQ_APP_ID + QQ_CLIENT_SECRET
+# .env / 环境变量只放**密钥**，bots.yaml 里用 ${VAR} 引用：
+#   Telegram:  ${TELEGRAM_BOT_TOKEN}
+#   Discord:   ${DISCORD_BOT_TOKEN}
+#   飞书:      ${FEISHU_APP_ID} + ${FEISHU_APP_SECRET}
+#   QQ:        ${QQ_APP_ID} + ${QQ_CLIENT_SECRET}
 #   个人微信:  扫码登录（无需环境变量）
 
 server:
@@ -47,6 +50,12 @@ storage:
   # connectionString: ""   # PostgreSQL 连接字符串（仅 postgres 类型需要）
   # poolSize: 10           # PostgreSQL 连接池大小
   # sslMode: "prefer"      # PostgreSQL SSL 模式: disable / prefer / require
+
+  # ── 内存会话上限（多 bot / 多租户建议设置）─────────────
+  # 会话数 = bot 数 × 活跃聊天数。超限时**最旧的会话仅从内存淘汰**，
+  # 数据库行与历史消息保留（重启会重新加载）。
+  # 100 bot 级部署建议 20000–50000，并配合 retention.sessionTtlDays 一起收敛。
+  # maxSessions: 20000
 
   # ── TTL 数据保留策略 ────────────────────────────────────
   # retention:

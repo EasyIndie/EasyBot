@@ -50,20 +50,6 @@ function getTabController(name) {
   return tabControllers[name].signal;
 }
 
-// 简单请求缓存（TTL 毫秒）
-const requestCache = new Map();
-function cachedApi(path, opts = {}, ttlMs = 30000) {
-  const key = path + JSON.stringify(opts);
-  const now = Date.now();
-  const cached = requestCache.get(key);
-  if (cached && now - cached.time < ttlMs) return Promise.resolve(cached.data);
-  const promise = api(path, opts).then(data => {
-    requestCache.set(key, { data, time: now });
-    return data;
-  });
-  return promise;
-}
-
 // 统一防重复提交与动态弹窗管理。
 // 读操作可以并发，写操作和弹窗创建必须按业务键串行。
 const pendingActions = new Set();

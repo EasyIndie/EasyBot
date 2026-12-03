@@ -64,6 +64,12 @@ benchmark:  ## 热缓存开发基线；COLD=1 时先清当前 target
 ci-history:  ## 最近 10 次 PR CI 的排队与墙钟 P50/P95（只读，需要 gh）
 	bash scripts/ci-history.sh
 
+drill-bots:  ## 数据库 bot_id 迁移演练（v4→v5→回滚，临时目录，不碰真实数据）
+	bash scripts/migrate-bots-drill.sh
+
+deps-duplicates:  ## 多版本依赖清单（预算门禁，见 docs/other/dependency-duplicates.md）
+	bash scripts/check-dependency-duplicates.sh --list
+
 disk:  ## 显示可回收空间与安全清理选项（不删除）
 	bash scripts/dev-disk.sh
 

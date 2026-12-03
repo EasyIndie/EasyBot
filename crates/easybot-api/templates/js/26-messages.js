@@ -29,6 +29,8 @@ async function prependNewMessages() {
   try {
     const params = new URLSearchParams({ limit: '5' });
     if (msgPlatform) params.set('platform', msgPlatform);
+    const botFilter = document.getElementById('msg-bot-filter')?.value?.trim();
+    if (botFilter) params.set('bot', botFilter);
     const data = await api('/api/v1/messages?' + params.toString());
     if (!data.messages?.length) return;
     const tbody = document.getElementById('msg-list');
@@ -70,6 +72,9 @@ document.getElementById('msg-send-btn').addEventListener('click', async () => {
 // Ctrl+Enter to send
 document.getElementById('msg-text').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) document.getElementById('msg-send-btn').click(); });
 
+document.getElementById('msg-bot-filter')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') loadMessages();
+});
 document.getElementById('msg-platform-filter').addEventListener('change', () => {
   msgPlatform = document.getElementById('msg-platform-filter').value;
   msgCursor = null;
@@ -97,6 +102,8 @@ async function loadMessages(append = false) {
     if (!append) { loading.style.display = 'block'; content.style.display = 'none'; }
     const params = new URLSearchParams({ limit: '20' });
     if (msgPlatform) params.set('platform', msgPlatform);
+    const botFilter = document.getElementById('msg-bot-filter')?.value?.trim();
+    if (botFilter) params.set('bot', botFilter);
     if (msgCursor) params.set('before', msgCursor);
     const data = await api('/api/v1/messages?' + params.toString(), { signal });
     const tbody = document.getElementById('msg-list');

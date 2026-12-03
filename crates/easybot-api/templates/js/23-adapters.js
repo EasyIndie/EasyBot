@@ -8,7 +8,8 @@ async function loadAdapters() {
   try {
     loading.style.display = 'block';
     content.style.display = 'none';
-    const data = await api('/api/v1/adapters');
+    // RFC-0002 D5：列表分页；管理页一次取上限，状态徽章仍按实例（bot_id）区分
+    const data = await api('/api/v1/adapters?limit=500');
     const icons = { telegram: '✈️', discord: '🎮', feishu: '📘', qq: '🐧', wechat: '💬' };
     content.innerHTML = '<div class="grid-2">' + data.adapters.map(a => {
       // 如果有正在轮询中的状态，优先显示轮询状态
@@ -26,6 +27,11 @@ async function loadAdapters() {
       const statusClass = statusBadgeClass(a.status, a.connected, a.health, permanent);
       const icon = icons[a.platform] || '🔌';
       const platform = escapeHtml(String(a.platform || ''));
+      // transport 类型与实例身份分离（多 bot 时二者不同）
+      const botId = a.bot_id ? String(a.bot_id) : platform;
+      const botLabel = botId !== String(a.platform || '')
+        ? `<span class="badge badge-blue" title="bot 实例（路由身份）">${escapeHtml(botId)}</span>`
+        : '';
       // 健康状态副标题（默认隐藏，通过 WebSocket 事件更新时显示）
       const healthLabel = a.health === 'Degraded' ? '传输异常' : a.health === 'Down' ? '传输断开' : '';
       const healthDisplay = healthLabel ? 'block' : 'none';
@@ -43,7 +49,7 @@ async function loadAdapters() {
       return `<div class="card" data-adapter-card="${platform}">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
-            <h3>${icon} ${escapeHtml(String(a.display_name || ''))} <span class="badge ${statusClass}" data-adapter-badge="${platform}">${escapeHtml(String(displayStatus || ''))}</span></h3>
+            <h3>${icon} ${escapeHtml(String(a.display_name || ''))} ${botLabel} <span class="badge ${statusClass}" data-adapter-badge="${platform}">${escapeHtml(String(displayStatus || ''))}</span></h3>
             ${healthSubtitle}
             ${retrySubtitle}
             ${countdownSubtitle}

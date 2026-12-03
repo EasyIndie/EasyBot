@@ -7,6 +7,7 @@ const tabRegistry = {
   metrics:   { load: loadMetrics,         refresh: () => loadMetrics(true), cleanup: null },
   logs:      { load: startLogPolling,     refresh: null,               cleanup: stopLogPolling },
   adapters:  { load: loadAdapters,        refresh: loadAdapters,        cleanup: () => { adapterPollTimers = {}; } },
+  bots:      { load: loadBots,            refresh: loadBots,            cleanup: null },
   config:    { load: loadConfig,          refresh: loadConfig,          cleanup: null },
   sessions:  { load: loadSessions,        refresh: () => loadSessions(true), cleanup: null },
   messages:  { load: loadMessages,        refresh: loadMessages,        cleanup: null },

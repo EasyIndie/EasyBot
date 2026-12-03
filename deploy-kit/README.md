@@ -37,7 +37,7 @@ easybot-deploy-kit/
 > 用 `EASYBOT_IMAGE=ghcr.io/easyindie/easybot:<其他版本>` 显式覆盖。
 
 ```bash
-# 1. 从环境变量模板填入令牌（对应适配器自动启用，未设令牌的平台自动跳过）
+# 1. 从环境变量模板填入令牌（密钥；首启会按检测到的令牌自动生成 bots.yaml）
 cp .env.example .env && vim .env
 
 # 2. 一键部署（基于已发布 GHCR 镜像，无需构建；默认部署与工具包同版本镜像）
@@ -132,14 +132,15 @@ secrets/data 目录属主 `UID 10001` 且仅属主可读。
 | `EASYBOT_ALLOW_PLAINTEXT` | 发布镜像启动必须 `true`（仅 HTTP） |
 | `EASYBOT_PORT` | 宿主端口（默认 `8080`；`deploy.sh` / `compose.quickstart.yml`） |
 | `EASYBOT_BIND_ADDRESS` | 宿主绑定地址（默认 `127.0.0.1` 仅本机；公网访问改 `0.0.0.0` 或置于 TLS 反代后） |
-| `TELEGRAM_BOT_TOKEN` / `DISCORD_BOT_TOKEN` / `FEISHU_APP_ID`+`FEISHU_APP_SECRET` / `QQ_APP_ID`+`QQ_CLIENT_SECRET` | 平台令牌，设置即自动启用对应适配器 |
+| `TELEGRAM_BOT_TOKEN` / `DISCORD_BOT_TOKEN` / `FEISHU_APP_ID`+`FEISHU_APP_SECRET` / `QQ_APP_ID`+`QQ_CLIENT_SECRET` | 平台令牌（密钥）；首次启动会据此生成 `bots.yaml`。之后以 `bots.yaml` 为准（Bots 页 / `easybot bots add`） |
 | `DATABASE_URL` | PostgreSQL 连接串（storageType=postgres 时） |
 
 消息保留：默认 90 天；会话 365 天（`gateway.yaml` 中 `storage.retention` 可调）。
 
 ## 控制适配器启用（尤其微信）
 
-启用规则：**设置了凭据的平台自动启用**；**个人微信无凭据、默认关闭**（自 v0.0.44 起 opt-in，
+启用规则（v0.0.48 起）：**bot 必须在 `bots.yaml` 声明**（首启会按已设令牌自动生成一次）；
+**个人微信无凭据，需显式创建 bot**（
 需显式 `adapters.wechat.enabled: true` 才启动扫码登录）。容器部署时若要开关某平台，在挂载的
 `gateway.yaml` 中显式声明（覆盖镜像内置 `/etc/easybot/gateway.yaml`，需继承容器基础配置）：
 
@@ -151,7 +152,7 @@ adapters:
   wechat:
     enabled: false        # 显式关闭（个人微信默认即关闭；写 true 才启动扫码登录）
   telegram:
-    enabled: true         # 显式启用（可选；设置了 token 也会自动启用）
+    enabled: true         # 该实例是否启动（bots.yaml 里控制，不再依赖环境变量）
 ```
 
 ```bash

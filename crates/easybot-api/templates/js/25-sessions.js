@@ -33,7 +33,9 @@ function renderSessionRow(s) {
     <div style="font-weight:600;color:var(--text-primary)">${escapeHtml(String(getDisplayName(s) || ''))}</div>
     <div class="session-key-copy" style="margin-top:5px;font-size:11px;color:var(--text-faint);font-family:var(--font-mono);cursor:pointer" title="点击复制">${key}</div>
   </td>
-    <td><span class="badge ${platformBadgeClass(s.platform)}">${escapeHtml(String(s.platform || ''))}</span></td>
+    <td><span class="badge ${platformBadgeClass(s.platform)}">${escapeHtml(String(s.platform || ''))}</span>
+      <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px" title="bot 实例（路由身份）">${escapeHtml(String(s.source?.bot_id || String(s.key || '').split(':')[0] || ''))}</div>
+    </td>
     <td><span class="badge ${chatTypeBadgeClass(s.source?.chat_type)}">${escapeHtml(String(s.source?.chat_type || '-'))}</span></td>
     <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text-secondary)" title="${escapeHtml(String(s.last_message || ''))}">${escapeHtml(String(s.last_message || '-'))}</td>
     <td style="font-size:12px;color:var(--text-muted)">${new Date(s.created_at).toLocaleString()}</td>
@@ -53,7 +55,7 @@ function renderSessionsTable(sessions) {
   const wrapper = document.createElement('div');
   wrapper.className = 'table-wrapper';
   const table = document.createElement('table');
-  table.innerHTML = '<thead><tr><th>名称</th><th>平台</th><th>类型</th><th>最近消息</th><th>创建时间</th><th>操作</th></tr></thead>';
+  table.innerHTML = '<thead><tr><th>名称</th><th>平台 / Bot</th><th>类型</th><th>最近消息</th><th>创建时间</th><th>操作</th></tr></thead>';
   const tbody = document.createElement('tbody');
   sessions.forEach(s => tbody.appendChild(renderSessionRow(s)));
   table.appendChild(tbody);

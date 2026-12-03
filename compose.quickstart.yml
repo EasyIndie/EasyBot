@@ -1,8 +1,13 @@
 # EasyBot 快速开始 — 直接使用已发布的镜像（无需克隆仓库构建）：
 #
-#   cp .env.example .env          # 填入令牌，对应适配器自动启用
+#   cp .env.example .env          # 填令牌（密钥）
 #   docker compose -f compose.quickstart.yml up -d
 #   curl http://127.0.0.1:8080/api/v1/live
+#
+# bot 定义在 {EASYBOT_HOME}/bots.yaml（卷 easybot_data 内）：
+#   - 首启若检测到令牌且没有 bots.yaml，会**一次性**自动生成（EASYBOT_BOOTSTRAP_BOTS=0 可关）
+#   - 之后在管理后台「Bots」页增删改，或 `docker exec easybot easybot bots add …`
+#   - 旧版本升级：`docker exec easybot easybot bots import`
 #
 # 说明：
 #   - EASYBOT_ALLOW_PLAINTEXT=true 是 release 构建的硬性启动要求（应用监听器仅支持
