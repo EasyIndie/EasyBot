@@ -261,11 +261,20 @@ pub async fn create_target_grant(
     Path(subject_id): Path<String>,
     Json(body): Json<CreateTargetGrantRequest>,
 ) -> Result<Json<easybot_core::auth::TargetGrant>, ApiError> {
+    // `platform` 字段在 RFC-0002 之后表示路由身份（bot_id）；
+    // transport 类型由适配器管理器解析（单 bot 部署下二者相同）。
+    let bot_id = body.platform.clone();
+    let platform_type = state
+        .adapter_manager
+        .resolve_transport(&bot_id)
+        .await
+        .unwrap_or_else(|| bot_id.clone());
     let grant = state
         .auth_manager
         .create_target_grant(
             &subject_id,
-            &body.platform,
+            &bot_id,
+            &platform_type,
             &body.chat_id,
             body.actions,
             &actor.subject_id,

@@ -163,6 +163,7 @@ async fn test_delivery_journal_query_and_manual_reconciliation_are_audited() {
             actor_id: actor.id.clone(),
             idempotency_key: Some("customer-operation-123".into()),
             platform: "telegram".into(),
+            bot_id: "telegram".into(),
             chat_id: "customer-chat".into(),
             request_json: serde_json::json!({"text": "uncertain delivery"}),
             created_at: chrono::Utc::now().timestamp_millis(),
@@ -448,6 +449,7 @@ async fn test_api_key_rotation_revokes_old_key_and_preserves_policy() {
             actor_id: original_auth.subject_id.clone(),
             idempotency_key: Some("rotation-operation-123".into()),
             platform: "telegram".into(),
+            bot_id: "telegram".into(),
             chat_id: "rotating-chat".into(),
             request_json: serde_json::json!({"text": "uncertain before rotation"}),
             created_at: 1,
@@ -1068,6 +1070,7 @@ async fn test_privacy_export_and_cascade_delete_remove_message_payloads() {
             session_key,
             SessionSource {
                 platform: "telegram".into(),
+                bot_id: Some("telegram".into()),
                 chat_id: "privacy-user".into(),
                 chat_name: Some("Private User".into()),
                 chat_type: ChatType::Dm,
@@ -1085,6 +1088,7 @@ async fn test_privacy_export_and_cascade_delete_remove_message_payloads() {
             id: "privacy-message-1".into(),
             session_key: session_key.into(),
             platform: "telegram".into(),
+            bot_id: "telegram".into(),
             chat_id: "privacy-user".into(),
             role: MessageRole::User,
             text: Some("personal data".into()),
@@ -1114,6 +1118,7 @@ async fn test_privacy_export_and_cascade_delete_remove_message_payloads() {
                 actor_id: actor.id.clone(),
                 idempotency_key: None,
                 platform: "telegram".into(),
+                bot_id: "telegram".into(),
                 chat_id: chat_id.into(),
                 request_json: serde_json::json!({"text": text}),
                 created_at: 1,
@@ -1733,6 +1738,7 @@ async fn test_session_rename_roundtrip() {
             session_key,
             SessionSource {
                 platform: "telegram".into(),
+                bot_id: Some("telegram".into()),
                 chat_id: "rename-user".into(),
                 chat_name: Some("Auto Name".into()),
                 chat_type: ChatType::Dm,
@@ -1900,4 +1906,90 @@ async fn test_internal_management_credential_names_are_reserved() {
         .await
         .unwrap();
     assert_eq!(response.status(), 400);
+}
+
+// ── bot 实例管理（RFC-0002 §4.10） ──────────────────────
+
+#[tokio::test]
+async fn test_bots_list_is_paginated_and_empty_by_default() {
+    let (_state, key, addr) = test_server().await;
+    let client = authed_client(&key);
+
+    let resp = client
+        .get(url(&addr, "/api/v1/bots?limit=10&offset=0"))
+        .send()
+        .await
+        .expect("Request failed");
+
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert!(body["bots"].is_array(), "bots should be an array");
+    assert_eq!(body["total"], 0);
+    assert_eq!(body["limit"], 10);
+    assert_eq!(body["offset"], 0);
+
+    // limit 越界 → 400
+    let bad = client
+        .get(url(&addr, "/api/v1/bots?limit=1000"))
+        .send()
+        .await
+        .expect("Request failed");
+    assert_eq!(bad.status(), 400);
+}
+
+#[tokio::test]
+async fn test_create_bot_rejects_unregistered_platform() {
+    let (_state, key, addr) = test_server().await;
+    let client = authed_client(&key);
+
+    // 测试用 AppState 未注册任何适配器工厂 → 平台冲突（409）
+    let resp = client
+        .post(url(&addr, "/api/v1/bots"))
+        .json(&serde_json::json!({
+            "id": "ghost",
+            "platform": "not-registered"
+        }))
+        .send()
+        .await
+        .expect("Request failed");
+
+    assert_eq!(resp.status(), 409, "unregistered platform must conflict");
+    let body: Value = resp.json().await.unwrap();
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not registered"),
+        "error should explain the missing platform: {body}"
+    );
+
+    // 未创建任何 bot
+    let list: Value = client
+        .get(url(&addr, "/api/v1/bots"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["total"], 0);
+}
+
+#[tokio::test]
+async fn test_adapters_list_supports_pagination_fields() {
+    let (_state, key, addr) = test_server().await;
+    let client = authed_client(&key);
+
+    let resp = client
+        .get(url(&addr, "/api/v1/adapters?limit=5"))
+        .send()
+        .await
+        .expect("Request failed");
+
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert!(body["adapters"].is_array());
+    assert_eq!(body["limit"], 5);
+    assert_eq!(body["offset"], 0);
+    assert_eq!(body["total"], 0);
 }

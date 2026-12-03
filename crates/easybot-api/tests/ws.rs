@@ -407,6 +407,7 @@ async fn test_ws_subjects_are_isolated_by_target_grants() {
         .create_target_grant(
             &auth_a.subject_id,
             "qq",
+            "qq",
             "group-a",
             vec![easybot_core::auth::target_actions::INBOUND_READ.into()],
             "test",
@@ -417,6 +418,7 @@ async fn test_ws_subjects_are_isolated_by_target_grants() {
         .auth_manager
         .create_target_grant(
             &auth_b.subject_id,
+            "qq",
             "qq",
             "group-b",
             vec![easybot_core::auth::target_actions::INBOUND_READ.into()],

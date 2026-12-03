@@ -53,6 +53,7 @@ pub async fn list_sessions(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let sessions = state.session_manager.list(Some(SessionFilter {
         platform: None,
+        bot_id: None,
         active_within_minutes: None,
         limit: Some(100),
         offset: None,

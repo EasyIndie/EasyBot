@@ -1,5 +1,9 @@
 #![allow(unused_qualifications)]
 //! 日志查询 API
+//!
+//! 文件级 `allow(unused_qualifications)` 的理由：utoipa 的 `params(...)` 宏展开会把
+//! axum 的 `Query` 类型判为多余限定（宏内误报，非真实冗余）。item 级 `#[allow]` 会被
+//! 宏属性吞掉，只有 crate（文件）级豁免有效。
 
 use crate::{
     AppState,

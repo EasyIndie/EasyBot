@@ -46,19 +46,25 @@ pub async fn test_app_state() -> (AppState, String) {
         .await
         .unwrap();
     let auth = auth_manager.authenticate(&raw_key).await.unwrap();
-    auth_manager
-        .create_target_grant(
-            &auth.subject_id,
-            "*",
-            "*",
-            easybot_core::auth::target_actions::ALL
-                .iter()
-                .map(|action| (*action).to_string())
-                .collect(),
-            "test",
-        )
-        .await
-        .unwrap();
+    // RFC-0002 D3：不允许 `bot_id = '*'` 的授权，测试 key 按平台逐个授权
+    // （chat_id 仍用 `'*'`，表示该 bot 下所有会话）。
+    let all_actions: Vec<String> = easybot_core::auth::target_actions::ALL
+        .iter()
+        .map(|action| (*action).to_string())
+        .collect();
+    for platform in ["telegram", "discord", "feishu", "qq", "wechat"] {
+        auth_manager
+            .create_target_grant(
+                &auth.subject_id,
+                platform,
+                platform,
+                "*",
+                all_actions.clone(),
+                "test",
+            )
+            .await
+            .unwrap();
+    }
 
     // 测试配置（限流禁用，指标禁用）
     let config = GatewayConfig {

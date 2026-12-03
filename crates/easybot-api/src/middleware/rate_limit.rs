@@ -49,15 +49,14 @@ pub struct SlidingWindow {
 }
 
 impl SlidingWindow {
-    /// 创建指定容量的滑动窗口（根据配置动态分配，避免浪费）
-    #[allow(dead_code)]
+    /// 创建默认容量的滑动窗口（仅供单元测试使用；生产路径走 `with_config`）
+    #[cfg(test)]
     fn new() -> Self {
         Self {
             timestamps: VecDeque::with_capacity(1024),
             last_access: chrono::Utc::now().timestamp_millis(),
         }
     }
-
     /// 创建指定容量的滑动窗口（根据配置动态分配，避免浪费）
     fn with_config(max_requests: u64, burst: u32) -> Self {
         let cap = (max_requests.max(burst as u64) + 10) as usize;
@@ -152,22 +151,6 @@ impl RateLimiter {
     /// SECURITY: Maximum number of tracked IP buckets.
     /// Prevents memory exhaustion from IP spoofing attacks.
     const MAX_BUCKETS: usize = 100_000;
-
-    /// 启动后台清理任务，定期移除超过 5 分钟未活跃的 IP 条目
-    pub fn start_cleanup(&self) {
-        let buckets = Arc::clone(&self.buckets);
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(300)).await;
-                let cutoff = chrono::Utc::now().timestamp_millis() - 300_000; // 5 分钟
-                buckets.retain(|_, w| {
-                    w.try_read()
-                        .map(|w| w.last_access >= cutoff)
-                        .unwrap_or(true) // 无法读取时保守保留
-                });
-            }
-        });
-    }
 
     /// 启动一次性的共享清理任务（仅由共享桶池的创建者调用一次）
     pub fn start_shared_cleanup(buckets: &Arc<DashMap<String, Arc<RwLock<SlidingWindow>>>>) {

@@ -3,6 +3,7 @@
 pub mod adapters;
 pub mod admin;
 pub mod billing;
+pub mod bots;
 pub mod chats;
 pub mod config;
 pub mod docs;

@@ -1,5 +1,6 @@
 ---
 source: crates/easybot-api/src/openapi.rs
+assertion_line: 413
 expression: "ApiDoc::openapi()"
 ---
 {
@@ -1447,6 +1448,534 @@ expression: "ApiDoc::openapi()"
         }
       }
     },
+    "/api/v1/bots": {
+      "get": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "列出 bot（分页 + 平台过滤；凭据永不回显）",
+        "operationId": "list_bots",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 100, max 500)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Pagination offset",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "description": "Filter by transport type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bot instances (paginated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid pagination parameters"
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "创建 bot（写 `bots.yaml` 并立即启动；启动失败自动回滚）",
+        "operationId": "create_bot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Bot created; connection is starting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bot definition"
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bot id or platform conflict"
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bots/{id}": {
+      "delete": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "删除 bot（停止实例；会话与消息按 TTL 保留）",
+        "operationId": "delete_bot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Bot instance id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bot deleted"
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bot not found"
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "更新 bot（运行中先停后起；失败回滚）",
+        "operationId": "update_bot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Bot instance id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Bot updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bot definition"
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bot not found"
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bots/{id}/start": {
+      "post": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "启动 bot（幂等）",
+        "operationId": "start_bot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Bot instance id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Bot starting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bots/{id}/stop": {
+      "post": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "停止 bot（配置保留）",
+        "operationId": "stop_bot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Bot instance id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bot stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/callbacks/answer": {
       "post": {
         "tags": [
@@ -2005,6 +2534,15 @@ expression: "ApiDoc::openapi()"
         "description": "从持久化存储中查询消息历史，支持按会话键、平台、聊天 ID 过滤。\n分页使用 before 游标（基于时间戳）和 limit。",
         "operationId": "message_history",
         "parameters": [
+          {
+            "name": "bot",
+            "in": "query",
+            "description": "按 bot 实例过滤（路由身份）",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "session_key",
             "in": "query",
@@ -4204,6 +4742,14 @@ expression: "ApiDoc::openapi()"
           "retry_attempt"
         ],
         "properties": {
+          "bot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "路由身份（bot 实例 id；单 bot 部署下等于 platform）",
+            "example": "telegram"
+          },
           "connected": {
             "type": "boolean"
           },
@@ -4241,6 +4787,7 @@ expression: "ApiDoc::openapi()"
           },
           "platform": {
             "type": "string",
+            "description": "transport 类型",
             "example": "telegram"
           },
           "retry_attempt": {
@@ -4257,9 +4804,12 @@ expression: "ApiDoc::openapi()"
       },
       "AdapterListResponse": {
         "type": "object",
-        "description": "适配器列表响应",
+        "description": "适配器列表响应（分页；RFC-0002 D5）",
         "required": [
-          "adapters"
+          "adapters",
+          "total",
+          "limit",
+          "offset"
         ],
         "properties": {
           "adapters": {
@@ -4267,6 +4817,19 @@ expression: "ApiDoc::openapi()"
             "items": {
               "$ref": "#/components/schemas/AdapterItem"
             }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "description": "过滤后的总条数",
+            "minimum": 0
           }
         }
       },
@@ -4313,6 +4876,13 @@ expression: "ApiDoc::openapi()"
           "messages_out"
         ],
         "properties": {
+          "bot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "路由身份（`bots.yaml` 的 `id`）；适配器未注入时为 `None`，\n由 `AdapterManager` 用 map 键补齐"
+          },
           "connected": {
             "type": "boolean"
           },
@@ -4346,7 +4916,8 @@ expression: "ApiDoc::openapi()"
             "minimum": 0
           },
           "platform": {
-            "type": "string"
+            "type": "string",
+            "description": "transport 类型（`platform_name()` 的返回值）"
           },
           "state": {
             "$ref": "#/components/schemas/AdapterState"
@@ -4862,6 +5433,120 @@ expression: "ApiDoc::openapi()"
           }
         }
       },
+      "BotItem": {
+        "type": "object",
+        "description": "Bot 列表项",
+        "required": [
+          "id",
+          "platform",
+          "enabled",
+          "token_configured",
+          "data_dir",
+          "tags",
+          "state",
+          "connected",
+          "permanent_failure",
+          "retry_attempt"
+        ],
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "data_dir": {
+            "type": "string",
+            "description": "实例级数据目录"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "是否启用（`false` 表示配置保留但不启动）"
+          },
+          "health": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "传输层健康：Healthy / Degraded / Down"
+          },
+          "id": {
+            "type": "string",
+            "description": "路由身份（会话 key / target 首段）",
+            "example": "telegram-work"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_retry_in_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "permanent_failure": {
+            "type": "boolean"
+          },
+          "platform": {
+            "type": "string",
+            "description": "transport 类型",
+            "example": "telegram"
+          },
+          "retry_attempt": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "description": "适配器状态",
+            "example": "Connected"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "标签（预留：按标签批量授权）"
+          },
+          "token_configured": {
+            "type": "boolean",
+            "description": "是否已配置主凭据（值永不回显）"
+          }
+        }
+      },
+      "BotListResponse": {
+        "type": "object",
+        "description": "Bot 列表响应（分页）",
+        "required": [
+          "bots",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "bots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BotItem"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "Button": {
         "type": "object",
         "description": "按钮",
@@ -5293,6 +5978,75 @@ expression: "ApiDoc::openapi()"
           }
         }
       },
+      "CreateBotRequest": {
+        "type": "object",
+        "description": "创建 bot 请求",
+        "required": [
+          "id",
+          "platform"
+        ],
+        "properties": {
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data_dir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "实例级数据目录（相对配置根目录；缺省 `bots/{id}`）"
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "是否立即启动（默认 true）"
+          },
+          "extra": {
+            "description": "平台特有参数"
+          },
+          "id": {
+            "type": "string",
+            "description": "路由身份（`[A-Za-z0-9_-]{1,32}`，全局唯一）",
+            "example": "telegram-work"
+          },
+          "platform": {
+            "type": "string",
+            "description": "transport 类型（`telegram`/`discord`/`feishu`/`qq`/`wechat`/插件名）",
+            "example": "telegram"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "主凭据（写入 `bots.yaml`，权限 0600；建议用 `${VAR}` 引用）"
+          },
+          "token_file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "从文件读取主凭据（Docker secrets 场景，优先于 `token`）"
+          }
+        }
+      },
       "CreateTargetGrantRequest": {
         "type": "object",
         "required": [
@@ -5708,6 +6462,13 @@ expression: "ApiDoc::openapi()"
           "timestamp"
         ],
         "properties": {
+          "bot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "接收该消息的 bot 实例 id（`bots.yaml` 的 id，多 bot 的路由身份）\n\n`None` = 旧适配器未注入实例身份 → 回退为 `platform`（单 bot 部署语义不变）。"
+          },
           "callback": {
             "oneOf": [
               {
@@ -5796,7 +6557,7 @@ expression: "ApiDoc::openapi()"
           },
           "platform": {
             "type": "string",
-            "description": "来源平台标识"
+            "description": "来源平台标识（transport 类型）"
           },
           "recipient": {
             "type": [
@@ -6074,6 +6835,13 @@ expression: "ApiDoc::openapi()"
               "null"
             ],
             "format": "int64"
+          },
+          "bot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "按 bot 实例过滤（路由身份）"
           },
           "chat_id": {
             "type": [
@@ -7028,6 +7796,13 @@ expression: "ApiDoc::openapi()"
           "is_bot"
         ],
         "properties": {
+          "bot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "bot 实例 id（路由身份；`None` = 旧数据，回退为 `platform`）"
+          },
           "chat_id": {
             "type": "string",
             "description": "聊天 ID"
@@ -7049,7 +7824,7 @@ expression: "ApiDoc::openapi()"
           },
           "platform": {
             "type": "string",
-            "description": "平台标识"
+            "description": "平台标识（transport 类型，如 `telegram`）"
           },
           "user_id": {
             "type": [
@@ -7105,6 +7880,14 @@ expression: "ApiDoc::openapi()"
           "connectionString": {
             "type": "string"
           },
+          "maxSessions": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "内存会话上限（`null` / 0 = 不限制）。\n\n多 bot 后会话数 = bot 数 × 活跃聊天数；超限时最旧的会话**仅从内存淘汰**，\n数据库行与历史消息保留（RFC-0002 §6.3 #3）。100 bot 级部署建议设为\n20000–50000，配合 `retention.sessionTtlDays` 一起收敛。",
+            "minimum": 0
+          },
           "path": {
             "type": "string"
           },
@@ -7133,6 +7916,7 @@ expression: "ApiDoc::openapi()"
         "required": [
           "id",
           "subject_id",
+          "bot_id",
           "platform",
           "chat_id",
           "actions",
@@ -7145,6 +7929,10 @@ expression: "ApiDoc::openapi()"
             "items": {
               "type": "string"
             }
+          },
+          "bot_id": {
+            "type": "string",
+            "description": "路由身份（bot 实例 id）。RFC-0002 D3：**不允许 `'*'`**。"
           },
           "chat_id": {
             "type": "string"
@@ -7160,7 +7948,8 @@ expression: "ApiDoc::openapi()"
             "type": "string"
           },
           "platform": {
-            "type": "string"
+            "type": "string",
+            "description": "transport 类型（`telegram`/`discord`/…）"
           },
           "subject_id": {
             "type": "string"
@@ -7179,6 +7968,73 @@ expression: "ApiDoc::openapi()"
           },
           "keyFile": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateBotRequest": {
+        "type": "object",
+        "description": "更新 bot 请求（未提供的字段保持不变）",
+        "properties": {
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clear_api_key": {
+            "type": "boolean"
+          },
+          "clear_token": {
+            "type": "boolean",
+            "description": "显式清空主凭据"
+          },
+          "data_dir": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "extra": {},
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "新的主凭据；不传 = 保持原值"
+          },
+          "token_file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "新的 tokenFile（`clear_token` 也会清空它）"
           }
         }
       },
@@ -7404,6 +8260,16 @@ expression: "ApiDoc::openapi()"
           "events"
         ],
         "properties": {
+          "bots": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "按 bot 实例过滤（RFC-0002 路由身份）；空 = 全部"
+          },
           "events": {
             "type": "array",
             "items": {
@@ -7420,7 +8286,8 @@ expression: "ApiDoc::openapi()"
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "description": "按 transport 类型过滤（`telegram`/`discord`/…）；空 = 全部"
           },
           "secret": {
             "type": [

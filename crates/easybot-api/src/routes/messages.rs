@@ -1,5 +1,9 @@
 #![allow(unused_qualifications)]
 //! 消息收发路由
+//!
+//! 文件级 `allow(unused_qualifications)` 的理由：utoipa 的 `params(...)` 宏展开会把
+//! axum 的 `Query` 类型判为多余限定（宏内误报）。item 级 `#[allow]` 会被宏属性吞掉，
+//! 只有 crate（文件）级豁免有效。
 
 use crate::AppState;
 use crate::response::{ApiError, api_error};
@@ -95,8 +99,9 @@ pub struct BatchSendRequest {
 /// 消息历史查询参数
 #[derive(Deserialize, ToSchema, IntoParams)]
 #[into_params(parameter_in = Query)]
-#[allow(unused_qualifications)]
 pub struct MessageHistoryParams {
+    /// 按 bot 实例过滤（路由身份）
+    pub bot: Option<String>,
     pub session_key: Option<String>,
     pub platform: Option<String>,
     pub chat_id: Option<String>,
@@ -361,6 +366,13 @@ pub async fn send_message(
         None
     };
 
+    // 目标首段是路由身份（bot_id）；platform 列存 transport 类型（单 bot 下二者相同）
+    let transport_type = state
+        .adapter_manager
+        .resolve_transport(&platform)
+        .await
+        .unwrap_or_else(|| platform.clone());
+
     let delivery_id = uuid::Uuid::now_v7().to_string();
     state
         .message_store
@@ -368,7 +380,8 @@ pub async fn send_message(
             id: delivery_id.clone(),
             actor_id: actor.subject_id.clone(),
             idempotency_key: idempotency_key.clone(),
-            platform: platform.clone(),
+            platform: transport_type.clone(),
+            bot_id: platform.clone(),
             chat_id: chat_id.clone(),
             request_json: serde_json::to_value(&req)
                 .map_err(|e| api_error(GatewayError::Internal(e.to_string())))?,
@@ -470,12 +483,17 @@ pub async fn send_message(
         };
 
     // 记录出站消息指标
+    // 持久化出站消息：target 首段是路由身份（bot_id），platform 列写 transport 类型
+    let transport = state
+        .adapter_manager
+        .resolve_transport(&platform)
+        .await
+        .unwrap_or_else(|| platform.clone());
     if let Some(ref metrics) = state.metrics {
-        metrics.record_outbound_message(&platform);
+        metrics.record_outbound_message(&transport, &platform);
     }
-
-    // 持久化出站消息
-    let stored = StoredMessage::from_outbound(&platform, &chat_id, None, &req.text, &result);
+    let stored =
+        StoredMessage::from_outbound(&platform, &transport, &chat_id, None, &req.text, &result);
     state
         .message_store
         .finalize_outbound_delivery(
@@ -811,6 +829,7 @@ pub async fn batch_send(
                 actor_id,
                 idempotency_key,
                 platform: platform.clone(),
+                bot_id: platform.clone(),
                 chat_id: chat_id.clone(),
                 request_json: serde_json::json!({
                     "target": target.clone(),
@@ -850,12 +869,18 @@ pub async fn batch_send(
 
             match send_result {
                 Ok(Ok(r)) => {
-                    // 记录出站消息指标
+                    // 记录出站消息指标（platform=类型，bot=路由身份）
+                    let transport = state
+                        .adapter_manager
+                        .resolve_transport(&platform)
+                        .await
+                        .unwrap_or_else(|| platform.clone());
                     if let Some(ref metrics) = state.metrics {
-                        metrics.record_outbound_message(&platform);
+                        metrics.record_outbound_message(&transport, &platform);
                     }
                     let stored = StoredMessage::from_outbound(
                         &platform,
+                        &transport,
                         &chat_id_for_store,
                         None,
                         &text_for_store,
@@ -1205,6 +1230,7 @@ pub async fn message_history(
     let filter = MessageFilter {
         session_key: params.session_key,
         platform: params.platform,
+        bot_id: params.bot.clone(),
         chat_id: params.chat_id,
         limit: Some(limit + 1), // 多取一条判断 has_more
         offset: None,

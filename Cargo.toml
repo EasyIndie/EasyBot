@@ -22,14 +22,13 @@ members = [
 exclude = ["plugins/example-slack-plugin"]
 
 [workspace.package]
-description = "IM Gateway — 统一多平台即时通讯网关"
-repository = "https://github.com/EasyIndie/EasyBot"
-documentation = "https://github.com/EasyIndie/EasyBot"
-readme = "README.md"
+# 只保留被成员 crate 通过 `field.workspace = true` 继承的字段：
+# Cargo 会把未继承的 `description` / `documentation` / `readme` / `authors`
+# 视为无效配置并逐条告警（`cargo::unused_workspace_package_fields`）。
 version = "0.0.47"
 edition = "2024"
 rust-version = "1.94"
-authors = ["EasyBot Contributors"]
+repository = "https://github.com/EasyIndie/EasyBot"
 license = "GPL-3.0-only"
 
 [workspace.dependencies]

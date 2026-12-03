@@ -11,15 +11,34 @@ use easybot_core::types::error::GatewayError;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// 适配器列表响应
+/// 适配器列表响应（分页；RFC-0002 D5）
 #[derive(Serialize, ToSchema)]
 pub struct AdapterListResponse {
     pub adapters: Vec<AdapterItem>,
+    /// 过滤后的总条数
+    pub total: usize,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+/// 列表分页/过滤参数
+#[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
+pub struct AdapterListParams {
+    /// 每页条数（默认 100，上限 500）
+    pub limit: Option<usize>,
+    /// 偏移量
+    pub offset: Option<usize>,
+    /// 按 transport 类型过滤
+    pub platform: Option<String>,
 }
 
 /// 适配器列表项
 #[derive(Serialize, ToSchema)]
 pub struct AdapterItem {
+    /// 路由身份（bot 实例 id；单 bot 部署下等于 platform）
+    #[schema(example = "telegram")]
+    pub bot_id: Option<String>,
+    /// transport 类型
     #[schema(example = "telegram")]
     pub platform: String,
     #[schema(example = "Telegram")]
@@ -50,13 +69,36 @@ pub struct AdapterItem {
         (status = 200, description = "List of all registered adapters", body = AdapterListResponse)
     )
 )]
-pub async fn list_adapters(State(state): State<AppState>) -> Json<AdapterListResponse> {
-    let adapters = state.adapter_manager.list_statuses().await;
-    let mut items = Vec::with_capacity(adapters.len());
-    for s in adapters {
+pub async fn list_adapters(
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<AdapterListParams>,
+) -> Result<Json<AdapterListResponse>, ApiError> {
+    let limit = params.limit.unwrap_or(100);
+    if !(1..=500).contains(&limit) {
+        return Err(ApiError(GatewayError::InvalidRequest(
+            "limit must be between 1 and 500".into(),
+        )));
+    }
+    let offset = params.offset.unwrap_or(0);
+
+    let mut adapters = state.adapter_manager.list_statuses().await;
+    if let Some(filter) = params.platform.as_deref() {
+        adapters.retain(|s| s.platform.eq_ignore_ascii_case(filter));
+    }
+    adapters.sort_by(|a, b| {
+        a.platform
+            .cmp(&b.platform)
+            .then_with(|| a.bot_id.cmp(&b.bot_id))
+    });
+    let total = adapters.len();
+    let page: Vec<_> = adapters.into_iter().skip(offset).take(limit).collect();
+
+    let mut items = Vec::with_capacity(page.len());
+    for s in page {
         // 重连/重试状态由健康监测器维护，与适配器自报的状态分离
         let info = state.adapter_manager.get_reconnect_info(&s.platform).await;
         items.push(AdapterItem {
+            bot_id: s.bot_id,
             platform: s.platform,
             display_name: s.display_name,
             status: format!("{:?}", s.state),
@@ -69,7 +111,12 @@ pub async fn list_adapters(State(state): State<AppState>) -> Json<AdapterListRes
         });
     }
 
-    Json(AdapterListResponse { adapters: items })
+    Ok(Json(AdapterListResponse {
+        adapters: items,
+        total,
+        limit,
+        offset,
+    }))
 }
 
 /// 启动适配器

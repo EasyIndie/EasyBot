@@ -26,12 +26,18 @@ pub struct MetricsRegistry {
     pub http_request_duration_seconds: HistogramVec,
     /// 活跃 WebSocket 连接数
     pub active_websocket_connections: GaugeVec,
-    /// 入站消息总数（标签: platform）
+    /// 入站消息总数（标签: platform=transport 类型, bot=路由身份）
     pub messages_inbound_total: CounterVec,
-    /// 出站消息总数（标签: platform）
+    /// 出站消息总数（标签: platform=transport 类型, bot=路由身份）
     pub messages_outbound_total: CounterVec,
-    /// 适配器状态（标签: platform，值: 1=connected, 0=disconnected）
+    /// 适配器状态（标签: platform, bot；值: 1=connected, 0=disconnected）
     pub adapter_status: GaugeVec,
+    /// 消息持久化队列深度（RFC-0002 §6.3 #1）
+    pub persister_queue_depth: GaugeVec,
+    /// 消息持久化队列溢出丢弃总数（D6：不落盘，但必须可见）
+    pub persister_dropped_total: GaugeVec,
+    /// 进行中的完整重连数量（健康监控有界并发；RFC-0002 §6.3 #2）
+    pub reconnect_inflight: GaugeVec,
     /// 已认证 API 请求总数（标签: key_id, status_class）
     pub api_key_requests_total: CounterVec,
     /// API Key 认证失败总数
@@ -84,7 +90,7 @@ impl MetricsRegistry {
 
         let messages_inbound_total = CounterVec::new(
             Opts::new("messages_inbound_total", "Total number of inbound messages"),
-            &["platform"],
+            &["platform", "bot"],
         )
         .unwrap();
 
@@ -93,7 +99,7 @@ impl MetricsRegistry {
                 "messages_outbound_total",
                 "Total number of outbound messages",
             ),
-            &["platform"],
+            &["platform", "bot"],
         )
         .unwrap();
 
@@ -102,7 +108,34 @@ impl MetricsRegistry {
                 "adapter_status",
                 "Adapter status (1=connected, 0=disconnected)",
             ),
-            &["platform"],
+            &["platform", "bot"],
+        )
+        .unwrap();
+
+        let persister_queue_depth = GaugeVec::new(
+            Opts::new(
+                "persister_queue_depth",
+                "Pending inbound messages waiting to be persisted",
+            ),
+            &[],
+        )
+        .unwrap();
+
+        let persister_dropped_total = GaugeVec::new(
+            Opts::new(
+                "persister_dropped_total",
+                "Inbound messages dropped because the persist queue was full",
+            ),
+            &[],
+        )
+        .unwrap();
+
+        let reconnect_inflight = GaugeVec::new(
+            Opts::new(
+                "reconnect_inflight",
+                "Adapter full reconnects currently in flight",
+            ),
+            &[],
         )
         .unwrap();
 
@@ -190,6 +223,24 @@ impl MetricsRegistry {
         registry
             .register(Box::new(outbound_delivery_backlog.clone()))
             .unwrap();
+        registry
+            .register(Box::new(persister_queue_depth.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(persister_dropped_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(reconnect_inflight.clone()))
+            .unwrap();
+
+        // 这些指标在抓取时按 core 侧状态刷新；先零初始化，保证 family 一定存在
+        persister_queue_depth
+            .with_label_values::<&str>(&[])
+            .set(0.0);
+        persister_dropped_total
+            .with_label_values::<&str>(&[])
+            .set(0.0);
+        reconnect_inflight.with_label_values::<&str>(&[]).set(0.0);
 
         Self {
             registry,
@@ -199,6 +250,9 @@ impl MetricsRegistry {
             messages_inbound_total,
             messages_outbound_total,
             adapter_status,
+            persister_queue_depth,
+            persister_dropped_total,
+            reconnect_inflight,
             api_key_requests_total,
             api_auth_failures_total,
             audit_chain_integrity,
@@ -279,25 +333,32 @@ impl MetricsRegistry {
     }
 
     /// 记录一条入站消息
-    pub fn record_inbound_message(&self, platform: &str) {
+    pub fn record_inbound_message(&self, platform: &str, bot: &str) {
         self.messages_inbound_total
-            .with_label_values(&[platform])
+            .with_label_values(&[platform, bot])
             .inc();
     }
 
     /// 记录一条出站消息
-    pub fn record_outbound_message(&self, platform: &str) {
+    pub fn record_outbound_message(&self, platform: &str, bot: &str) {
         self.messages_outbound_total
-            .with_label_values(&[platform])
+            .with_label_values(&[platform, bot])
             .inc();
     }
 
     /// 更新适配器连接状态
-    pub fn set_adapter_connected(&self, platform: &str, connected: bool) {
+    pub fn set_adapter_connected(&self, platform: &str, bot: &str, connected: bool) {
         let value: f64 = if connected { 1.0 } else { 0.0 };
         self.adapter_status
-            .with_label_values(&[platform])
+            .with_label_values(&[platform, bot])
             .set(value);
+    }
+
+    /// 更新「进行中的完整重连」数量。
+    pub fn set_reconnect_inflight(&self, inflight: u32) {
+        self.reconnect_inflight
+            .with_label_values::<&str>(&[])
+            .set(f64::from(inflight));
     }
 
     /// 增加活跃 WebSocket 连接计数
@@ -316,6 +377,15 @@ impl MetricsRegistry {
 
     /// 渲染 Prometheus 文本格式的指标
     pub fn render(&self) -> String {
+        // 持久化队列指标由 core 侧原子变量维护，抓取时同步一次即可
+        let persister = easybot_core::session::message_persister::stats();
+        self.persister_queue_depth
+            .with_label_values::<&str>(&[])
+            .set(persister.queue_depth as f64);
+        self.persister_dropped_total
+            .with_label_values::<&str>(&[])
+            .set(persister.dropped_total as f64);
+
         let mut buffer = Vec::new();
         let encoder = TextEncoder::new();
         let metric_families = self.registry.gather();
@@ -449,6 +519,7 @@ pub async fn metrics_handler(
                     registry.set_pending_key_rotations(-1);
                 }
             }
+            registry.set_reconnect_inflight(state.adapter_manager.reconnect_inflight());
             let stale_before = chrono::Utc::now().timestamp_millis() - 5 * 60 * 1000;
             match state
                 .message_store
@@ -490,19 +561,34 @@ pub fn start_metrics_event_listener(
         while let Some(event) = stream.next().await {
             match event.event_type.as_str() {
                 event_types::MESSAGE_INBOUND => {
-                    // 从 data 中提取 platform
+                    // 从 data 中提取 platform（transport 类型）与 botId（路由身份）
                     if let Some(platform) = event.data.get("platform").and_then(|v| v.as_str()) {
-                        metrics.record_inbound_message(platform);
+                        let bot = event
+                            .data
+                            .get("botId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(platform);
+                        metrics.record_inbound_message(platform, bot);
                     }
                 }
                 event_types::ADAPTER_CONNECTED => {
                     if let Some(platform) = event.data.get("platform").and_then(|v| v.as_str()) {
-                        metrics.set_adapter_connected(platform, true);
+                        let bot = event
+                            .data
+                            .get("botId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(platform);
+                        metrics.set_adapter_connected(platform, bot, true);
                     }
                 }
                 event_types::ADAPTER_DISCONNECTED => {
                     if let Some(platform) = event.data.get("platform").and_then(|v| v.as_str()) {
-                        metrics.set_adapter_connected(platform, false);
+                        let bot = event
+                            .data
+                            .get("botId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(platform);
+                        metrics.set_adapter_connected(platform, bot, false);
                     }
                 }
                 _ => {}
@@ -533,6 +619,24 @@ mod tests {
         );
         assert!(rendered.contains("api_auth_failures_total{reason=\"invalid_key\"} 1"));
         assert!(!rendered.contains("eb_"));
+    }
+
+    #[test]
+    fn persister_gauges_are_registered_and_exposed() {
+        let metrics = MetricsRegistry::new();
+        let rendered = metrics.render();
+        assert!(
+            rendered.contains("persister_queue_depth"),
+            "persister_queue_depth must be exported even before any traffic"
+        );
+        assert!(
+            rendered.contains("persister_dropped_total"),
+            "persister_dropped_total must be exported"
+        );
+        assert!(
+            rendered.contains("reconnect_inflight"),
+            "reconnect_inflight must be exported"
+        );
     }
 
     #[test]

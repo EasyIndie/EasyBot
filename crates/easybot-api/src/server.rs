@@ -191,6 +191,9 @@ impl Server {
             (&Method::PUT, _) if route_path.starts_with("/sessions/") => Permission::SessionsManage,
             (&Method::GET, _) if route_path.starts_with("/sessions") => Permission::SessionsRead,
             (&Method::GET, _) if route_path.starts_with("/adapters") => Permission::AdaptersRead,
+            // bot 实例管理：读复用 AdaptersRead，写复用 AdaptersManage
+            (&Method::GET, _) if route_path.starts_with("/bots") => Permission::AdaptersRead,
+            (_, _) if route_path.starts_with("/bots") => Permission::AdaptersManage,
             // WebSocket upgrade
             (&Method::GET, _) if route_path == "/ws" => Permission::WebSocketConnect,
             // API Key management
@@ -458,6 +461,21 @@ pub fn create_router(state: AppState) -> Router {
     let protected_routes = Router::new()
         // 适配器管理
         .route("/adapters", get(routes::adapters::list_adapters))
+        // bot 实例管理（RFC-0002）：按 bot_id 增删改查 + 启停，热生效
+        .route(
+            "/bots",
+            get(routes::bots::list_bots)
+                .post(routes::bots::create_bot)
+                .layer(RequestBodyLimitLayer::new(16 * 1024)),
+        )
+        .route(
+            "/bots/{id}",
+            axum::routing::patch(routes::bots::update_bot)
+                .delete(routes::bots::delete_bot)
+                .layer(RequestBodyLimitLayer::new(16 * 1024)),
+        )
+        .route("/bots/{id}/start", post(routes::bots::start_bot))
+        .route("/bots/{id}/stop", post(routes::bots::stop_bot))
         .route(
             "/adapters/{platform}/start",
             post(routes::adapters::start_adapter).layer(RequestBodyLimitLayer::new(4 * 1024)),

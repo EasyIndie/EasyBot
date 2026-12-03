@@ -78,6 +78,8 @@ pub struct WsSerializedEvent {
 pub struct AppState {
     pub event_bus: Arc<EventBus>,
     pub adapter_manager: Arc<AdapterManager>,
+    /// bot 实例管理（`bots.yaml` 热生效 CRUD；RFC-0002 §4.10）
+    pub bot_admin: Arc<easybot_core::adapter::BotAdmin>,
     pub session_manager: Arc<SessionManager>,
     pub message_store: Arc<dyn MessageStore>,
     pub auth_manager: Arc<ApiKeyManager>,
@@ -108,6 +110,17 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// 覆盖 `bots.yaml` 路径（main 在解析出真实配置目录后调用）。
+    ///
+    /// `AppState::new` 只能用默认 home 猜测；真实路径来自 `--dir` / `EASYBOT_HOME`，
+    /// 必须由启动流程显式注入，否则 UI 会读写到错误目录。
+    pub fn set_bots_file(&mut self, bots_file: std::path::PathBuf) {
+        self.bot_admin = Arc::new(easybot_core::adapter::BotAdmin::new(
+            bots_file,
+            self.adapter_manager.clone(),
+        ));
+    }
+
     /// 创建新的应用状态
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -122,6 +135,15 @@ impl AppState {
         log_collector: Arc<log_collector::LogCollector>,
         admin_password: String,
     ) -> Self {
+        // bot 管理服务：bots.yaml 路径默认取 `{EASYBOT_HOME}/bots.yaml`；
+        // 调用方可随后用 `set_bots_file()` 覆盖为实测的配置目录。
+        let bots_file =
+            easybot_core::config::resolve_home(None).join(easybot_core::config::BOTS_FILE_NAME);
+        let bot_admin = Arc::new(easybot_core::adapter::BotAdmin::new(
+            bots_file,
+            adapter_manager.clone(),
+        ));
+
         let max_clients = config.api.websocket.max_clients.max(1);
         let config_arc = Arc::new(config);
         let raw_payload_enabled = config_arc.api.raw_payload_enabled;
@@ -184,6 +206,7 @@ impl AppState {
         Self {
             event_bus,
             adapter_manager,
+            bot_admin,
             session_manager,
             message_store,
             auth_manager,
@@ -219,6 +242,7 @@ mod outbox_tests {
             actor_id: "customer-1".into(),
             idempotency_key: Some("request-123".into()),
             platform: "telegram".into(),
+            bot_id: "telegram".into(),
             chat_id: "chat-1".into(),
             request_json: serde_json::json!({"text": "hello"}),
             created_at: 1,
@@ -256,6 +280,7 @@ mod outbox_tests {
             actor_id: "customer-1".into(),
             idempotency_key: None,
             platform: "telegram".into(),
+            bot_id: "telegram".into(),
             chat_id: "chat-1".into(),
             request_json: serde_json::json!({"text": "retain me"}),
             created_at: 2,
