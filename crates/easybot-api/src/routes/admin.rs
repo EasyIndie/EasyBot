@@ -12,8 +12,51 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// GET /admin — 管理后台 SPA
-pub async fn admin_page() -> Html<&'static str> {
-    Html(include_str!("../../templates/gen/admin.html"))
+///
+/// 开发期（`EASYBOT_DEV_ASSETS=1` + debug 构建）改为**每次请求从磁盘组装**：
+/// 改 `templates/js/*.js` / `css/*.css` 后刷新浏览器即生效，不必重新编译。
+pub async fn admin_page() -> axum::response::Response {
+    use axum::response::IntoResponse;
+
+    #[cfg(debug_assertions)]
+    if crate::dev_assets::enabled() {
+        return match crate::dev_assets::render_admin(true) {
+            Ok(html) => (
+                [
+                    (axum::http::header::CACHE_CONTROL, "no-store"),
+                    (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                ],
+                html,
+            )
+                .into_response(),
+            Err(e) => (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("dev assets 组装失败：{e}"),
+            )
+                .into_response(),
+        };
+    }
+
+    Html(include_str!("../../templates/gen/admin.html")).into_response()
+}
+
+/// GET /admin/_dev/revision — 开发期模板指纹（供页面自动刷新）
+pub async fn dev_revision() -> axum::response::Response {
+    use axum::response::IntoResponse;
+
+    #[cfg(debug_assertions)]
+    if crate::dev_assets::enabled() {
+        return (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            crate::dev_assets::revision(),
+        )
+            .into_response();
+    }
+    (
+        axum::http::StatusCode::NOT_FOUND,
+        "dev assets disabled (set EASYBOT_DEV_ASSETS=1 in a debug build)",
+    )
+        .into_response()
 }
 
 /// 登录请求体

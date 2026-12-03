@@ -1,7 +1,26 @@
 ## [Unreleased]
 
+### Added
+
+- **管理后台本地开发循环**（`make ui` / `make ui-smoke`）：debug 构建下设置
+  `EASYBOT_DEV_ASSETS=1` 后，`GET /admin` 每次请求从 `templates/` 重新拼装，
+  改 `js/*.js`、`css/*.css`、`admin_layout.html` **保存即生效**（页面轮询
+  `/admin/_dev/revision` 自动刷新），不必重新编译；`scripts/test-admin-ui.sh`
+  用真二进制 + 真 HTTP 覆盖「0 bot 也能建 bot」、下拉数据源语义与热模板生效，
+  已接入 `release-preflight`。
+
 ### Fixed
 
+- **新建 bot 的平台下拉为空（无法创建第一个 bot）**：下拉数据源误用
+  `GET /api/v1/adapters`（运行**实例**列表），0 个 bot 时必然为空。新增
+  `GET /api/v1/adapters/types`（返回**已注册类型** + 每类型实例数），后台下拉、
+  过滤栏与「已注册但无实例」提示卡统一改用它；编辑中的 bot 若类型已被卸载，
+  下拉会保留并标注「未注册」，不会被静默改成第一个平台。
+- **管理后台 checkbox 错位**：全局 `input { width: 100% }` 把复选框也拉满整行，
+  导致「清空已有凭据 / 启用」的方框居中、文字换行。新增 `.checkbox-row` 与
+  `input[type=checkbox] { width: auto }` 修复；「清空已有凭据」仅编辑时显示。
+- **`/admin` 被登录限流误伤**：严格限流（5 次/分钟、burst 2）原先挂在整条
+  `/admin` 路由上，刷新几次页面就 429。现只作用于 `POST /admin/login`。
 - **`easybot-version.json` 漏报升级迁移**：release 工作流把 `requires_db_migration` /
   `migrations` / `requires_config_migration` 硬编码为空，v0.0.48（schema 4→5 +
   `bots.yaml` BREAKING）发布出去的清单因此显示「无需迁移」，`easybot check-update`

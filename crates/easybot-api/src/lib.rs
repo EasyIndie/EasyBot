@@ -18,6 +18,8 @@ use std::sync::Arc;
 use tokio::sync::{Semaphore, broadcast};
 
 pub mod config_manager;
+#[cfg(debug_assertions)]
+pub mod dev_assets;
 pub mod log_collector;
 pub mod metrics;
 pub mod middleware;

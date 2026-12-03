@@ -46,6 +46,30 @@ Plugins (easybot-plugin-sdk)  进程外适配器插件（独立可执行文件 �
 | `docs.html` | `templates/docs_layout.html` + `docs/*.md` + `vendor/` |
 | `home.html` | `templates/home_layout.html` |
 
+### 管理后台前端迭代（改完立刻看，不要等部署）
+
+```bash
+make ui          # 或 bash scripts/dev-ui.sh —— http://127.0.0.1:8080/admin (密码 devpass)
+make ui-smoke    # 端到端冒烟：0 bot 建 bot / 下拉数据源 / 热模板生效
+```
+
+`make ui` 会以 `EASYBOT_DEV_ASSETS=1` 启动 debug 构建：`GET /admin` **每次请求**都从
+`templates/` 重新拼装（layout + `js/*.js` + `css/*.css`），页面还轮询
+`/admin/_dev/revision` **自动刷新**。所以：
+
+| 改什么 | 需要做什么 |
+|---|---|
+| `templates/js/*.js`、`css/*.css`、`admin_layout.html` | 保存 → 浏览器 1 秒内自动刷新（**不用编译**） |
+| Rust 代码 | 重启 `make ui`（cargo 会重新编译） |
+
+两条硬约束（都有测试守着）：
+1. `dev_assets::render_admin(false)` 必须与 `build.rs` 产物**逐字节一致**
+   （`dev_assets::tests::dev_assembly_matches_build_output`），否则本地看着对、
+   编译进二进制的不一样。
+2. 管理后台的**数据源语义**：`/api/v1/adapters` 是**实例**（bot），
+   `/api/v1/adapters/types` 是**已注册类型**。下拉框必须用后者 —— 用前者会出现
+   「0 个 bot → 下拉为空 → 建不了第一个 bot」的死锁（v0.0.48 踩过）。
+
 ### 版本化迁移系统
 
 `crates/easybot-core/src/storage/migration.rs` — 数据库 schema 从"幂等全量建表"升级为"版本化增量迁移"。

@@ -139,6 +139,7 @@ macro_rules! openapi_attrs {
                 routes::health::live,
                 routes::health::ready,
                 routes::adapters::list_adapters,
+                routes::adapters::list_adapter_types,
                 routes::adapters::start_adapter,
                 routes::adapters::stop_adapter,
                 routes::adapters::adapter_status,
@@ -228,6 +229,8 @@ macro_rules! openapi_attrs {
                     routes::health::ReadinessResponse,
                     // Adapters
                     routes::adapters::AdapterListResponse,
+                    routes::adapters::AdapterTypesResponse,
+                    routes::adapters::AdapterTypeItem,
                     routes::adapters::AdapterItem,
                     // Messages
                     routes::messages::SendMessageRequest,

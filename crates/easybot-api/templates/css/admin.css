@@ -88,6 +88,13 @@ table tr:hover { background: #1c1e2e; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 input, textarea, select { background: var(--bg-tertiary); border: 1px solid var(--border-default); border-radius: 6px; padding: 8px 12px; color: var(--text-secondary); font-size: 14px; width: 100%; }
 input:focus, textarea:focus, select:focus { border-color: var(--accent); outline: none; }
+
+/* checkbox/radio 不应继承 input 的 width:100%（否则在 flex 行里被拉满、文字被挤到右侧） */
+input[type="checkbox"], input[type="radio"] { width: auto; flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
+input[type="checkbox"] { inline-size: 16px; block-size: 16px; }
+/* 单行复选框（如「启用」「清空凭据」）：左侧方框 + 右侧文字，整体左对齐 */
+.checkbox-row { display: flex; align-items: center; gap: 8px; }
+.checkbox-row > label { margin: 0; font-size: 13px; font-weight: 400; color: var(--text-secondary); cursor: pointer; }
 textarea { font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace; font-size: 13px; resize: vertical; min-height: 100px; }
 label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom: 4px; }
 .form-group { margin-bottom: 12px; }

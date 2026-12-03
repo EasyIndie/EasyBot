@@ -142,3 +142,67 @@ bots:
     expect(bots.map(b => b.id)).toEqual(['a', 'b']);
   });
 });
+
+describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
+  // 回归：此前下拉数据来自 /api/v1/adapters（**实例**列表），
+  // 0 个 bot 时必然为空 → 无法创建第一个 bot（死锁）。
+  it('用 /adapters/types 填充下拉，0 实例时也有选项', async () => {
+    const dom = new JSDOM(
+      `<select id="bot-form-platform"></select>
+       <select id="bots-platform-filter"><option value="">所有平台</option></select>
+       <div id="bot-form-error"></div>`,
+      { runScripts: 'outside-only' },
+    );
+    const w = dom.window;
+    const calls = [];
+    w.fetch = async (path) => {
+      calls.push(path);
+      if (path === '/api/v1/adapters/types') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            types: [
+              { platform: 'telegram', display_name: 'Telegram', instances: 0 },
+              { platform: 'wechat', display_name: '微信', instances: 0 },
+            ],
+            total: 2,
+          }),
+        };
+      }
+      throw new Error('unexpected path ' + path);
+    };
+    w.eval('var apiKey = "test-key";');
+    // 最小 api() 桩：23-bots.js 依赖 10-core.js 的 api()
+    w.eval('async function api(path, opts){ const r = await fetch(path, opts); const t = await r.text(); const d = t ? JSON.parse(t) : null; if (!r.ok) { const e = new Error((d && d.message) || r.statusText); e.status = r.status; throw e; } return d; }');
+    w.eval(readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8'));
+    w.eval(bots);
+
+    await w.ensureBotPlatformOptions();
+
+    expect(calls).toContain('/api/v1/adapters/types');
+    const select = w.document.getElementById('bot-form-platform');
+    expect(Array.from(select.options).map(o => o.value)).toEqual(['telegram', 'wechat']);
+    // 过滤栏也同步（保留「所有平台」占位项）
+    const filter = w.document.getElementById('bots-platform-filter');
+    expect(Array.from(filter.options).map(o => o.value)).toEqual(['', 'telegram', 'wechat']);
+    expect(w.document.getElementById('bot-form-error').textContent).toBe('');
+  });
+
+  it('类型接口失败时给出可操作提示，而不是静默空下拉', async () => {
+    const dom = new JSDOM(
+      `<select id="bot-form-platform"></select><div id="bot-form-error"></div>`,
+      { runScripts: 'outside-only' },
+    );
+    const w = dom.window;
+    w.fetch = async () => ({ ok: false, status: 500, statusText: 'err', text: async () => '{"message":"boom"}' });
+    w.eval('var apiKey = "test-key";');
+    // 最小 api() 桩：23-bots.js 依赖 10-core.js 的 api()
+    w.eval('async function api(path, opts){ const r = await fetch(path, opts); const t = await r.text(); const d = t ? JSON.parse(t) : null; if (!r.ok) { const e = new Error((d && d.message) || r.statusText); e.status = r.status; throw e; } return d; }');
+    w.eval(readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8'));
+    w.eval(bots);
+
+    await w.ensureBotPlatformOptions();
+    expect(w.document.getElementById('bot-form-error').textContent).toContain('无法获取已注册平台列表');
+  });
+});

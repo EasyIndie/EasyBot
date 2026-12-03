@@ -19,28 +19,60 @@ function botPlatformLabel(platform) {
   return BOT_PLATFORM_LABELS[platform] || ('🔌 ' + platform);
 }
 
-// 新建/编辑时可选平台：从 /adapters 的已注册类型推导（含插件）
-async function ensureBotPlatformOptions() {
+// 已注册的 transport 类型（下拉数据源）。
+// 必须用 /adapters/types（类型）而不是 /adapters（实例）：后者在「一个 bot 都还没建」
+// 时是空的，会导致「下拉无选项 → 建不了第一个 bot」的死锁。
+let botPlatformTypes = null;
+
+async function fetchBotPlatformTypes() {
+  if (botPlatformTypes) return botPlatformTypes;
+  const data = await api('/api/v1/adapters/types');
+  botPlatformTypes = (data.types || []).map(t => ({ platform: t.platform, displayName: t.display_name, instances: t.instances || 0 }));
+  return botPlatformTypes;
+}
+
+// 填充「新建/编辑」下拉与顶部过滤栏；extraPlatforms = 当前 bot 的类型（可能插件已卸载）
+async function ensureBotPlatformOptions(extraPlatforms = []) {
   const select = document.getElementById('bot-form-platform');
-  if (!select || select.options.length > 1) return;
+  const filter = document.getElementById('bots-platform-filter');
   try {
-    const data = await api('/api/v1/adapters?limit=500');
-    const platforms = Array.from(new Set((data.adapters || []).map(a => a.platform))).sort();
-    // 过滤栏也同步
-    const filter = document.getElementById('bots-platform-filter');
-    platforms.forEach(p => {
-      const opt = document.createElement('option');
-      opt.value = p;
-      opt.textContent = botPlatformLabel(p);
-      select.appendChild(opt);
-      if (filter && !filter.querySelector(`option[value="${p}"]`)) {
-        const fopt = opt.cloneNode(true);
-        filter.appendChild(fopt);
-      }
-    });
+    const types = await fetchBotPlatformTypes();
+    const platforms = Array.from(new Set([...types.map(t => t.platform), ...extraPlatforms])).sort();
+
+    if (select && select.options.length === 0) {
+      types.sort((a, b) => a.platform.localeCompare(b.platform)).forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t.platform;
+        opt.textContent = t.displayName ? `${botPlatformLabel(t.platform)} · ${t.displayName}` : botPlatformLabel(t.platform);
+        select.appendChild(opt);
+      });
+      // 当前 bot 的类型若已不在列表中（插件卸载），补一项，避免静默改成第一项
+      extraPlatforms.forEach(p => {
+        if (!select.querySelector(`option[value="${p}"]`)) {
+          const opt = document.createElement('option');
+          opt.value = p;
+          opt.textContent = `${botPlatformLabel(p)}（未注册）`;
+          opt.disabled = true;
+          select.appendChild(opt);
+        }
+      });
+    }
+    if (filter) {
+      platforms.forEach(p => {
+        if (!filter.querySelector(`option[value="${p}"]`)) {
+          const opt = document.createElement('option');
+          opt.value = p;
+          opt.textContent = botPlatformLabel(p);
+          filter.appendChild(opt);
+        }
+      });
+    }
   } catch (e) {
-    // 未连接时也要能用：允许手填（后端会校验平台是否已注册）
-    console.warn('failed to load adapter platforms', e);
+    console.warn('failed to load adapter types', e);
+    const errEl = document.getElementById('bot-form-error');
+    if (errEl && !errEl.textContent) {
+      errEl.textContent = '无法获取已注册平台列表（' + (e.message || e) + '）；请确认网关在运行且已加载适配器。';
+    }
   }
 }
 
@@ -215,19 +247,27 @@ async function botAction(id, action, button) {
 async function openBotModal(id) {
   const modal = document.getElementById('bot-modal');
   if (!modal) return;
-  await ensureBotPlatformOptions();
   const bot = id ? botsCache.find(b => b.id === id) : null;
+  await ensureBotPlatformOptions(bot ? [bot.platform] : []);
 
   document.getElementById('bot-modal-title').textContent = bot ? `编辑 bot：${bot.id}` : '新建 bot';
   const idInput = document.getElementById('bot-form-id');
   idInput.value = bot ? bot.id : '';
   idInput.disabled = !!bot; // 路由身份不可改（会话 key/target 前缀）
-  document.getElementById('bot-form-platform').value = bot ? bot.platform : '';
+  const platformSelect = document.getElementById('bot-form-platform');
+  if (bot) {
+    platformSelect.value = bot.platform;
+  } else if (platformSelect.options.length > 0) {
+    platformSelect.selectedIndex = 0;
+  }
   document.getElementById('bot-form-token').value = '';
   document.getElementById('bot-form-token').placeholder = bot && bot.token_configured
     ? '已配置（留空 = 保持不变）'
     : '留空 = 不设置；建议填写 ${TELEGRAM_BOT_TOKEN}';
   document.getElementById('bot-form-clear-token').checked = false;
+  // 「清空已有凭据」只对编辑有意义；新建时隐藏整行
+  const clearRow = document.getElementById('bot-form-clear-token-row');
+  if (clearRow) clearRow.style.display = bot ? '' : 'none';
   document.getElementById('bot-form-base-url').value = '';
   document.getElementById('bot-form-data-dir').value = bot ? (bot.data_dir || '') : '';
   document.getElementById('bot-form-enabled').checked = bot ? !!bot.enabled : true;
@@ -324,8 +364,8 @@ async function renderBotHints(bots) {
   const hint = document.getElementById('bots-hint');
   if (!hint) return;
   try {
-    const adapters = await api('/api/v1/adapters?limit=500');
-    const registered = Array.from(new Set((adapters.adapters || []).map(a => a.platform)));
+    const typesData = await api('/api/v1/adapters/types');
+    const registered = (typesData.types || []).map(t => t.platform);
     const configured = new Set(bots.map(b => b.platform));
     const missing = registered.filter(p => !configured.has(p));
     if (missing.length === 0) {

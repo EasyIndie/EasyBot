@@ -70,6 +70,12 @@ drill-bots:  ## 数据库 bot_id 迁移演练（v4→v5→回滚，临时目录�
 deps-duplicates:  ## 多版本依赖清单（预算门禁，见 docs/other/dependency-duplicates.md）
 	bash scripts/check-dependency-duplicates.sh --list
 
+ui:  ## 管理后台开发服务器（EASYBOT_DEV_ASSETS=1：改 JS/CSS 刷新即生效）
+	bash scripts/dev-ui.sh
+
+ui-smoke:  ## 管理后台端到端冒烟（0 bot 建 bot、下拉数据源、热模板）
+	bash scripts/test-admin-ui.sh
+
 disk:  ## 显示可回收空间与安全清理选项（不删除）
 	bash scripts/dev-disk.sh
 

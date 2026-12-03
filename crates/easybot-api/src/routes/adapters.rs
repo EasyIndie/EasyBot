@@ -60,6 +60,68 @@ pub struct AdapterItem {
     pub next_retry_in_ms: Option<u64>,
 }
 
+/// 获取已注册的 transport 类型（区别于 `/adapters` 的实例列表）
+#[derive(Serialize, ToSchema)]
+pub struct AdapterTypesResponse {
+    pub types: Vec<AdapterTypeItem>,
+    pub total: usize,
+}
+
+/// 一个**已注册**的 transport 类型
+///
+/// `GET /adapters` 返回的是**实例**（bot）；这个接口返回的是**类型**——
+/// 即进程已注册的工厂（内置 5 平台 + 已加载插件）。管理后台「新建 bot」
+/// 的平台下拉必须用它：按实例列表推导会造成「0 个 bot → 下拉为空 →
+/// 无法创建第一个 bot」的死锁。
+#[derive(Serialize, ToSchema)]
+pub struct AdapterTypeItem {
+    /// transport 类型（即 `platform`）
+    #[schema(example = "telegram")]
+    pub platform: String,
+    /// 展示名
+    #[schema(example = "Telegram")]
+    pub display_name: String,
+    /// 该类型下已配置的 bot 实例数（含未启动）
+    pub instances: usize,
+}
+
+/// 列出已注册的 transport 类型
+///
+/// 与 `GET /adapters` 的区别：后者是运行实例（bot），此接口是**类型**，
+/// 因此在「一个 bot 都还没创建」时也能拿到可选项。
+#[utoipa::path(
+    get,
+    path = "/api/v1/adapters/types",
+    tag = "Adapters",
+    responses(
+        (status = 200, description = "Registered adapter types (not instances)", body = AdapterTypesResponse)
+    )
+)]
+pub async fn list_adapter_types(State(state): State<AppState>) -> Json<AdapterTypesResponse> {
+    let mut types = state.adapter_manager.registry().list_platforms().await;
+    types.sort_by(|a, b| a.0.cmp(&b.0));
+
+    // 每个类型下已配置的实例数（来自 bots.yaml，而不是「已启动」）
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for bot in state.adapter_manager.bots().await.bots {
+        *counts.entry(bot.platform).or_default() += 1;
+    }
+
+    let types: Vec<AdapterTypeItem> = types
+        .into_iter()
+        .map(|(platform, display_name)| AdapterTypeItem {
+            instances: counts.get(&platform).copied().unwrap_or(0),
+            platform,
+            display_name,
+        })
+        .collect();
+
+    Json(AdapterTypesResponse {
+        total: types.len(),
+        types,
+    })
+}
+
 /// 获取适配器列表
 #[utoipa::path(
     get,

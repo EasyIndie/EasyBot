@@ -461,6 +461,8 @@ pub fn create_router(state: AppState) -> Router {
     let protected_routes = Router::new()
         // 适配器管理
         .route("/adapters", get(routes::adapters::list_adapters))
+        // 已注册的 transport **类型**（新建 bot 的下拉数据源；与实例列表区分）
+        .route("/adapters/types", get(routes::adapters::list_adapter_types))
         // bot 实例管理（RFC-0002）：按 bot_id 增删改查 + 启停，热生效
         .route(
             "/bots",
@@ -720,8 +722,10 @@ pub fn create_router(state: AppState) -> Router {
     // 文档页
     let docs = Router::new().route("/docs", get(routes::docs::docs_page));
     // 管理后台（SPA + 密码登录 API，带严格的速率限制）
-    let admin = Router::new()
-        .route("/admin", get(routes::admin::admin_page))
+    // 严格限流只作用于**登录提交**：此前它挂在整条 /admin 路由上，
+    // 于是「打开后台 → 登录 → 刷新」第 3 次就会被 429（burst 2、5 次/分钟），
+    // 正常使用（含本地开发频繁刷新）都会被误伤。
+    let admin_login = Router::new()
         .route(
             "/admin/login",
             post(routes::admin::admin_login).layer(RequestBodyLimitLayer::new(4 * 1024)),
@@ -730,6 +734,11 @@ pub fn create_router(state: AppState) -> Router {
             admin_login_rl,
             crate::middleware::rate_limit::rate_limit_middleware,
         ));
+
+    let admin = Router::new()
+        .route("/admin", get(routes::admin::admin_page))
+        .route("/admin/_dev/revision", get(routes::admin::dev_revision))
+        .merge(admin_login);
 
     // ── TraceLayer with sensitive header redaction ──
     // SECURITY: Authorization header values are not logged
