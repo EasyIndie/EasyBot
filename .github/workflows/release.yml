@@ -52,6 +52,10 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Extracted version: $VERSION from tag: v$VERSION"
+          # 上一版本 tag：供 generate-version-manifest.sh 计算 schema 迁移与破坏性变更
+          PREV_TAG=$(git describe --tags --abbrev=0 --match 'v*' "v$VERSION^" 2>/dev/null || true)
+          echo "prev_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+          echo "Previous tag: ${PREV_TAG:-<none>}"
 
       - name: Verify tag and release metadata are immutable and consistent
         env:
@@ -84,44 +88,14 @@ jobs:
       - name: Generate easybot-version.json
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          PREV_TAG: ${{ steps.version.outputs.prev_tag }}
         run: |
-          SCHEMA_VERSION=$(sed -nE 's/^pub const SCHEMA_VERSION: i64 = ([0-9]+);$/\1/p' crates/easybot-core/src/storage/migration.rs)
-          PLUGIN_ABI_VERSION=$(sed -nE 's/^pub const EASYBOT_PLUGIN_ABI_VERSION: u32 = ([0-9]+);$/\1/p' crates/easybot-plugin-sdk/src/lib.rs)
-          test -n "$SCHEMA_VERSION"
-          test -n "$PLUGIN_ABI_VERSION"
-          # breaking_changes 取自 CHANGELOG 本版本的 `### Breaking Changes` 段落，
-          # 升级时由 `easybot update` 展示给操作者（避免静默破坏性升级）。
-          BREAKING=$(awk -v ver="$VERSION" '
-            function emit() {
-              if (cur != "") {
-                gsub(/\\/, "\\\\", cur); gsub(/"/, "\\\"", cur);
-                printf "%s\"%s\"", (n++ ? "," : ""), cur; cur = ""
-              }
-            }
-            /^## \[/ { if (found) exit; if (index($0, "[" ver "]")) found = 1; next }
-            found && /^### Breaking Changes/ { inb = 1; next }
-            found && /^### / { if (inb) { emit(); inb = 0 } }
-            inb && /^- / { emit(); cur = $0; sub(/^- /, "", cur); next }
-            inb && /^[ \t]+[^ \t]/ { l = $0; sub(/^[ \t]+/, "", l); cur = (cur == "" ? l : cur " " l); next }
-            inb && /^[ \t]*$/ { emit(); next }
-            END { emit() }
-          ' CHANGELOG.md)
-          cat > easybot-version.json <<EOF
-          {
-            "version": "$VERSION",
-            "tag": "v$VERSION",
-            "release_date": "$(date +%Y-%m-%d)",
-            "schema_version": $SCHEMA_VERSION,
-            "requires_db_migration": false,
-            "migrations": [],
-            "requires_config_migration": false,
-            "config_changes": [],
-            "breaking_changes": [$BREAKING],
-            "plugin_abi_version": $PLUGIN_ABI_VERSION,
-            "min_upgradable_from": "0.0.26"
-          }
-          EOF
-          echo "Generated easybot-version.json for v$VERSION"
+          # schema/迁移/破坏性变更全部从仓库真值推导（脚本可在本地复跑核对）。
+          # 早先这里把 requires_db_migration / migrations / requires_config_migration
+          # 硬编码为空，导致 v0.0.48（schema 4->5 + bots.yaml BREAKING）的清单漏报迁移。
+          bash scripts/generate-version-manifest.sh "$VERSION" "$PREV_TAG" > easybot-version.json
+          echo "Generated easybot-version.json for v$VERSION:"
+          cat easybot-version.json
 
       - name: Upload easybot-version.json
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

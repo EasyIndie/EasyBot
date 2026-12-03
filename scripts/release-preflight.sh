@@ -56,6 +56,7 @@ bash -n scripts/production-restore.sh scripts/test-production-restore.sh
 bash -n scripts/production-backup-retention.sh scripts/test-production-backup-retention.sh
 bash -n scripts/test-release-workflow-security.sh
 bash -n scripts/check-dependency-duplicates.sh
+bash -n scripts/generate-version-manifest.sh scripts/test-version-manifest.sh
 bash scripts/test-backup.sh >/dev/null
 bash scripts/test-release-assets.sh >/dev/null
 bash scripts/test-commercial-launch-gate.sh >/dev/null
@@ -69,5 +70,6 @@ bash scripts/test-production-restore.sh >/dev/null
 bash scripts/test-production-backup-retention.sh >/dev/null
 bash scripts/test-release-workflow-security.sh >/dev/null
 bash scripts/check-dependency-duplicates.sh >/dev/null
+bash scripts/test-version-manifest.sh >/dev/null
 cargo test -q -p easybot-api openapi_v1_contract_snapshot -- --test-threads=1
 echo "Commercial release preflight passed for v$VERSION"

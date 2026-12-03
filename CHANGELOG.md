@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+### Fixed
+
+- **`easybot-version.json` 漏报升级迁移**：release 工作流把 `requires_db_migration` /
+  `migrations` / `requires_config_migration` 硬编码为空，v0.0.48（schema 4→5 +
+  `bots.yaml` BREAKING）发布出去的清单因此显示「无需迁移」，`easybot check-update`
+  无法提示操作者。现改为由仓库真值推导的 `scripts/generate-version-manifest.sh`
+  （对比上一 tag 的 `SCHEMA_VERSION` 得出迁移清单；从 CHANGELOG 的
+  `### Breaking Changes` 段与 `**BREAKING` 条目得出破坏性变更），并附回归测试
+  `scripts/test-version-manifest.sh`（已接入 release-preflight）。
+  v0.0.48 的 release 资产已按新逻辑重新生成并覆盖。
+
 ## [0.0.48] - 2026-12-03
 
 ### Added
