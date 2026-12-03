@@ -131,6 +131,13 @@
   失败（PR #228 因此在 merge queue 里被弹回，`exit status: 56`）。开启 `vendored` 特性后
   由 `utoipa-swagger-ui-vendored` 以字节内嵌，构建完全离线、可复现。
 
+### Security
+
+- **`curve25519-dalek` 升级到 5.1.0**（`RUSTSEC-2026-0620`）：该 crate 的 AVX-512 后端在
+  标量乘法上存在算术 bug（advisory 声明 `patched = [">= 5.1.0"]`）。它经 `ed25519-dalek 3.0`
+  进入本仓（插件签名校验链路）。默认构建不启用 AVX-512 后端，但按供应链门禁要求一律升级到位；
+  发布流水线的 `cargo-deny` 检查随之通过。
+
 ## [0.0.47] - 2026-11-25
 
 ### Fixed
