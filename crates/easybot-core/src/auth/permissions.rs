@@ -48,6 +48,82 @@ pub enum Permission {
     PluginsManage,
 }
 
+/// 所有权限的规范名（= `Debug` 小写，`require_permission` 的匹配格式）。
+pub fn all_permission_names() -> Vec<&'static str> {
+    [
+        Permission::MessagesRead,
+        Permission::MessagesSend,
+        Permission::AdaptersRead,
+        Permission::AdaptersManage,
+        Permission::ConfigRead,
+        Permission::ConfigWrite,
+        Permission::SessionsRead,
+        Permission::SessionsManage,
+        Permission::WebSocketConnect,
+        Permission::ApiKeysManage,
+        Permission::MetricsRead,
+        Permission::AuditRead,
+        Permission::BillingRead,
+        Permission::BillingWrite,
+        Permission::LogsRead,
+        Permission::SystemRead,
+        Permission::PluginsRead,
+        Permission::PluginsManage,
+    ]
+    .iter()
+    .map(|p| permission_canonical_name(*p))
+    .collect()
+}
+
+/// 权限的规范名（`Debug` 小写）：`MessagesSend` → `messagessend`。
+pub fn permission_canonical_name(permission: Permission) -> &'static str {
+    match permission {
+        Permission::MessagesRead => "messagesread",
+        Permission::MessagesSend => "messagessend",
+        Permission::AdaptersRead => "adaptersread",
+        Permission::AdaptersManage => "adaptersmanage",
+        Permission::ConfigRead => "configread",
+        Permission::ConfigWrite => "configwrite",
+        Permission::SessionsRead => "sessionsread",
+        Permission::SessionsManage => "sessionsmanage",
+        Permission::WebSocketConnect => "websocketconnect",
+        Permission::ApiKeysManage => "apikeysmanage",
+        Permission::MetricsRead => "metricsread",
+        Permission::AuditRead => "auditread",
+        Permission::BillingRead => "billingread",
+        Permission::BillingWrite => "billingwrite",
+        Permission::LogsRead => "logsread",
+        Permission::SystemRead => "systemread",
+        Permission::PluginsRead => "pluginsread",
+        Permission::PluginsManage => "pluginsmanage",
+    }
+}
+
+/// 解析用户输入的权限名（大小写/分隔符不敏感）：`messages:send` → `messagessend`。
+///
+/// `*` 原样返回（全部权限）。未知名字返回错误并列出候选，便于 CLI/UI 提示。
+pub fn parse_permission_name(input: &str) -> Result<String, String> {
+    let trimmed = input.trim();
+    if trimmed == "*" {
+        return Ok("*".to_string());
+    }
+    let normalized: String = trimmed
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if normalized.is_empty() {
+        return Err("empty permission name".to_string());
+    }
+    if all_permission_names().contains(&normalized.as_str()) {
+        return Ok(normalized);
+    }
+    Err(format!(
+        "unknown permission '{input}' (valid: *) or {}",
+        all_permission_names().join(", ")
+    ))
+}
+
 /// 检查 AuthInfo 是否持有所需权限
 ///
 /// `"*"` 通配符或对应的权限名称均视为授权通过。

@@ -9,7 +9,8 @@
 
 use super::PluginRegistry;
 use super::types::{
-    PluginArtifact, PluginCatalog, PluginRegistryError, PluginSource, PluginVersionMeta,
+    CATALOG_SCHEMA_VERSION, PLUGIN_META_SCHEMA_VERSION, PluginArtifact, PluginCatalog,
+    PluginRegistryError, PluginSource, PluginVersionMeta,
 };
 use crate::updater::github::GitHubClient;
 use crate::updater::types::UpdateError;
@@ -93,6 +94,13 @@ impl PluginRegistry for GitHubRegistry {
 
         let text = client.raw_file(CATALOG_FILE).await.map_err(map_err)?;
         let catalog: PluginCatalog = serde_json::from_str(&text)?;
+        // schema 版本门禁：过新的目录说明客户端需升级，不静默按老语义解析
+        if catalog.schema_version > CATALOG_SCHEMA_VERSION {
+            return Err(PluginRegistryError::InvalidCatalog(format!(
+                "catalog schemaVersion {} 过新（本版支持 {}），请升级 EasyBot",
+                catalog.schema_version, CATALOG_SCHEMA_VERSION
+            )));
+        }
         Ok(catalog)
     }
 
@@ -120,7 +128,15 @@ impl PluginRegistry for GitHubRegistry {
                 .map_err(map_err)?;
 
             match serde_json::from_str::<PluginVersionMeta>(&text) {
-                Ok(meta) => versions.push(meta),
+                Ok(meta) if meta.schema_version <= PLUGIN_META_SCHEMA_VERSION => {
+                    versions.push(meta)
+                }
+                Ok(meta) => tracing::warn!(
+                    "Skipping release {} with schemaVersion {} (supported: {})",
+                    release.tag_name,
+                    meta.schema_version,
+                    PLUGIN_META_SCHEMA_VERSION
+                ),
                 Err(e) => {
                     tracing::warn!(
                         "Skipping release {} with invalid {PLUGIN_META_FILE}: {e}",

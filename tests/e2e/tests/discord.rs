@@ -44,7 +44,6 @@ async fn setup() -> (Router, String, MockServer) {
                     Ok(boxed)
                 })
             }),
-            &["DISCORD_BOT_TOKEN"],
         )
         .await;
 

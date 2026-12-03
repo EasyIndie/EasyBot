@@ -154,8 +154,13 @@ where
             (Response::ok(id, json!(result)), false)
         }
         methods::INIT => {
-            let config = serde_json::from_value::<InitParams>(request.params.clone())
-                .ok()
+            let params = serde_json::from_value::<InitParams>(request.params.clone()).ok();
+            // 多实例（RFC-0002 §4.8）：宿主告知本进程属于哪个 bot 实例；
+            // 插件可用 `instance_id()` / `data_dir()` 隔离自有状态。
+            if let Some(instance) = params.as_ref().and_then(|p| p.instance.clone()) {
+                let _ = crate::INSTANCE.set(instance);
+            }
+            let config = params
                 .and_then(|p| serde_json::from_value::<AdapterConfig>(p.config).ok())
                 .unwrap_or_else(empty_adapter_config);
             match adapter.init(config).await {
@@ -419,6 +424,7 @@ mod tests {
         fn status_summary(&self) -> easybot_core::AdapterStatusSummary {
             easybot_core::AdapterStatusSummary {
                 platform: "sdk-mock".into(),
+                bot_id: None,
                 display_name: "SDK Mock".into(),
                 state: self.state.clone(),
                 connected: self.state == AdapterState::Connected,

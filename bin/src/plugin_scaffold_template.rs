@@ -283,6 +283,8 @@ impl PlatformAdapter for __EASYBOT_STRUCT_NAME__ {
     fn status_summary(&self) -> AdapterStatusSummary {
         AdapterStatusSummary {
             platform: self.platform_name().to_string(),
+            // 多实例：宿主注入实例身份后回填（未注入时为 None，单实例部署兼容）
+            bot_id: None,
             display_name: self.display_name().to_string(),
             state: self.state.clone(),
             connected: self.state == AdapterState::Connected,
@@ -297,6 +299,13 @@ impl PlatformAdapter for __EASYBOT_STRUCT_NAME__ {
 
 // 适配器实现到此为止。**进程入口在 `src/main.rs`**（进程外插件）:
 //     easybot_plugin_sdk::run_plugin!(__EASYBOT_STRUCT_NAME__, __EASYBOT_STRUCT_NAME__::new);
+//
+// ── 多实例（同一插件跑多个 bot）─────────────────────────────────────
+// 宿主可能把本插件 spawn 成多个进程（`bots.yaml` 里同一 platform 有多条）。
+// 任何**自有持久化状态**（凭据、游标、缓存）必须按实例隔离：
+//     let id  = easybot_plugin_sdk::instance_id();       // 例如 "myplugin-work"
+//     let dir = easybot_plugin_sdk::data_dir();          // 宿主解析好的实例目录
+// 否则两个实例会互相覆盖（这是"同平台多机器人不串扰"的前提）。
 "#;
 
 /// `src/main.rs`：进程外插件入口（`run_plugin!`）。

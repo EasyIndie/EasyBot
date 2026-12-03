@@ -176,6 +176,9 @@ pub fn attachment_for_type(media_type: MediaType) -> MediaAttachment {
 }
 
 // ── SendMediaParams 快捷构建器 ──
+//
+// 六种媒体类型对称提供：即便当前只有 image/document 被测试使用，保留全套是
+// fixture crate 的契约（新增媒体测试时直接用，避免再复制结构体字面量）。
 
 pub fn send_image_params(chat_id: impl Into<String>) -> SendMediaParams {
     SendMediaParams {

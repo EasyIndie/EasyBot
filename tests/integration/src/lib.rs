@@ -123,6 +123,13 @@ command: "{bin_name}"
             .expect("factory create failed");
 
         assert_eq!(adapter.platform_name(), "ipc-mock");
+        // 工厂只负责构造（实例身份由 AdapterManager 注入后再 init），
+        // 因此这里仍是 Created；init 后才进入 Starting。
+        assert_eq!(adapter.state(), AdapterState::Created);
+        adapter
+            .init(make_adapter_config())
+            .await
+            .expect("plugin init failed");
         assert_eq!(adapter.state(), AdapterState::Starting);
 
         let conn_result = adapter.connect().await.expect("connect failed");
@@ -219,5 +226,84 @@ command: "{bin_name}"
             .await
             .expect("re-enable after disable should succeed");
         assert!(adapter_manager.registry().has_platform("ipc-mock").await);
+    }
+    /// RFC-0002 §4.8：同一插件类型可被 spawn 为多个实例（每个 bot 一个进程），
+    /// 各自收到独立的 `EASYBOT_PLUGIN_INSTANCE_ID` / `EASYBOT_PLUGIN_DATA_DIR`。
+    #[tokio::test]
+    async fn ipc_plugin_supports_multiple_bot_instances() {
+        let plugin_path = find_mock_plugin().expect(
+            "ipc-mock-plugin not found. Build it first with: cargo build -p ipc-mock-plugin",
+        );
+        let temp_dir = create_temp_plugin_dir(&plugin_path);
+        let loader = PluginLoader::new(temp_dir.path().to_path_buf());
+        let (succeeded, failed) = loader.load_all().await;
+        assert!(failed.is_empty(), "plugin loading failed: {failed:?}");
+        assert_eq!(succeeded.len(), 1);
+
+        let event_bus = Arc::new(EventBus::new());
+        let factory = loader
+            .get_factory("ipc-mock", event_bus.clone())
+            .await
+            .expect("factory not found");
+
+        let data_root = temp_dir.path().join("bots");
+        let instances = ["ipc-mock", "ipc-mock-work"];
+
+        // 订阅插件在 init 后上报的 plugin.ready 事件
+        let mut rx = event_bus.subscribe("plugin.ready");
+
+        let mut adapters = Vec::new();
+        for id in instances {
+            let mut adapter = factory(make_adapter_config())
+                .await
+                .expect("factory create failed");
+            adapter.set_instance(easybot_core::types::adapter::AdapterInstance {
+                id: id.to_string(),
+                platform: "ipc-mock".to_string(),
+                data_dir: data_root.join(id),
+            });
+            adapter.init(make_adapter_config()).await.expect("init");
+            adapters.push(adapter);
+        }
+
+        // 两个实例各自独立完成 init，且上报的 instance_id / data_dir 不同
+        let mut reported = std::collections::HashSet::new();
+        for _ in 0..2 {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .expect("plugin.ready event timed out")
+                .expect("event bus closed");
+            let id = event
+                .data
+                .get("instance_id")
+                .and_then(|v| v.as_str())
+                .expect("instance_id missing from plugin.ready")
+                .to_string();
+            let dir = event
+                .data
+                .get("data_dir")
+                .and_then(|v| v.as_str())
+                .expect("data_dir missing from plugin.ready")
+                .to_string();
+            assert!(
+                dir.ends_with(&id),
+                "data_dir {dir} must belong to instance {id}"
+            );
+            reported.insert(id);
+        }
+        assert_eq!(
+            reported.len(),
+            2,
+            "each bot instance must receive its own identity: {reported:?}"
+        );
+        assert!(reported.contains("ipc-mock"));
+        assert!(reported.contains("ipc-mock-work"));
+
+        // 两个进程都在运行（各自独立 connect）
+        for adapter in adapters.iter_mut() {
+            let result = adapter.connect().await.expect("connect failed");
+            assert!(result.ok);
+            assert_eq!(adapter.state(), AdapterState::Connected);
+        }
     }
 }

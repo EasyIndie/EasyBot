@@ -2,6 +2,7 @@
 name = "easybot-adapter-qq"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
@@ -22,7 +23,6 @@ parking_lot.workspace = true
 
 [dev-dependencies]
 wiremock = "0.6"
-fixtures = { path = "../../tests/fixtures" }
 
 [lints]
 workspace = true

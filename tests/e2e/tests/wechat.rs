@@ -44,7 +44,6 @@ async fn setup() -> (Router, String, MockServer) {
                     Ok(boxed)
                 })
             }),
-            &[], // WeChat 无必需凭证环境变量
         )
         .await;
 

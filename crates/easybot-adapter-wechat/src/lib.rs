@@ -42,9 +42,9 @@ use easybot_core::types::message::*;
 mod crypto;
 use crypto::{
     ContextTokenEntry, WeChatCredentials, aes_128_ecb_encrypt, aes_padded_size, base64_encode_uin,
-    build_cdn_upload_url, encode_aes_key_for_api, generate_filekey, load_context_tokens,
-    load_credentials_from_disk, load_sync_buf, md5_hex, resolve_media_data, save_context_tokens,
-    save_credentials_to_disk, save_sync_buf,
+    build_cdn_upload_url, encode_aes_key_for_api, generate_filekey, load_context_tokens_in,
+    load_credentials_from_disk_in, load_sync_buf_in, md5_hex, resolve_media_data,
+    save_context_tokens_in, save_credentials_to_disk_in, save_sync_buf_in,
 };
 
 /// iLink Bot API 基础 URL
@@ -342,6 +342,12 @@ enum PollOutcome {
 /// 个人微信适配器
 pub struct WeChatAdapter {
     platform_name: String,
+    /// 宿主注入的实例身份（RFC-0002）：路由身份 id + 实例级数据目录。
+    /// `None` 表示单实例/旧路径，事件里不带 `bot_id`（回退为 platform）。
+    instance: Option<AdapterInstance>,
+    /// 实例级数据目录（凭据/游标/context_tokens 的落盘位置）。
+    /// `None` 时回退旧布局 `{config_root}/wechat`（单实例/直接使用适配器）。
+    data_dir: Option<std::path::PathBuf>,
     display_name: String,
     config: Option<AdapterConfig>,
     state: AdapterState,
@@ -370,9 +376,18 @@ pub struct WeChatAdapter {
 }
 
 impl WeChatAdapter {
+    /// 当前实例的数据目录（多实例隔离；未注入时回退旧布局 `{root}/wechat`）。
+    fn instance_data_dir(&self) -> std::path::PathBuf {
+        self.data_dir
+            .clone()
+            .unwrap_or_else(|| crypto::config_root().join("wechat"))
+    }
+
     pub fn new() -> Self {
         Self {
             platform_name: "wechat".to_string(),
+            instance: None,
+            data_dir: None,
             display_name: "个人微信".to_string(),
             config: None,
             state: AdapterState::Created,
@@ -791,6 +806,11 @@ fn display_qr_code_url(url: &str) {
 
 #[async_trait]
 impl PlatformAdapter for WeChatAdapter {
+    fn set_instance(&mut self, instance: AdapterInstance) {
+        self.data_dir = Some(instance.data_dir.clone());
+        self.instance = Some(instance);
+    }
+
     fn platform_name(&self) -> &str {
         &self.platform_name
     }
@@ -822,8 +842,9 @@ impl PlatformAdapter for WeChatAdapter {
         }
 
         // 如果配置中没有但磁盘上有保存的凭据，自动加载
+        let data_dir = self.instance_data_dir();
         if self.bot_token.read().await.is_none()
-            && let Some(creds) = load_credentials_from_disk()
+            && let Some(creds) = load_credentials_from_disk_in(&data_dir)
         {
             tracing::info!("个人微信适配器：从磁盘加载保存的凭据");
             *self.bot_token.write().await = Some(creds.bot_token);
@@ -832,8 +853,8 @@ impl PlatformAdapter for WeChatAdapter {
         }
 
         // 从磁盘恢复持久化状态（context_tokens 和 sync_buf）
-        *self.sync_buf.write().await = load_sync_buf();
-        *self.context_tokens.write().await = load_context_tokens();
+        *self.sync_buf.write().await = load_sync_buf_in(&data_dir);
+        *self.context_tokens.write().await = load_context_tokens_in(&data_dir);
         if !self.sync_buf.read().await.is_empty() {
             tracing::info!(
                 "个人微信适配器：从磁盘恢复 sync_buf ({} 字节)",
@@ -1011,7 +1032,7 @@ impl PlatformAdapter for WeChatAdapter {
                 ilink_user_id: self.ilink_user_id.read().await.clone().unwrap_or_default(),
                 baseurl: saved_baseurl,
             };
-            save_credentials_to_disk(&creds);
+            save_credentials_to_disk_in(&self.instance_data_dir(), &creds);
 
             // 注意：凭据可以持久化到配置文件中，方便下次自动登录
             tracing::info!("个人微信适配器：扫码登录成功");
@@ -1053,9 +1074,21 @@ impl PlatformAdapter for WeChatAdapter {
             let ctx_tokens = self.context_tokens.clone();
             let sync_buf = self.sync_buf.clone();
             let hb = self.heartbeat.clone();
+            let data_dir = self.instance_data_dir();
+            let instance_id = self.instance.as_ref().map(|i| i.id.clone());
             tokio::spawn(async move {
                 longpoll_loop(
-                    client, token, buf, base_url, eb, cancel_rx, ctx_tokens, sync_buf, hb,
+                    client,
+                    token,
+                    buf,
+                    base_url,
+                    eb,
+                    cancel_rx,
+                    ctx_tokens,
+                    sync_buf,
+                    hb,
+                    data_dir,
+                    instance_id,
                 )
                 .await;
             });
@@ -1123,6 +1156,7 @@ impl PlatformAdapter for WeChatAdapter {
     fn status_summary(&self) -> AdapterStatusSummary {
         AdapterStatusSummary {
             platform: self.platform_name.clone(),
+            bot_id: self.instance.as_ref().map(|i| i.id.clone()),
             display_name: self.display_name.clone(),
             state: self.state.clone(),
             connected: self.state == AdapterState::Connected,
@@ -1189,8 +1223,9 @@ impl PlatformAdapter for WeChatAdapter {
                 tokens.remove(&params.chat_id);
                 let tokens_clone = tokens.clone();
                 drop(tokens);
+                let dir = self.instance_data_dir();
                 tokio::task::spawn_blocking(move || {
-                    save_context_tokens(&tokens_clone);
+                    save_context_tokens_in(&dir, &tokens_clone);
                 });
             }
             drop(resp); // 释放 borrow，允许重新赋值
@@ -1434,8 +1469,9 @@ impl PlatformAdapter for WeChatAdapter {
                 tokens.remove(&params.chat_id);
                 let tokens_clone = tokens.clone();
                 drop(tokens);
+                let dir = self.instance_data_dir();
                 tokio::task::spawn_blocking(move || {
-                    save_context_tokens(&tokens_clone);
+                    save_context_tokens_in(&dir, &tokens_clone);
                 });
             }
             // 删除 body 中的 context_token，无 token 重试
@@ -1568,6 +1604,8 @@ async fn longpoll_loop(
     context_tokens: Arc<tokio::sync::RwLock<HashMap<String, ContextTokenEntry>>>,
     sync_buf: Arc<tokio::sync::RwLock<String>>,
     heartbeat: Heartbeat,
+    data_dir: std::path::PathBuf,
+    instance_id: Option<String>,
 ) {
     let url = format!("{}/ilink/bot/getupdates", base_url);
     let mut buf = initial_buf;
@@ -1586,8 +1624,9 @@ async fn longpoll_loop(
                 // 捕获的 context_token（此前 cancel 路径直接 break，脏位从不写盘）。
                 if tokens_dirty.swap(false, Ordering::Relaxed) {
                     let tokens_snapshot = context_tokens.read().await.clone();
+                    let dir = data_dir.clone();
                     tokio::task::spawn_blocking(move || {
-                        save_context_tokens(&tokens_snapshot);
+                        save_context_tokens_in(&dir, &tokens_snapshot);
                     });
                 }
                 tracing::info!("个人微信长轮询已停止");
@@ -1597,8 +1636,9 @@ async fn longpoll_loop(
                 // W7: 防抖合并写入 context_tokens（最多每 10s 全量写一次）
                 if tokens_dirty.swap(false, Ordering::Relaxed) {
                     let tokens_snapshot = context_tokens.read().await.clone();
+                    let dir = data_dir.clone();
                     tokio::task::spawn_blocking(move || {
-                        save_context_tokens(&tokens_snapshot);
+                        save_context_tokens_in(&dir, &tokens_snapshot);
                     });
                 }
             }
@@ -1629,14 +1669,15 @@ async fn longpoll_loop(
                             buf = new_buf.clone();
                             *sync_buf.write().await = new_buf.clone();
                             let persist_buf = new_buf.clone();
+                            let dir = data_dir.clone();
                             tokio::task::spawn_blocking(move || {
-                                save_sync_buf(&persist_buf);
+                                save_sync_buf_in(&dir, &persist_buf);
                             });
                         }
 
                         // 处理消息（写 I/O 已移出此循环）
                         for msg in msgs {
-                            if let Some(inbound) = convert_message(msg) {
+                            if let Some(inbound) = convert_message(msg, instance_id.as_deref()) {
                                 let event = easybot_core::types::event::GatewayEvent::new(
                                     easybot_core::types::event::event_types::MESSAGE_INBOUND,
                                     "wechat",
@@ -1660,7 +1701,7 @@ async fn longpoll_loop(
                                 "个人微信连续 {} 次 session 过期 (-14)（消息: {}），判定会话彻底失效，清除凭据触发重新扫码",
                                 session_expired_count, msg
                             );
-                            crypto::clear_credentials_from_disk();
+                            crypto::clear_credentials_from_disk_in(&data_dir);
                             break;
                         }
                         tracing::warn!(
@@ -1695,7 +1736,7 @@ async fn longpoll_loop(
                         );
                         // 清除磁盘上的过期凭据，防止健康监测自动重连时重复使用
                         // 清除后健康监测会触发 restart → init() 找不到凭据 → connect() 触发新 QR 登录
-                        crypto::clear_credentials_from_disk();
+                        crypto::clear_credentials_from_disk_in(&data_dir);
                         break;
                     }
                     Err(e) => {
@@ -1916,7 +1957,7 @@ fn insert_context_token(
 }
 
 /// 将 iLink 消息转换为 InboundMessage
-fn convert_message(msg: WeixinMessage) -> Option<InboundMessage> {
+fn convert_message(msg: WeixinMessage, instance_id: Option<&str>) -> Option<InboundMessage> {
     // W1: 仅处理用户消息。BOT 消息、机器人自身回显（message_type != 1/0）
     // 不发布为 message.inbound，避免把机器人自己的输出又当输入循环处理。
     if !is_user_message(&msg) {
@@ -2009,6 +2050,7 @@ fn convert_message(msg: WeixinMessage) -> Option<InboundMessage> {
     Some(InboundMessage {
         id: msg_id,
         platform: Cow::Borrowed("wechat"),
+        bot_id: instance_id.map(str::to_string),
         msg_type: match msg.item_list.first().map(|i| i.item_type) {
             Some(1) => MessageType::Text,
             Some(2) => MessageType::Image,
@@ -2168,7 +2210,7 @@ mod tests {
             }],
         };
 
-        let inbound = convert_message(msg).unwrap();
+        let inbound = convert_message(msg, None).unwrap();
         assert_eq!(inbound.id, "12345");
         assert_eq!(inbound.text.as_deref(), Some("你好"));
         assert_eq!(inbound.chat_type, ChatType::Dm);
@@ -2217,7 +2259,7 @@ mod tests {
             }],
         };
 
-        let inbound = convert_message(msg).unwrap();
+        let inbound = convert_message(msg, None).unwrap();
         // 非文本消息不再填充占位文本
         assert!(inbound.text.is_none());
         assert!(inbound.media.is_some());
@@ -2256,7 +2298,7 @@ mod tests {
             }],
         };
 
-        let inbound = convert_message(msg).unwrap();
+        let inbound = convert_message(msg, None).unwrap();
         // 非文本消息 text 应为 None，文件名在 metadata 中
         assert!(inbound.text.is_none());
         assert!(inbound.media.is_some());
@@ -2292,7 +2334,7 @@ mod tests {
             }],
         };
 
-        let inbound = convert_message(msg).unwrap();
+        let inbound = convert_message(msg, None).unwrap();
         assert_eq!(inbound.text.as_deref(), Some("群聊消息"));
         assert_eq!(inbound.chat_type, ChatType::Group);
         assert_eq!(inbound.chat_type, ChatType::Group);
@@ -2370,7 +2412,7 @@ mod tests {
         };
         // W1: 非用户消息（BOT/自身回显，message_type != 1/0）应被过滤，不发布为 inbound
         assert!(
-            convert_message(msg).is_none(),
+            convert_message(msg, None).is_none(),
             "non-USER message should be filtered out"
         );
     }
@@ -2388,7 +2430,7 @@ mod tests {
             context_token: None,
             item_list: vec![],
         };
-        let inbound = convert_message(msg).unwrap();
+        let inbound = convert_message(msg, None).unwrap();
         assert_eq!(inbound.id, "");
         // 空 item_list 视为非文本消息，text 应为 None
         assert!(inbound.text.is_none());
@@ -2417,7 +2459,7 @@ mod tests {
                 video_item: None,
             }],
         };
-        let inbound = convert_message(msg).expect("message_type=0 should be tolerated");
+        let inbound = convert_message(msg, None).expect("message_type=0 should be tolerated");
         assert_eq!(inbound.text.as_deref(), Some("缺字段容错"));
     }
 
@@ -2449,7 +2491,7 @@ mod tests {
                 video_item: None,
             }],
         };
-        let inbound = convert_message(msg).unwrap();
+        let inbound = convert_message(msg, None).unwrap();
         let media = inbound.media.as_ref().expect("voice should produce media");
         assert!(
             matches!(media[0].media_type, MediaType::Audio),
@@ -2492,7 +2534,7 @@ mod tests {
                 }),
             }],
         };
-        let inbound = convert_message(msg).unwrap();
+        let inbound = convert_message(msg, None).unwrap();
         let media = inbound.media.as_ref().expect("video should produce media");
         assert!(
             matches!(media[0].media_type, MediaType::Video),

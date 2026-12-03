@@ -12,8 +12,13 @@ use utoipa::ToSchema;
 pub struct InboundMessage {
     /// 平台消息 ID
     pub id: String,
-    /// 来源平台标识
+    /// 来源平台标识（transport 类型）
     pub platform: Cow<'static, str>,
+    /// 接收该消息的 bot 实例 id（`bots.yaml` 的 id，多 bot 的路由身份）
+    ///
+    /// `None` = 旧适配器未注入实例身份 → 回退为 `platform`（单 bot 部署语义不变）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
 
     // ── 消息类型与内容 ──
     /// 消息内容类型
@@ -63,6 +68,15 @@ pub struct InboundMessage {
     // ── 平台扩展 ──
     /// 平台特有元数据（JSON 字符串，使用 String 避免 serde_json::to_value 热路径创建 Value 树）
     pub metadata: Option<String>,
+}
+
+impl InboundMessage {
+    /// 路由身份：`bot_id`，缺省回退 `platform`。
+    ///
+    /// 用于会话 key、授权、指标等所有"哪个 bot 收到的"判定（RFC-0002 I1/I4）。
+    pub fn routing_id(&self) -> &str {
+        self.bot_id.as_deref().unwrap_or(self.platform.as_ref())
+    }
 }
 
 /// 消息内容类型（平台无关）

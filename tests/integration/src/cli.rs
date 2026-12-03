@@ -564,3 +564,255 @@ fn test_openapi_has_security_scheme() {
         panic!("OpenAPI test failed: {:?}", e);
     }
 }
+
+// ── 运维 CLI（doctor / bots add / api-key create / 备份）─────────────
+
+/// 在临时目录跑一次 `easybot <args>`（`--dir` 已注入）
+fn run_easybot(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+    let bin = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .and_then(|p| {
+            let candidate = p.join("easybot");
+            candidate.exists().then_some(candidate)
+        })
+        .unwrap_or_else(|| {
+            let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            p.pop();
+            p.pop();
+            p.join("target/debug/easybot")
+        });
+    Command::new(bin)
+        .arg("--dir")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("failed to run easybot")
+}
+
+#[test]
+fn test_doctor_reports_missing_bots_yaml_and_exits_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_easybot(dir.path(), &["doctor"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let combined = format!("{stdout}{stderr}");
+    assert!(
+        combined.contains("bots_yaml"),
+        "doctor must report bots.yaml status: {combined}"
+    );
+    assert!(
+        combined.contains("doctor"),
+        "doctor must print a summary: {combined}"
+    );
+    // 缺少 bots.yaml / 配置属于 warn 而非 error → 退出码 0
+    assert_eq!(out.status.code(), Some(0), "{combined}");
+}
+
+#[test]
+fn test_doctor_json_output_is_machine_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_easybot(dir.path(), &["doctor", "--json"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).expect("doctor --json must emit valid JSON");
+    let items = parsed.as_array().expect("array of checks");
+    assert!(items.iter().any(|c| c["name"] == "bots_yaml"));
+    assert!(items.iter().all(|c| c["level"].is_string()));
+}
+
+#[test]
+fn test_bots_add_then_list_then_rm() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_easybot(
+        dir.path(),
+        &[
+            "bots",
+            "add",
+            "--id",
+            "telegram-work",
+            "--platform",
+            "telegram",
+            "--token-env",
+            "TELEGRAM_WORK_TOKEN",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let bots_yaml = std::fs::read_to_string(dir.path().join("bots.yaml")).unwrap();
+    assert!(bots_yaml.contains("id: telegram-work"));
+    assert!(
+        bots_yaml.contains("${TELEGRAM_WORK_TOKEN}"),
+        "credential must be stored as an env reference, got:\n{bots_yaml}"
+    );
+
+    let list = run_easybot(dir.path(), &["bots", "list"]);
+    let listed = String::from_utf8_lossy(&list.stdout);
+    assert!(listed.contains("telegram-work"));
+    assert!(listed.contains("${TELEGRAM_WORK_TOKEN}"));
+    assert!(!listed.contains("SECRET"), "list must not print secrets");
+
+    let rm = run_easybot(dir.path(), &["bots", "rm", "telegram-work", "--yes"]);
+    assert!(
+        rm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rm.stderr)
+    );
+    let after = std::fs::read_to_string(dir.path().join("bots.yaml")).unwrap();
+    assert!(!after.contains("telegram-work"));
+}
+
+#[test]
+fn test_bots_rm_requires_yes() {
+    let dir = tempfile::tempdir().unwrap();
+    run_easybot(
+        dir.path(),
+        &["bots", "add", "--id", "t", "--platform", "telegram"],
+    );
+    let out = run_easybot(dir.path(), &["bots", "rm", "t"]);
+    assert!(!out.status.success(), "rm without --yes must fail");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--yes"));
+    // 定义仍在
+    let bots_yaml = std::fs::read_to_string(dir.path().join("bots.yaml")).unwrap();
+    assert!(bots_yaml.contains("id: t"));
+}
+
+#[test]
+fn test_api_key_create_prints_key_once_and_rejects_unknown_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    // 需要 gateway.yaml 才能解析存储路径
+    let out_init = run_easybot(dir.path(), &["--init"]);
+    assert!(out_init.status.success());
+
+    let created = run_easybot(
+        dir.path(),
+        &[
+            "api-key",
+            "create",
+            "--name",
+            "ci",
+            "--permissions",
+            "messages:send,adaptersread",
+            "--expires",
+            "30d",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&created.stdout);
+    assert!(
+        created.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    assert!(
+        stdout.contains("eb_"),
+        "must print the plaintext key once: {stdout}"
+    );
+    assert!(
+        stdout.contains("messagessend"),
+        "permissions are canonicalised: {stdout}"
+    );
+
+    let bad = run_easybot(
+        dir.path(),
+        &[
+            "api-key",
+            "create",
+            "--name",
+            "bad",
+            "--permissions",
+            "does-not-exist",
+        ],
+    );
+    assert!(!bad.status.success(), "unknown permission must fail");
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("unknown permission"));
+}
+
+/// 备份包含配置：`--include-config` 必须打包 bots.yaml，且 restore-config 能还原 0600 权限。
+#[test]
+fn test_backup_includes_bots_yaml_and_restore_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_easybot(
+        dir.path(),
+        &[
+            "bots",
+            "add",
+            "--id",
+            "ops",
+            "--platform",
+            "telegram",
+            "--token-env",
+            "TOK",
+        ],
+    );
+    assert!(out.status.success());
+
+    // 需要 DB 才能跑 sqlite 备份：用 --init + 一次 doctor/api-key 生成 auth.db
+    let init = run_easybot(dir.path(), &["--init"]);
+    assert!(init.status.success());
+    let _ = run_easybot(dir.path(), &["api-key", "create", "--name", "seed"]);
+
+    let backup_dir = tempfile::tempdir().unwrap();
+    let script = {
+        let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        p.pop();
+        p.pop();
+        p.join("scripts/easybot-backup.sh")
+    };
+    let output = Command::new("bash")
+        .arg(&script)
+        .arg("backup")
+        .arg("sqlite")
+        .arg(dir.path().join("data/auth.db"))
+        .arg(backup_dir.path())
+        .arg("--include-config")
+        .arg(dir.path())
+        .output()
+        .expect("run backup script");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let config_archive = std::fs::read_dir(backup_dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.to_string_lossy().contains("easybot-config-")
+                && p.to_string_lossy().ends_with(".tar.gz")
+        })
+        .expect("config archive must exist");
+
+    // 还原到新目录
+    let restored = tempfile::tempdir().unwrap();
+    let restore = Command::new("bash")
+        .arg(&script)
+        .arg("restore-config")
+        .arg(&config_archive)
+        .arg(restored.path())
+        .output()
+        .expect("run restore-config");
+    assert!(
+        restore.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&restore.stderr)
+    );
+    let restored_bots = std::fs::read_to_string(restored.path().join("bots.yaml")).unwrap();
+    assert!(restored_bots.contains("id: ops"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(restored.path().join("bots.yaml"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "bots.yaml must be restored with 0600");
+    }
+}

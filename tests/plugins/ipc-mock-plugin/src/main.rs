@@ -61,6 +61,9 @@ fn main() {
                         json!({
                             "home": std::env::var("EASYBOT_HOME").ok(),
                             "plugin_dir": std::env::var("EASYBOT_PLUGIN_DIR").ok(),
+                            // 多实例（RFC-0002 §4.8）：每个 bot 实例一个进程
+                            "instance_id": std::env::var("EASYBOT_PLUGIN_INSTANCE_ID").ok(),
+                            "data_dir": std::env::var("EASYBOT_PLUGIN_DATA_DIR").ok(),
                         }),
                     ),
                 );

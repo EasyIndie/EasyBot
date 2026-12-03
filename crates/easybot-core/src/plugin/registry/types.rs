@@ -172,6 +172,9 @@ pub enum PluginRegistryError {
     #[error("Platform {triple} is not supported by plugin {name}")]
     UnsupportedPlatform { name: String, triple: String },
 
+    #[error("Invalid catalog: {0}")]
+    InvalidCatalog(String),
+
     #[error("SHA256 checksum mismatch: expected {expected}, got {actual}")]
     ChecksumMismatch { expected: String, actual: String },
 

@@ -8,11 +8,26 @@
 //! 消息先进入内存缓冲区，每隔 1 秒或缓冲区满（50 条）时批量写入存储层。
 //! 写入失败时自动重试（每轮最多 3 次，指数退避）；重试耗尽后把批次放回
 //! 队列头部，等待下一轮刷新，避免数据库短暂故障导致消息静默丢失。
+//!
+//! ## 与事件总线的解耦（RFC-0002 阶段 4）
+//!
+//! 旧实现在广播订阅循环里直接 `await` 数据库写入：写库期间不消费广播，
+//! 突发流量下广播通道（容量小）溢出 → **丢的是消息历史**。
+//!
+//! 现在拆成两个任务：
+//! 1. 订阅任务：广播 → `try_send` 进有界队列（容量 4096），永不阻塞；
+//! 2. 写入任务：从队列取消息 → 攒批 → 批量写库。
+//!
+//! 队列满时按 D6 **不落盘**：计数 + ERROR 日志（指标
+//! `persister_dropped_total` / `persister_queue_depth`），并写入
+//! `messages` 的丢失风险由运维可见（持续过载应切 PostgreSQL）。
 
 use futures::StreamExt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
+use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
 use crate::bus::EventBus;
@@ -28,6 +43,34 @@ const BATCH_SIZE: usize = 50;
 /// 最大重试次数
 const MAX_RETRIES: u32 = 3;
 
+/// 入站消息 → 持久化 有界队列容量。
+///
+/// 4096 ≈ 50 批（batch=50），在 1k msg/s 的入站速率下可吸收约 4 秒的写库抖动。
+const QUEUE_CAPACITY: usize = 4096;
+
+/// 因队列满被丢弃的消息总数（D6：不落盘，但必须可观测）。
+static DROPPED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// 当前队列中待写入的消息数。
+static QUEUE_DEPTH: AtomicU64 = AtomicU64::new(0);
+
+/// 持久化器运行统计（供 Prometheus 指标读取）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PersisterStats {
+    /// 累计因队列满丢弃的消息数。
+    pub dropped_total: u64,
+    /// 当前待写入队列深度。
+    pub queue_depth: u64,
+}
+
+/// 读取持久化器统计（无锁，Prometheus 抓取时调用）。
+pub fn stats() -> PersisterStats {
+    PersisterStats {
+        dropped_total: DROPPED_TOTAL.load(Ordering::Relaxed),
+        queue_depth: QUEUE_DEPTH.load(Ordering::Relaxed),
+    }
+}
+
 /// 消息持久化器
 ///
 /// 订阅 `message.inbound` 事件，将入站消息批量写入 MessageStore。
@@ -36,17 +79,48 @@ pub struct MessagePersister;
 impl MessagePersister {
     /// 启动消息持久化后台任务
     ///
-    /// 使用事件驱动的订阅流 + 定时刷新，无轮询、零空闲 CPU 消耗。
+    /// 两个任务：订阅（广播 → 有界队列，永不阻塞）与写入（队列 → 批量落库）。
+    /// 队列满时按 RFC-0002 D6 丢弃并计数（不落盘），见 [`stats`]。
     pub fn start(event_bus: Arc<EventBus>, message_store: Arc<dyn MessageStore>) {
         let mut event_stream =
             event_bus.subscribe_many(&[crate::types::event::event_types::MESSAGE_INBOUND]);
+        let (tx, mut rx) = mpsc::channel::<StoredMessage>(QUEUE_CAPACITY);
 
+        // ── 任务 1：订阅（绝不 await 存储层）──
+        tokio::spawn(async move {
+            while let Some(event) = event_stream.next().await {
+                let Ok(inbound) = serde_json::from_value::<InboundMessage>(event.data) else {
+                    continue;
+                };
+                let stored = StoredMessage::from_inbound(&inbound);
+                match tx.try_send(stored) {
+                    Ok(()) => {
+                        QUEUE_DEPTH.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        let dropped = DROPPED_TOTAL.fetch_add(1, Ordering::Relaxed) + 1;
+                        // 只在首次与每 1000 条时打日志，避免过载时刷爆日志
+                        if dropped == 1 || dropped.is_multiple_of(1000) {
+                            error!(
+                                "Message persist queue full (capacity {QUEUE_CAPACITY}); \
+                                 dropped {dropped} message(s) so far — history loss is possible, \
+                                 consider PostgreSQL or a higher ingest ceiling (RFC-0002 §6.3)"
+                            );
+                        }
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => break,
+                }
+            }
+            info!("Message persister subscriber stopped (event bus closed)");
+        });
+
+        // ── 任务 2：写入（攒批 + 重试，消费队列）──
         let buffer: Arc<Mutex<Vec<StoredMessage>>> =
             Arc::new(Mutex::new(Vec::with_capacity(BATCH_SIZE)));
-
         tokio::spawn(async move {
             info!(
-                "Message persister started (event-driven, {}ms flush, batch={})",
+                "Message persister started (queue={}, {}ms flush, batch={})",
+                QUEUE_CAPACITY,
                 FLUSH_INTERVAL.as_millis(),
                 BATCH_SIZE
             );
@@ -56,28 +130,24 @@ impl MessagePersister {
 
             loop {
                 tokio::select! {
-                    event = event_stream.next() => {
-                        match event {
-                            Some(event) => {
-                                if let Ok(inbound) =
-                                    serde_json::from_value::<InboundMessage>(event.data)
-                                {
-                                    let stored = StoredMessage::from_inbound(&inbound);
-                                    let should_flush = {
-                                        let mut buf = buffer.lock().await;
-                                        buf.push(stored);
-                                        buf.len() >= BATCH_SIZE
-                                    };
-                                    if should_flush {
-                                        flush_batch(&buffer, &message_store).await;
-                                        flush_timer.reset();
-                                    }
+                    item = rx.recv() => {
+                        match item {
+                            Some(stored) => {
+                                QUEUE_DEPTH.fetch_sub(1, Ordering::Relaxed);
+                                let should_flush = {
+                                    let mut buf = buffer.lock().await;
+                                    buf.push(stored);
+                                    buf.len() >= BATCH_SIZE
+                                };
+                                if should_flush {
+                                    flush_batch(&buffer, &message_store).await;
+                                    flush_timer.reset();
                                 }
                             }
                             None => {
-                                // 事件流关闭，最终刷新并退出
+                                // 队列关闭（进程收敛）：最后刷新一次再退出
                                 flush_batch(&buffer, &message_store).await;
-                                info!("Message persister stopped (event bus closed)");
+                                info!("Message persister stopped (queue closed)");
                                 return;
                             }
                         }
@@ -166,6 +236,7 @@ mod tests {
         InboundMessage {
             id: uuid::Uuid::new_v4().to_string(),
             platform: "telegram".to_string().into(),
+            bot_id: None,
             msg_type: MessageType::Text,
             text: Some("Hello from test".to_string()),
             sender: MessageSender {
@@ -312,6 +383,7 @@ mod tests {
             .list_messages(&MessageFilter {
                 session_key: None,
                 platform: Some("telegram".to_string()),
+                bot_id: None,
                 chat_id: None,
                 limit: Some(10),
                 offset: None,
@@ -351,6 +423,7 @@ mod tests {
             .list_messages(&MessageFilter {
                 session_key: None,
                 platform: None,
+                bot_id: None,
                 chat_id: None,
                 limit: Some(10),
                 offset: None,
@@ -388,6 +461,7 @@ mod tests {
             .list_messages(&MessageFilter {
                 session_key: None,
                 platform: Some("telegram".to_string()),
+                bot_id: None,
                 chat_id: None,
                 limit: Some(10),
                 offset: None,
@@ -418,6 +492,7 @@ mod tests {
         let msg = InboundMessage {
             id: "pipe-001".to_string(),
             platform: "test".to_string().into(),
+            bot_id: None,
             msg_type: MessageType::Text,
             text: Some("pipeline test".to_string()),
             sender: MessageSender {
@@ -470,6 +545,7 @@ mod tests {
             .list_messages(&MessageFilter {
                 session_key: None,
                 platform: Some("test".to_string()),
+                bot_id: None,
                 chat_id: None,
                 limit: Some(10),
                 offset: None,
@@ -513,5 +589,105 @@ mod tests {
             .await
             .unwrap();
         assert!(stored.is_empty(), "No message should be stored");
+    }
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::*;
+    use crate::bus::EventBus;
+    use crate::storage::MessageFilter;
+    use crate::storage::sqlite::{SqliteMessageStore, run_migrations};
+    use crate::types::event::{GatewayEvent, event_types};
+    use crate::types::message::{ChatType, InboundMessage, MessageSender, MessageType};
+    use sqlx::sqlite::SqlitePool;
+
+    fn burst_message(index: usize) -> InboundMessage {
+        InboundMessage {
+            id: format!("burst-{index}"),
+            platform: "telegram".to_string().into(),
+            bot_id: Some("telegram".to_string()),
+            msg_type: MessageType::Text,
+            text: Some(format!("burst {index}")),
+            media: None,
+            sender: MessageSender {
+                id: "u1".to_string(),
+                name: Some("alice".to_string()),
+                username: None,
+                avatar_url: None,
+                language_code: None,
+                is_bot: false,
+                role: None,
+            },
+            recipient: None,
+            chat_id: "chat-1".to_string(),
+            chat_name: Some("ops".to_string()),
+            chat_type: ChatType::Dm,
+            guild_id: None,
+            thread_id: None,
+            root_id: None,
+            timestamp: 1000,
+            command: None,
+            callback: None,
+            reply_to: None,
+            mentions: None,
+            mentioned: None,
+            metadata: None,
+        }
+    }
+
+    /// RFC-0002 §6.5「突发不丢」基准的轻量版：1000 条入站消息（单 bot 500 msg/s × 2s）
+    /// 在写入侧不阻塞订阅的情况下应全部落入持久化器队列，不产生丢弃。
+    ///
+    /// 事件总线容量（1024）是第二道缓冲，由 `EventBus` 单测覆盖。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn burst_of_one_thousand_messages_is_not_dropped() {
+        let pool = SqlitePool::connect(":memory:").await.unwrap();
+        run_migrations(&pool).await.unwrap();
+        let store: Arc<dyn MessageStore> = Arc::new(SqliteMessageStore::new(pool));
+        let bus = Arc::new(EventBus::new());
+        MessagePersister::start(bus.clone(), store.clone());
+
+        let before = stats();
+        for i in 0..1000 {
+            let msg = burst_message(i);
+            bus.publish(GatewayEvent::new(
+                event_types::MESSAGE_INBOUND,
+                "telegram",
+                serde_json::to_value(&msg).unwrap(),
+            ));
+        }
+
+        // 等队列清空（最多 10s）
+        for _ in 0..200 {
+            if stats().queue_depth == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let after = stats();
+        assert!(
+            after.dropped_total == before.dropped_total,
+            "persister must not drop under a 1000-message burst: before={before:?} after={after:?}"
+        );
+
+        // 最终全部落库（容忍批量刷新间隔）
+        let mut stored = 0;
+        for _ in 0..200 {
+            stored = store
+                .list_messages(&MessageFilter {
+                    limit: Some(2000),
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+                .len();
+            if stored == 1000 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(stored, 1000, "all burst messages must be persisted");
     }
 }

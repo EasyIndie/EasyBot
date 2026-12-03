@@ -6,6 +6,10 @@
 mod home;
 pub use home::*;
 
+/// Bot 实例配置（`bots.yaml`）—— bot 定义的唯一真值（RFC-0002 D1/D2/D3）。
+pub mod bots;
+pub use bots::{BOTS_FILE_NAME, BotConfig, BotsError, BotsFile};
+
 pub mod service;
 pub use service::*;
 
@@ -430,8 +434,11 @@ fn load_secret_files() -> Result<(), crate::types::error::GatewayError> {
 pub fn generate_env_example() -> String {
     r#"# EasyBot 环境变量
 #
-# 取消注释并填入令牌/密钥，对应平台适配器会自动启用。
-# 无需修改 gateway.yaml。
+# 机器人（bot）由 bots.yaml 定义：这里只放**密钥**，bots.yaml 里用 ${VAR} 引用。
+# 不再有「设了环境变量就自动启用」的隐式行为（RFC-0002 D2）。
+#
+# 首次升级请执行一次：easybot bots import
+# 之后用管理界面（Bots 页）增删改 bot，配置写入 {config_dir}/bots.yaml。
 #
 # 此文件不受版本控制（.env 已在 .gitignore 中）。
 # Shell export / Docker environment 优先于本文件的值。
@@ -483,6 +490,17 @@ pub fn generate_env_example() -> String {
 ///
 /// 跳过 YAML 注释行（以 # 开头，可含前导空格），防止注释中的 ${...} 被误解析。
 fn resolve_env_vars(content: &str) -> String {
+    resolve_env_vars_with(content, |name| std::env::var(name).ok())
+}
+
+/// 同 [`resolve_env_vars`]，但由调用方提供变量查找函数（可测试、可注入）。
+///
+/// 语法：`${VAR_NAME}` / `$VAR_NAME`；以 `#` 开头的注释行不替换
+/// （避免注释里的 `${...}` 被误解析）。未定义的变量替换为空串。
+pub(crate) fn resolve_env_vars_with(
+    content: &str,
+    resolve: impl Fn(&str) -> Option<String>,
+) -> String {
     let re = Regex::new(r"\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)").unwrap();
     content
         .lines()
@@ -497,7 +515,7 @@ fn resolve_env_vars(content: &str) -> String {
                     .or_else(|| caps.get(2))
                     .map(|m| m.as_str())
                     .unwrap_or("");
-                std::env::var(var_name).unwrap_or_else(|_| {
+                resolve(var_name).unwrap_or_else(|| {
                     tracing::warn!(
                         "Environment variable '{}' not set, using empty string",
                         var_name
@@ -549,7 +567,7 @@ api:
     enabled: true
     maxClients: 1000
     heartbeatIntervalSecs: 30
-  # 透传各平台原始 payload（开发调试用），也可通过环境变量 EASYBOT_RAW_PAYLOAD 覆盖
+  # 透传各平台原始 payload（开发调试用），也可通过环境变量 EASYBOT_RAW_PAYLOAD_ENABLED 覆盖
   # raw_payload_enabled: ${EASYBOT_RAW_PAYLOAD_ENABLED:-false}
 
 storage:
@@ -594,51 +612,22 @@ plugins:
 
 /// 生成 `gateway.local.yaml` 示例内容
 ///
-/// 高级用法：覆盖 gateway.yaml 中的默认值或显式控制适配器启用/禁用。
-/// 一般情况下无需此文件 — 在 .env 中设置令牌即可自动启用适配器。
+/// 只承载 **非 bot** 的配置覆盖。bot 定义不在这里 —— 见 `{config_dir}/bots.yaml`
+/// （RFC-0002 D1/D2：单一真值，不再有凭据环境变量自动检测）。
 /// 该文件不会上传到版本控制（已写入 .gitignore）。
 pub fn generate_local_config_example() -> String {
     r#"# EasyBot 本地配置覆盖（高级用法）
 #
-# 此文件用于覆盖 gateway.yaml 中的默认配置。
-# 一般情况下无需此文件 — 在 .env 中设置令牌即可自动启用适配器。
+# 此文件只用于覆盖 gateway.yaml 中的非 bot 配置。
+#
+# 机器人（bot）不在这里配置：bot 定义的唯一真值是 bots.yaml，
+# 请用管理界面（Bots 页）或 `easybot bots` 命令维护。
+# 旧版的 adapters: 段与「设环境变量即自动启用」已取消
+# （见 docs/other/rfc-0002-multi-bot-instances.md）。
 #
 # 高级场景:
-#   - 显式禁用某个已配置凭据的适配器: enabled: false
 #   - 覆盖服务器端口: server.port: 9090
-#   - 设置自定义 API 地址: base_url: "https://custom-api.example.com"
-#
-# 此文件不会被版本控制（已在 .gitignore 中）。
-
-# ── 适配器控制 ──────────────────────────────
-# 每个适配器支持以下字段：
-#   enabled:    true | false          — 强制启用/禁用（不写则自动检测凭据；
-#                                       个人微信这类无凭据适配器不写=禁用，需显式 true）
-#   token:      "xxx"                 — 覆盖凭据（通常从 .env 读取）
-#   base_url:   "https://..."         — 自定义 API 地址（测试/代理场景）
-#
-# 注意：适配器配置必须放在 adapters: 下方，不可直接放在 YAML 顶层。
-
-# 注意：适配器配置必须在 adapters: 下，不可直接放在 YAML 顶层。
-# 取消注释以下块来显式禁用或覆盖适配器：
-
-# adapters:
-#   # Telegram（凭据: TELEGRAM_BOT_TOKEN）
-#   telegram:
-#     enabled: false
-#   # Discord（凭据: DISCORD_BOT_TOKEN）
-#   discord:
-#     enabled: false
-#   # 飞书/Lark（凭据: FEISHU_APP_ID + FEISHU_APP_SECRET）
-#   feishu:
-#     enabled: false
-#   # QQ（凭据: QQ_APP_ID + QQ_CLIENT_SECRET）
-#   qq:
-#     enabled: false
-#   # 个人微信（扫码登录，无需凭据；默认不启用，需显式 enabled: true）
-#   wechat:
-#     enabled: true
-#     base_url: "http://192.168.1.100:8080"
+#   - 调整日志级别: logging.level: debug
 
 # ── 服务端覆盖 ─────────────────────────────
 # server:
@@ -1067,16 +1056,19 @@ server:
     }
 
     #[test]
-    fn test_generate_local_config_example_contains_override_examples() {
+    fn test_generate_local_config_example_points_to_bots_yaml() {
         let content = generate_local_config_example();
-        // 必须包含 adapters: 父级键（之前模板误将适配器放在顶层导致 serde 静默忽略）
+        // RFC-0002 D1/D2：适配器不再写在 gateway.local.yaml，而是 bots.yaml（唯一真值）
         assert!(
-            content.contains("adapters:"),
-            "template must show adapters: wrapper, got:\n{}",
-            content
+            content.contains("bots.yaml"),
+            "template must point to bots.yaml, got:
+{content}"
+        );
+        assert!(
+            !content.lines().any(|line| line.trim_start() == "adapters:"),
+            "legacy adapters: section must be gone"
         );
         assert!(content.contains("本地配置覆盖"));
-        assert!(content.contains("enabled: false"));
         assert!(content.contains("server:"));
     }
 

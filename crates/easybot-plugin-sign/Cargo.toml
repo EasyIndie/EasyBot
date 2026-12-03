@@ -3,6 +3,7 @@ name = "easybot-plugin-sign"
 description = "EasyBot 插件签名工具（发布者 CI 使用）"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

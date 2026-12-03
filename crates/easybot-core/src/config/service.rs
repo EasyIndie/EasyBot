@@ -84,6 +84,8 @@ Restart=on-failure
 RestartSec=5s
 StartLimitInterval=10s
 StartLimitBurst=5
+# 显式注入配置根目录：否则 `--dir` 安装或改过 HOME 的服务会读写到错误目录
+Environment=EASYBOT_HOME={home}
 EnvironmentFile=-{env}
 StandardOutput=journal
 StandardError=journal

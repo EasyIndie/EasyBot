@@ -1,5 +1,5 @@
 use super::*;
-use crate::types::message::{ChatType, MessageSender, MessageType};
+use crate::types::message::{ChatType, InboundMessage, MessageSender, MessageType, SendResult};
 use crate::types::session::{ResetPolicy, SessionSource};
 
 fn make_test_session(key: &str, platform: &str, chat_id: &str) -> Session {
@@ -12,6 +12,7 @@ fn make_test_session(key: &str, platform: &str, chat_id: &str) -> Session {
         updated_at: 1000,
         source: SessionSource {
             platform: platform.to_string(),
+            bot_id: Some(platform.to_string()),
             chat_id: chat_id.to_string(),
             chat_name: None,
             chat_type: ChatType::Dm,
@@ -130,6 +131,7 @@ async fn test_session_list_filter() {
 
     let filter = SessionFilter {
         platform: Some("telegram".to_string()),
+        bot_id: None,
         active_within_minutes: None,
         limit: None,
         offset: None,
@@ -165,6 +167,7 @@ fn make_test_inbound() -> InboundMessage {
     InboundMessage {
         id: "msg1".to_string(),
         platform: "telegram".to_string().into(),
+        bot_id: "telegram".to_string().into(),
         msg_type: MessageType::Text,
         text: Some("Hello".to_string()),
         sender: MessageSender {
@@ -206,6 +209,7 @@ async fn test_message_store_and_list() {
     let filter = MessageFilter {
         session_key: Some("telegram:123".to_string()),
         platform: None,
+        bot_id: None,
         chat_id: None,
         limit: Some(10),
         offset: None,
@@ -226,6 +230,7 @@ async fn outbound_delivery_finalization_is_atomic_with_message_history() {
         actor_id: "customer-key".into(),
         idempotency_key: Some("request-123".into()),
         platform: "telegram".into(),
+        bot_id: "telegram".into(),
         chat_id: "123".into(),
         request_json: serde_json::json!({"text": "hello"}),
         created_at: 1_000_000,
@@ -240,7 +245,8 @@ async fn outbound_delivery_finalization_is_atomic_with_message_history() {
         error_code: None,
         retryable: false,
     };
-    let message = StoredMessage::from_outbound("telegram", "123", None, "hello", &send_result);
+    let message =
+        StoredMessage::from_outbound("telegram", "telegram", "123", None, "hello", &send_result);
     store
         .finalize_outbound_delivery(
             &delivery.id,
@@ -295,6 +301,7 @@ async fn outbound_delivery_finalization_is_atomic_with_message_history() {
         actor_id: "customer-key".into(),
         idempotency_key: None,
         platform: "telegram".into(),
+        bot_id: "telegram".into(),
         chat_id: "456".into(),
         request_json: serde_json::json!({"text": "uncertain"}),
         created_at: 2_000_000,
@@ -379,6 +386,7 @@ async fn test_message_store_multiple() {
     let filter = MessageFilter {
         session_key: Some("telegram:123".to_string()),
         platform: None,
+        bot_id: None,
         chat_id: None,
         limit: Some(3),
         offset: None,
@@ -417,7 +425,8 @@ async fn test_inbound_to_stored_message() {
 #[tokio::test]
 async fn test_outbound_to_stored_message() {
     let result = SendResult::ok("out_msg_1".to_string());
-    let stored = StoredMessage::from_outbound("telegram", "123", None, "Reply", &result);
+    let stored =
+        StoredMessage::from_outbound("telegram", "telegram", "123", None, "Reply", &result);
 
     assert_eq!(stored.role, MessageRole::Assistant);
     assert_eq!(stored.session_key, "telegram:123");
@@ -435,8 +444,10 @@ fn outbound_local_ids_are_unique_when_platform_reuses_message_id() {
         error_code: None,
         retryable: false,
     };
-    let first = StoredMessage::from_outbound("telegram", "chat-1", None, "one", &result);
-    let second = StoredMessage::from_outbound("telegram", "chat-2", None, "two", &result);
+    let first =
+        StoredMessage::from_outbound("telegram", "telegram", "chat-1", None, "one", &result);
+    let second =
+        StoredMessage::from_outbound("telegram", "telegram", "chat-2", None, "two", &result);
     assert_ne!(first.id, second.id);
     assert_eq!(first.raw_data["result"]["message_id"], "platform-shared-id");
     assert_eq!(
@@ -471,6 +482,7 @@ async fn test_field_specific_query() {
     let filter = MessageFilter {
         session_key: None,
         platform: Some("telegram".to_string()),
+        bot_id: None,
         chat_id: Some("111".to_string()),
         limit: Some(10),
         offset: None,
@@ -729,4 +741,113 @@ async fn file_pool_applies_durable_security_pragmas_to_every_connection() {
     for suffix in ["", "-wal", "-shm"] {
         let _ = tokio::fs::remove_file(format!("{}{suffix}", path.display())).await;
     }
+}
+
+// ── 多 bot 隔离（RFC-0002） ─────────────────────────────
+
+/// 构造同一 platform 类型、不同 bot 实例的会话
+fn make_bot_session(bot_id: &str, chat_id: &str) -> Session {
+    let key = format!("{bot_id}:{chat_id}");
+    Session {
+        key,
+        platform: "telegram".to_string(),
+        chat_id: chat_id.to_string(),
+        thread_id: None,
+        created_at: 1000,
+        updated_at: 1000,
+        source: SessionSource {
+            platform: "telegram".to_string(),
+            bot_id: Some(bot_id.to_string()),
+            chat_id: chat_id.to_string(),
+            chat_name: None,
+            chat_type: ChatType::Dm,
+            user_id: None,
+            user_name: None,
+            is_bot: false,
+            user_username: None,
+            user_role: None,
+        },
+        reset_policy: ResetPolicy::Never,
+        metadata: serde_json::json!({}),
+        last_message: None,
+        last_message_at: None,
+        custom_name: None,
+    }
+}
+
+#[tokio::test]
+async fn test_sessions_and_messages_are_isolated_per_bot() {
+    let pool = create_test_pool().await;
+    let session_store = SqliteSessionStore::new(pool.clone());
+    let message_store = SqliteMessageStore::new(pool);
+
+    // 两个 bot 在同一平台类型的同一 chat_id 下各自一条会话
+    session_store
+        .upsert_session(&make_bot_session("telegram", "1001"))
+        .await
+        .unwrap();
+    session_store
+        .upsert_session(&make_bot_session("telegram-work", "1001"))
+        .await
+        .unwrap();
+
+    let all = session_store
+        .list_sessions(&SessionFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 2, "same chat, two bots → two sessions");
+
+    let only_work = session_store
+        .list_sessions(&SessionFilter {
+            platform: Some("telegram".to_string()),
+            bot_id: Some("telegram-work".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(only_work.len(), 1);
+    assert_eq!(only_work[0].key, "telegram-work:1001");
+    // transport 类型仍是 telegram（bot_id 与 platform 分离）
+    assert_eq!(only_work[0].platform, "telegram");
+    assert_eq!(only_work[0].source.bot_id.as_deref(), Some("telegram-work"));
+
+    // 消息同样按 bot 隔离
+    for (bot_id, text) in [("telegram", "from-default"), ("telegram-work", "from-work")] {
+        message_store
+            .store_message(&StoredMessage {
+                id: format!("m-{bot_id}"),
+                session_key: format!("{bot_id}:1001"),
+                platform: "telegram".to_string(),
+                bot_id: bot_id.to_string(),
+                chat_id: "1001".to_string(),
+                role: MessageRole::User,
+                text: Some(text.to_string()),
+                raw_data: serde_json::json!({}),
+                timestamp: 1000,
+                created_at: 1000,
+            })
+            .await
+            .unwrap();
+    }
+
+    let filtered = message_store
+        .list_messages(&MessageFilter {
+            bot_id: Some("telegram-work".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].bot_id, "telegram-work");
+    assert_eq!(filtered[0].text.as_deref(), Some("from-work"));
+
+    // `?platform=` 仍按类型过滤：两个 bot 的消息都属于 telegram
+    let by_type = message_store
+        .list_messages(&MessageFilter {
+            platform: Some("telegram".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(by_type.len(), 2);
 }

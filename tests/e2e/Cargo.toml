@@ -2,28 +2,30 @@
 name = "e2e-tests"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish = false
 
 [dependencies]
 easybot-core = { path = "../../crates/easybot-core" }
 easybot-api = { path = "../../crates/easybot-api" }
+sqlx = { workspace = true }
+tokio.workspace = true
+tower.workspace = true
+axum.workspace = true
+http-body-util = "0.1"
+serde_json.workspace = true
+
+# 仅 `tests/<platform>.rs` 使用 → 放 dev-dependencies（放 dependencies 会让
+# lib target 报 unused dependency，Cargo 按 target 判定）。
+[dev-dependencies]
 easybot-adapter-telegram = { path = "../../crates/easybot-adapter-telegram" }
 easybot-adapter-discord = { path = "../../crates/easybot-adapter-discord" }
 easybot-adapter-feishu = { path = "../../crates/easybot-adapter-feishu" }
 easybot-adapter-qq = { path = "../../crates/easybot-adapter-qq" }
 easybot-adapter-wechat = { path = "../../crates/easybot-adapter-wechat" }
-sqlx = { workspace = true }
 fixtures = { path = "../fixtures" }
-
-tokio.workspace = true
-tower.workspace = true
-axum.workspace = true
-http-body-util = "0.1"
-serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
 wiremock = "0.6"
-futures = "0.3"
 
 [lints]
 workspace = true

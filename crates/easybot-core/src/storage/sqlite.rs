@@ -11,7 +11,6 @@ use super::{
     OutboundDeliveryState, OutboundDeliveryStats, OutboundEvent, SessionStore, StoreError,
     StoredMessage,
 };
-use crate::types::message::{InboundMessage, SendResult};
 use crate::types::session::{ResetPolicy, Session, SessionFilter, SessionSource};
 
 // ── Schema ──
@@ -202,6 +201,7 @@ pub async fn create_shared_pool(db_path: &std::path::Path) -> Result<SqlitePool,
 struct SessionRow {
     key: String,
     platform: String,
+    bot_id: String,
     chat_id: String,
     thread_id: Option<String>,
     created_at: i64,
@@ -216,7 +216,11 @@ struct SessionRow {
 
 impl SessionRow {
     fn into_session(self) -> Result<Session, StoreError> {
-        let source: SessionSource = serde_json::from_str(&self.source_json)?;
+        let mut source: SessionSource = serde_json::from_str(&self.source_json)?;
+        // 旧 source_json 没有 bot_id：用列值补齐（列已按 platform 回填）
+        if source.bot_id.is_none() && !self.bot_id.is_empty() {
+            source.bot_id = Some(self.bot_id);
+        }
         let metadata: serde_json::Value =
             serde_json::from_str(&self.metadata).unwrap_or(serde_json::json!({}));
         let reset_policy = match self.reset_policy.as_str() {
@@ -252,6 +256,7 @@ fn row_to_session(row: &sqlx::sqlite::SqliteRow) -> Result<SessionRow, sqlx::Err
     Ok(SessionRow {
         key: row.try_get("key")?,
         platform: row.try_get("platform")?,
+        bot_id: row.try_get("bot_id")?,
         chat_id: row.try_get("chat_id")?,
         thread_id: row.try_get("thread_id")?,
         created_at: row.try_get("created_at")?,
@@ -287,9 +292,10 @@ impl SessionStore for SqliteSessionStore {
         let reset_policy = format!("{:?}", session.reset_policy);
 
         sqlx::query(
-            "INSERT INTO sessions (key, platform, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "INSERT INTO sessions (key, platform, bot_id, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(key) DO UPDATE SET
+                bot_id = excluded.bot_id,
                 updated_at = excluded.updated_at,
                 source_json = excluded.source_json,
                 reset_policy = excluded.reset_policy,
@@ -300,6 +306,7 @@ impl SessionStore for SqliteSessionStore {
         )
         .bind(&session.key)
         .bind(&session.platform)
+        .bind(session.source.routing_id())
         .bind(&session.chat_id)
         .bind(&session.thread_id)
         .bind(session.created_at)
@@ -317,7 +324,7 @@ impl SessionStore for SqliteSessionStore {
 
     async fn get_session(&self, key: &str) -> Result<Option<Session>, StoreError> {
         let row = sqlx::query(
-            "SELECT key, platform, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name
+            "SELECT key, platform, bot_id, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name
              FROM sessions WHERE key = ?"
         )
         .bind(key)
@@ -343,12 +350,15 @@ impl SessionStore for SqliteSessionStore {
 
     async fn list_sessions(&self, filter: &SessionFilter) -> Result<Vec<Session>, StoreError> {
         let mut builder = sqlx::QueryBuilder::new(
-            "SELECT key, platform, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name \
+            "SELECT key, platform, bot_id, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name \
              FROM sessions WHERE 1=1",
         );
 
         if let Some(ref platform) = filter.platform {
             builder.push(" AND platform = ").push_bind(platform);
+        }
+        if let Some(ref bot_id) = filter.bot_id {
+            builder.push(" AND bot_id = ").push_bind(bot_id);
         }
         builder.push(" ORDER BY updated_at DESC");
 
@@ -401,7 +411,7 @@ impl SessionStore for SqliteSessionStore {
 
     async fn load_all_sessions(&self) -> Result<Vec<Session>, StoreError> {
         let rows = sqlx::query(
-            "SELECT key, platform, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name
+            "SELECT key, platform, bot_id, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name
              FROM sessions"
         )
         .fetch_all(&self.pool)
@@ -425,6 +435,7 @@ struct MessageRow {
     id: String,
     session_key: String,
     platform: String,
+    bot_id: String,
     chat_id: String,
     role: String,
     text: Option<String>,
@@ -439,6 +450,7 @@ fn row_to_stored_message(row: &sqlx::sqlite::SqliteRow) -> Result<MessageRow, sq
         id: row.try_get("id")?,
         session_key: row.try_get("session_key")?,
         platform: row.try_get("platform")?,
+        bot_id: row.try_get("bot_id")?,
         chat_id: row.try_get("chat_id")?,
         role: row.try_get("role")?,
         text: row.try_get("text")?,
@@ -461,6 +473,7 @@ impl MessageRow {
             id: self.id,
             session_key: self.session_key,
             platform: self.platform,
+            bot_id: self.bot_id,
             chat_id: self.chat_id,
             role,
             text: self.text,
@@ -493,13 +506,14 @@ impl MessageStore for SqliteMessageStore {
     ) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO outbound_deliveries
-             (id, actor_id, idempotency_key, platform, chat_id, request_json, state, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+             (id, actor_id, idempotency_key, platform, bot_id, chat_id, request_json, state, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
         )
         .bind(&delivery.id)
         .bind(&delivery.actor_id)
         .bind(&delivery.idempotency_key)
         .bind(&delivery.platform)
+        .bind(&delivery.bot_id)
         .bind(&delivery.chat_id)
         .bind(serde_json::to_string(&delivery.request_json)?)
         .bind(delivery.created_at)
@@ -523,12 +537,13 @@ impl MessageStore for SqliteMessageStore {
             };
             sqlx::query(
                 "INSERT OR IGNORE INTO messages
-                 (id, session_key, platform, chat_id, role, text, raw_data, timestamp, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (id, session_key, platform, bot_id, chat_id, role, text, raw_data, timestamp, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&msg.id)
             .bind(&msg.session_key)
             .bind(&msg.platform)
+            .bind(&msg.bot_id)
             .bind(&msg.chat_id)
             .bind(role)
             .bind(&msg.text)
@@ -565,8 +580,8 @@ impl MessageStore for SqliteMessageStore {
         &self,
         limit: usize,
     ) -> Result<Vec<OutboundEvent>, StoreError> {
-        let rows: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
-            "SELECT id, platform, chat_id, state, result_json, completed_at
+        let rows: Vec<(String, String, String, String, String, String, i64)> = sqlx::query_as(
+            "SELECT id, platform, bot_id, chat_id, state, result_json, completed_at
              FROM outbound_deliveries WHERE state != 'pending' AND event_published = 0
              ORDER BY completed_at, id LIMIT ?",
         )
@@ -575,10 +590,11 @@ impl MessageStore for SqliteMessageStore {
         .await?;
         rows.into_iter()
             .map(
-                |(delivery_id, platform, chat_id, state, result_json, completed_at)| {
+                |(delivery_id, platform, bot_id, chat_id, state, result_json, completed_at)| {
                     Ok(OutboundEvent {
                         delivery_id,
                         platform,
+                        bot_id,
                         chat_id,
                         state: if state == "succeeded" {
                             OutboundDeliveryState::Succeeded
@@ -622,6 +638,7 @@ impl MessageStore for SqliteMessageStore {
             String,
             String,
             String,
+            String,
             Option<String>,
             i64,
             Option<i64>,
@@ -629,7 +646,7 @@ impl MessageStore for SqliteMessageStore {
             Option<String>,
         );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, actor_id, idempotency_key, platform, chat_id, request_json, state,
+            "SELECT id, actor_id, idempotency_key, platform, bot_id, chat_id, request_json, state,
                     result_json, created_at, completed_at, reconciliation_evidence, reconciled_by
              FROM outbound_deliveries WHERE actor_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
         )
@@ -644,17 +661,18 @@ impl MessageStore for SqliteMessageStore {
                     actor_id: row.1,
                     idempotency_key: row.2,
                     platform: row.3,
-                    chat_id: row.4,
-                    request_json: serde_json::from_str(&row.5)?,
-                    state: row.6,
+                    bot_id: row.4,
+                    chat_id: row.5,
+                    request_json: serde_json::from_str(&row.6)?,
+                    state: row.7,
                     result_json: row
-                        .7
+                        .8
                         .map(|value| serde_json::from_str(&value))
                         .transpose()?,
-                    created_at: row.8,
-                    completed_at: row.9,
-                    reconciliation_evidence: row.10,
-                    reconciled_by: row.11,
+                    created_at: row.9,
+                    completed_at: row.10,
+                    reconciliation_evidence: row.11,
+                    reconciled_by: row.12,
                 })
             })
             .collect()
@@ -675,6 +693,7 @@ impl MessageStore for SqliteMessageStore {
             String,
             String,
             String,
+            String,
             Option<String>,
             i64,
             Option<i64>,
@@ -682,7 +701,7 @@ impl MessageStore for SqliteMessageStore {
             Option<String>,
         );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, actor_id, idempotency_key, platform, chat_id, request_json, state,
+            "SELECT id, actor_id, idempotency_key, platform, bot_id, chat_id, request_json, state,
                     result_json, created_at, completed_at, reconciliation_evidence, reconciled_by
              FROM outbound_deliveries WHERE platform = ? AND chat_id = ?
              ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
@@ -700,17 +719,18 @@ impl MessageStore for SqliteMessageStore {
                     actor_id: row.1,
                     idempotency_key: row.2,
                     platform: row.3,
-                    chat_id: row.4,
-                    request_json: serde_json::from_str(&row.5)?,
-                    state: row.6,
+                    bot_id: row.4,
+                    chat_id: row.5,
+                    request_json: serde_json::from_str(&row.6)?,
+                    state: row.7,
                     result_json: row
-                        .7
+                        .8
                         .map(|value| serde_json::from_str(&value))
                         .transpose()?,
-                    created_at: row.8,
-                    completed_at: row.9,
-                    reconciliation_evidence: row.10,
-                    reconciled_by: row.11,
+                    created_at: row.9,
+                    completed_at: row.10,
+                    reconciliation_evidence: row.11,
+                    reconciled_by: row.12,
                 })
             })
             .collect()
@@ -804,12 +824,13 @@ impl MessageStore for SqliteMessageStore {
         let raw_json = serde_json::to_string(&msg.raw_data)?;
 
         sqlx::query(
-            "INSERT OR IGNORE INTO messages (id, session_key, platform, chat_id, role, text, raw_data, timestamp, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT OR IGNORE INTO messages (id, session_key, platform, bot_id, chat_id, role, text, raw_data, timestamp, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(&msg.id)
         .bind(&msg.session_key)
         .bind(&msg.platform)
+        .bind(&msg.bot_id)
         .bind(&msg.chat_id)
         .bind(role_str)
         .bind(&msg.text)
@@ -836,12 +857,13 @@ impl MessageStore for SqliteMessageStore {
             let raw_json = serde_json::to_string(&msg.raw_data)?;
 
             sqlx::query(
-                "INSERT OR IGNORE INTO messages (id, session_key, platform, chat_id, role, text, raw_data, timestamp, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT OR IGNORE INTO messages (id, session_key, platform, bot_id, chat_id, role, text, raw_data, timestamp, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             )
             .bind(&msg.id)
             .bind(&msg.session_key)
             .bind(&msg.platform)
+            .bind(&msg.bot_id)
             .bind(&msg.chat_id)
             .bind(role_str)
             .bind(&msg.text)
@@ -862,7 +884,7 @@ impl MessageStore for SqliteMessageStore {
         filter: &MessageFilter,
     ) -> Result<Vec<StoredMessage>, StoreError> {
         let mut builder = sqlx::QueryBuilder::new(
-            "SELECT id, session_key, platform, chat_id, role, text, raw_data, timestamp, created_at \
+            "SELECT id, session_key, platform, bot_id, chat_id, role, text, raw_data, timestamp, created_at \
              FROM messages WHERE 1=1",
         );
 
@@ -871,6 +893,9 @@ impl MessageStore for SqliteMessageStore {
         }
         if let Some(ref platform) = filter.platform {
             builder.push(" AND platform = ").push_bind(platform);
+        }
+        if let Some(ref bot_id) = filter.bot_id {
+            builder.push(" AND bot_id = ").push_bind(bot_id);
         }
         if let Some(ref chat_id) = filter.chat_id {
             builder.push(" AND chat_id = ").push_bind(chat_id);
@@ -936,29 +961,6 @@ impl MessageStore for SqliteMessageStore {
         }
         Ok(total)
     }
-}
-
-// ── 辅助函数（用于外部代码构建存储消息） ──
-
-/// 从入站消息构建存储消息并持久化
-pub async fn persist_inbound_message(
-    store: &dyn MessageStore,
-    msg: &InboundMessage,
-) -> Result<(), StoreError> {
-    let stored = StoredMessage::from_inbound(msg);
-    store.store_message(&stored).await
-}
-
-/// 从出站发送结果构建存储消息并持久化
-pub async fn persist_outbound_message(
-    store: &dyn MessageStore,
-    platform: &str,
-    chat_id: &str,
-    text: &str,
-    result: &SendResult,
-) -> Result<(), StoreError> {
-    let stored = StoredMessage::from_outbound(platform, chat_id, None, text, result);
-    store.store_message(&stored).await
 }
 
 #[cfg(test)]

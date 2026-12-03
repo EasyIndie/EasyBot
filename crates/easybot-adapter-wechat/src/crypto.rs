@@ -5,8 +5,7 @@
 use easybot_core::config::resolve_home;
 use easybot_core::types::error::GatewayError;
 use easybot_core::types::message::MediaAttachment;
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
 
 /// 凭据文件路径（位于 EasyBot 配置根目录下）
 const CREDENTIALS_FILE: &str = ".wechat-credentials.json";
@@ -18,17 +17,6 @@ pub(crate) struct WeChatCredentials {
     pub(crate) ilink_bot_id: String,
     pub(crate) ilink_user_id: String,
     pub(crate) baseurl: String,
-}
-
-/// 显式注入的配置根目录（替代 --dir / EASYBOT_HOME 解析）。
-/// 由宿主/测试主动调用；普通运行无需调用，`config_root()` 会自动识别 CLI `--dir`。
-static CONFIG_ROOT_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
-
-/// 注入 EasyBot 配置根目录（优先级最高）。
-/// 用于让外部宿主（或测试）精确控制微信凭据/状态的落盘位置。
-#[allow(dead_code)]
-pub(crate) fn set_config_root_override(root: PathBuf) {
-    let _ = CONFIG_ROOT_OVERRIDE.set(root);
 }
 
 /// 从进程命令行识别 `--dir` 覆盖（与 bin 的 Cli.dir 解析一致）。
@@ -56,23 +44,26 @@ fn detect_cli_dir_override() -> Option<PathBuf> {
 /// 微信凭据/状态落到错误位置、跨重启丢失。这里先查显式注入，再识别
 /// `--dir`，最后回退 `EASYBOT_HOME` / 平台默认。
 pub(crate) fn config_root() -> PathBuf {
-    if let Some(root) = CONFIG_ROOT_OVERRIDE.get() {
-        return root.clone();
-    }
     if let Some(dir) = detect_cli_dir_override() {
         return dir;
     }
     resolve_home(None)
 }
 
-/// 获取凭据文件路径
-pub(crate) fn credential_path() -> Option<PathBuf> {
-    Some(config_root().join(CREDENTIALS_FILE))
+/// 获取凭据文件路径（配置根目录下，仅供测试/诊断；运行期用 `credential_path_in`）
+#[cfg(test)]
+pub(crate) fn credential_path() -> PathBuf {
+    config_root().join(CREDENTIALS_FILE)
 }
 
-/// 从磁盘加载凭据
-pub(crate) fn load_credentials_from_disk() -> Option<WeChatCredentials> {
-    let path = credential_path()?;
+/// 获取某个实例数据目录下的凭据文件路径（多实例，RFC-0002）
+pub(crate) fn credential_path_in(data_dir: &Path) -> PathBuf {
+    data_dir.join(CREDENTIALS_FILE)
+}
+
+/// 从指定实例数据目录加载凭据（多实例隔离，避免两个微信 bot 互相覆盖）
+pub(crate) fn load_credentials_from_disk_in(data_dir: &Path) -> Option<WeChatCredentials> {
+    let path = credential_path_in(data_dir);
     if !path.exists() {
         return None;
     }
@@ -82,15 +73,9 @@ pub(crate) fn load_credentials_from_disk() -> Option<WeChatCredentials> {
     }
 }
 
-/// 保存凭据到磁盘
-pub(crate) fn save_credentials_to_disk(creds: &WeChatCredentials) {
-    let path = match credential_path() {
-        Some(p) => p,
-        None => {
-            tracing::warn!("无法确定凭据文件路径");
-            return;
-        }
-    };
+/// 保存凭据到指定实例数据目录
+pub(crate) fn save_credentials_to_disk_in(data_dir: &Path, creds: &WeChatCredentials) {
+    let path = credential_path_in(data_dir);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -110,16 +95,9 @@ pub(crate) fn save_credentials_to_disk(creds: &WeChatCredentials) {
     }
 }
 
-/// 清除磁盘上的凭据文件（当 bot_token 过期/失效时调用）
-/// 使下次 init() 无法从磁盘恢复凭据，从而触发重新扫码登录
-pub(crate) fn clear_credentials_from_disk() {
-    let path = match credential_path() {
-        Some(p) => p,
-        None => {
-            tracing::warn!("无法确定凭据文件路径");
-            return;
-        }
-    };
+/// 清除指定实例数据目录下的凭据文件
+pub(crate) fn clear_credentials_from_disk_in(data_dir: &Path) {
+    let path = credential_path_in(data_dir);
     if path.exists() {
         match std::fs::remove_file(&path) {
             Ok(_) => tracing::info!("个人微信过期凭据已清除: {:?}", path),
@@ -130,7 +108,7 @@ pub(crate) fn clear_credentials_from_disk() {
 
 /// 原子写入 JSON 到磁盘（临时文件 + rename，防止写一半崩溃导致文件损坏）
 pub(crate) fn atomic_write_json<T: serde::Serialize>(
-    path: &std::path::Path,
+    path: &Path,
     value: &T,
 ) -> std::io::Result<()> {
     let json =
@@ -149,14 +127,8 @@ pub(crate) fn atomic_write_json<T: serde::Serialize>(
     Ok(())
 }
 
-/// 微信数据目录（上下文令牌 / 长轮询游标等，位于配置根目录下）
-fn wechat_data_dir() -> Option<PathBuf> {
-    Some(config_root().join("wechat"))
-}
-
-/// 每条聊天的上下文令牌存储路径
-fn context_tokens_path() -> Option<PathBuf> {
-    wechat_data_dir().map(|d| d.join("context_tokens.json"))
+fn context_tokens_path_in(data_dir: &Path) -> PathBuf {
+    data_dir.join("context_tokens.json")
 }
 
 /// 上下文令牌条目（含捕获时间戳，用于过期检测与容量逐出）
@@ -172,16 +144,11 @@ pub(crate) struct ContextTokenEntry {
     pub(crate) captured_at: i64,
 }
 
-/// 从磁盘加载所有聊天的上下文令牌
-///
-/// 兼容新旧两种格式：
-/// - 新格式：`{"peer": {"token": "...", "captured_at": 123}}`
-/// - 旧格式（v0.0.x）：`{"peer": "token字符串"}`，迁移时补齐当前时间戳
-pub(crate) fn load_context_tokens() -> std::collections::HashMap<String, ContextTokenEntry> {
-    let path = match context_tokens_path() {
-        Some(p) => p,
-        None => return std::collections::HashMap::new(),
-    };
+/// 从**指定实例数据目录**加载上下文令牌（多实例隔离）
+pub(crate) fn load_context_tokens_in(
+    data_dir: &Path,
+) -> std::collections::HashMap<String, ContextTokenEntry> {
+    let path = context_tokens_path_in(data_dir);
     if !path.exists() {
         return std::collections::HashMap::new();
     }
@@ -229,40 +196,29 @@ pub(crate) fn load_context_tokens() -> std::collections::HashMap<String, Context
     std::collections::HashMap::new()
 }
 
-/// 保存所有聊天的上下文令牌到磁盘
-pub(crate) fn save_context_tokens(tokens: &std::collections::HashMap<String, ContextTokenEntry>) {
-    let path = match context_tokens_path() {
-        Some(p) => p,
-        None => return,
-    };
+/// 把上下文令牌写入**指定实例数据目录**
+pub(crate) fn save_context_tokens_in(
+    data_dir: &Path,
+    tokens: &std::collections::HashMap<String, ContextTokenEntry>,
+) {
+    let path = context_tokens_path_in(data_dir);
     if let Err(e) = atomic_write_json(&path, tokens) {
         tracing::warn!("保存 context_tokens 失败: {}", e);
     }
 }
 
-/// 长轮询游标文件路径
-fn sync_buf_path() -> Option<PathBuf> {
-    wechat_data_dir().map(|d| d.join("sync_buf.txt"))
-}
-
-/// 从磁盘加载长轮询游标
-pub(crate) fn load_sync_buf() -> String {
-    let path = match sync_buf_path() {
-        Some(p) => p,
-        None => return String::new(),
-    };
+/// 从**指定实例数据目录**加载长轮询游标（多实例隔离，避免两个 bot 共享游标）
+pub(crate) fn load_sync_buf_in(data_dir: &Path) -> String {
+    let path = data_dir.join("sync_buf.txt");
     if !path.exists() {
         return String::new();
     }
     std::fs::read_to_string(&path).unwrap_or_default()
 }
 
-/// 保存长轮询游标到磁盘
-pub(crate) fn save_sync_buf(buf: &str) {
-    let path = match sync_buf_path() {
-        Some(p) => p,
-        None => return,
-    };
+/// 把长轮询游标写入**指定实例数据目录**
+pub(crate) fn save_sync_buf_in(data_dir: &Path, buf: &str) {
+    let path = data_dir.join("sync_buf.txt");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -375,11 +331,7 @@ mod tests {
     #[test]
     fn test_paths_derive_from_config_root() {
         let root = config_root();
-        assert_eq!(
-            credential_path(),
-            Some(root.join(".wechat-credentials.json"))
-        );
-        assert_eq!(wechat_data_dir(), Some(root.join("wechat")));
+        assert_eq!(credential_path(), root.join(".wechat-credentials.json"));
         // 与全局解析完全一致（resolve_home 是唯一事实来源）
         assert_eq!(root, resolve_home(None));
     }

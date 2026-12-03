@@ -44,6 +44,7 @@ impl crate::QqAdapter {
         heartbeat: easybot_core::types::adapter::Heartbeat,
         chat_types: Arc<Mutex<ChatTypeCache>>,
         intents_override: Option<u32>,
+        instance_id: Option<String>,
     ) {
         let mut reconnect_attempts: u32 = 0;
         let mut seq: u64 = 0;
@@ -306,7 +307,8 @@ impl crate::QqAdapter {
                                         if let Some(ref et) = payload.t {
                                             tracing::trace!("QQ dispatch event: {}", et);
                                             Self::handle_dispatch(
-                                                et, &payload, &event_bus, &bot_id, &messages_in, &chat_types,
+                                                et, &payload, &event_bus, &bot_id, &messages_in,
+                                                &chat_types, instance_id.as_deref(),
                                             ).await;
                                         } else {
                                             tracing::debug!("QQ dispatch with no t field");
@@ -531,6 +533,7 @@ impl crate::QqAdapter {
         bot_id: &str,
         messages_in: &AtomicU64,
         chat_types: &Arc<Mutex<ChatTypeCache>>,
+        instance_id: Option<&str>,
     ) {
         let data = match payload.d.as_ref() {
             Some(d) => d,
@@ -568,6 +571,7 @@ impl crate::QqAdapter {
                 let inbound = InboundMessage {
                     id: msg_event.id,
                     platform: Cow::Borrowed("qq"),
+                    bot_id: instance_id.map(str::to_string),
                     msg_type,
                     text: msg_event.content,
                     sender: MessageSender {
@@ -646,6 +650,7 @@ impl crate::QqAdapter {
                 let inbound = InboundMessage {
                     id: msg_event.id,
                     platform: Cow::Borrowed("qq"),
+                    bot_id: instance_id.map(str::to_string),
                     msg_type,
                     text: msg_event.content,
                     sender: MessageSender {
@@ -744,6 +749,7 @@ impl crate::QqAdapter {
                 let inbound = InboundMessage {
                     id: msg_event.id,
                     platform: Cow::Borrowed("qq"),
+                    bot_id: instance_id.map(str::to_string),
                     msg_type,
                     text: msg_event.content,
                     sender: MessageSender {
@@ -814,6 +820,7 @@ impl crate::QqAdapter {
                 let inbound = InboundMessage {
                     id: msg_event.id,
                     platform: Cow::Borrowed("qq"),
+                    bot_id: instance_id.map(str::to_string),
                     msg_type,
                     text: msg_event.content,
                     sender: MessageSender {

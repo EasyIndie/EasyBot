@@ -50,6 +50,9 @@ const SHARD_RECONNECT_MAX: Duration = Duration::from_secs(60);
 /// Discord 适配器
 pub struct DiscordAdapter {
     platform_name: String,
+    /// 宿主注入的实例身份（RFC-0002）：路由身份 id + 实例级数据目录。
+    /// `None` 表示单实例/旧路径，事件里不带 `bot_id`（回退为 platform）。
+    instance: Option<AdapterInstance>,
     display_name: String,
     config: Option<AdapterConfig>,
     state: AdapterState,
@@ -79,6 +82,7 @@ impl DiscordAdapter {
     pub fn new() -> Self {
         Self {
             platform_name: "discord".to_string(),
+            instance: None,
             display_name: "Discord".to_string(),
             config: None,
             state: AdapterState::Created,
@@ -297,6 +301,7 @@ impl DiscordAdapter {
         bot_user_id: &str,
         guild_owner_id: Option<&str>,
         guild_name: Option<&str>,
+        instance_id: Option<&str>,
     ) -> Option<InboundMessage> {
         // 过滤自身消息，避免回环
         if msg.author.id.to_string() == bot_user_id {
@@ -364,6 +369,7 @@ impl DiscordAdapter {
         Some(InboundMessage {
             id: msg.id.to_string(),
             platform: Cow::Borrowed("discord"),
+            bot_id: instance_id.map(str::to_string),
             msg_type,
             text: Some(msg.content.clone()).filter(|s| !s.is_empty()),
             sender,
@@ -491,6 +497,7 @@ impl DiscordAdapter {
         guild_name_cache: GuildCache,
         messages_in: Arc<AtomicU64>,
         shard_id: ShardId,
+        instance_id: Option<String>,
     ) {
         // 限制并发 guild owner 查询数，避免大量 tokio::spawn 在启动时爆炸
         let guild_fetch_permits = Arc::new(Semaphore::new(5));
@@ -587,6 +594,7 @@ impl DiscordAdapter {
                                 &bot_user_id,
                                 owner_id.as_deref(),
                                 guild_name.as_deref(),
+                                instance_id.as_deref(),
                             ) {
                                 messages_in.fetch_add(1, Ordering::Relaxed);
                                 let event = GatewayEvent::new(
@@ -760,10 +768,20 @@ impl DiscordAdapter {
                 let mi = self.messages_in.clone();
                 let token = token.clone();
                 let bot_id = bot_id.clone();
+                let instance_id = self.instance.as_ref().map(|i| i.id.clone());
 
                 tokio::spawn(async move {
                     Self::gateway_shard_loop(
-                        token, eb, bot_id, cancel_rx, hb, goc, gnc, mi, shard_id,
+                        token,
+                        eb,
+                        bot_id,
+                        cancel_rx,
+                        hb,
+                        goc,
+                        gnc,
+                        mi,
+                        shard_id,
+                        instance_id,
                     )
                     .await;
                 });
@@ -779,6 +797,10 @@ impl Default for DiscordAdapter {
 }
 #[async_trait]
 impl PlatformAdapter for DiscordAdapter {
+    fn set_instance(&mut self, instance: AdapterInstance) {
+        self.instance = Some(instance);
+    }
+
     fn platform_name(&self) -> &str {
         &self.platform_name
     }
@@ -1465,6 +1487,7 @@ impl PlatformAdapter for DiscordAdapter {
     fn status_summary(&self) -> AdapterStatusSummary {
         AdapterStatusSummary {
             platform: self.platform_name.clone(),
+            bot_id: self.instance.as_ref().map(|i| i.id.clone()),
             display_name: self.display_name.clone(),
             state: self.state.clone(),
             connected: self.state == AdapterState::Connected,
@@ -1673,7 +1696,7 @@ mod tests {
             None,
         );
 
-        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None).unwrap();
+        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None, None).unwrap();
         assert_eq!(inbound.id, "111111111");
         assert_eq!(inbound.platform, "discord");
         assert_eq!(inbound.chat_id, "222222222");
@@ -1696,7 +1719,7 @@ mod tests {
             Some("444444444"),
         );
 
-        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None).unwrap();
+        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None, None).unwrap();
         assert_eq!(inbound.chat_type, ChatType::Group);
         assert_eq!(inbound.chat_type, ChatType::Group);
         assert_eq!(inbound.sender.name.as_deref(), Some("guilduser"));
@@ -1714,7 +1737,7 @@ mod tests {
             None,
         );
 
-        let result = DiscordAdapter::convert_message(&msg, "888888888", None, None);
+        let result = DiscordAdapter::convert_message(&msg, "888888888", None, None, None);
         assert!(result.is_none(), "Should filter bot's own messages");
     }
 
@@ -1832,7 +1855,7 @@ mod tests {
     #[test]
     fn test_convert_message_empty_content() {
         let msg = make_msg("222222222", "333333333", "emptyuser", None, false, "", None);
-        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None).unwrap();
+        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None, None).unwrap();
         assert!(inbound.text.is_none(), "Empty content should yield None");
     }
 
@@ -1848,7 +1871,7 @@ mod tests {
             "I am another bot",
             None,
         );
-        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None).unwrap();
+        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None, None).unwrap();
         assert_eq!(inbound.sender.id, "222222222");
         assert!(inbound.sender.is_bot);
         assert_eq!(inbound.text.as_deref(), Some("I am another bot"));
@@ -1859,7 +1882,7 @@ mod tests {
         let msg = make_msg("111", "222", "user", None, false, "hi", None);
         // timestamp 字段在 JSON 中为 "2024-06-01T12:00:00.000000+00:00"
         // as_micros() / 1000 应得到合理的毫秒时间戳
-        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None).unwrap();
+        let inbound = DiscordAdapter::convert_message(&msg, "999999999", None, None, None).unwrap();
         assert!(inbound.timestamp > 0, "Timestamp should be positive");
     }
 

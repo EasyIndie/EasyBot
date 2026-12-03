@@ -45,6 +45,9 @@ const POLL_TIMEOUT: i64 = 30;
 /// Telegram 适配器
 pub struct TelegramAdapter {
     platform_name: String,
+    /// 宿主注入的实例身份（RFC-0002）：路由身份 id + 实例级数据目录。
+    /// `None` 表示单实例/旧路径，事件里不带 `bot_id`（回退为 platform）。
+    instance: Option<AdapterInstance>,
     display_name: String,
     config: Option<AdapterConfig>,
     state: AdapterState,
@@ -74,6 +77,7 @@ impl TelegramAdapter {
     pub fn new() -> Self {
         Self {
             platform_name: "telegram".to_string(),
+            instance: None,
             display_name: "Telegram".to_string(),
             config: None,
             state: AdapterState::Created,
@@ -149,6 +153,7 @@ impl TelegramAdapter {
     fn convert_message(
         tg_msg: TelegramMessage,
         sender_role: Option<SenderRole>,
+        instance_id: Option<&str>,
     ) -> Option<InboundMessage> {
         // 在移出字段前序列化原始数据（使用 to_string 避免创建 Value 树）
         let raw_payload = serde_json::to_string(&tg_msg).ok();
@@ -210,6 +215,7 @@ impl TelegramAdapter {
         Some(InboundMessage {
             id: tg_msg.message_id.to_string(),
             platform,
+            bot_id: instance_id.map(str::to_string),
             msg_type,
             text,
             sender,
@@ -489,6 +495,7 @@ impl TelegramAdapter {
         last_offset: Arc<AtomicI64>,
         msg_semaphore: Arc<Semaphore>,
         auth_failed: Arc<AtomicBool>,
+        instance_id: Option<String>,
     ) {
         // 重连后从上次持久化的 offset 继续，避免重复消息风暴
         let mut offset: i64 = last_offset.load(Ordering::Relaxed);
@@ -539,6 +546,7 @@ impl TelegramAdapter {
                                     let token = token.clone();
                                     let eb = event_bus.clone();
                                     let mi = messages_in.clone();
+                                    let instance_id = instance_id.clone();
                                     tokio::spawn(async move {
                                         let _guard = sem.acquire_owned().await.expect("Semaphore");
                                         let chat_id = tg_msg.chat.id;
@@ -548,7 +556,7 @@ impl TelegramAdapter {
                                             &admin_cache, &client, &base_url, &token,
                                             chat_id, user_id, &chat_type,
                                         ).await;
-                                        if let Some(inbound) = Self::convert_message(tg_msg, sender_role) {
+                                        if let Some(inbound) = Self::convert_message(tg_msg, sender_role, instance_id.as_deref()) {
                                             mi.fetch_add(1, Ordering::Relaxed);
                                             let event = GatewayEvent::new(
                                                 event_types::MESSAGE_INBOUND,
@@ -828,6 +836,7 @@ impl TelegramAdapter {
             let sem = self.msg_semaphore.clone();
             let af = self.auth_failed.clone();
             let polling_client = self.http_client().clone();
+            let instance_id = self.instance.as_ref().map(|i| i.id.clone());
 
             tokio::spawn(async move {
                 Self::polling_loop(
@@ -842,6 +851,7 @@ impl TelegramAdapter {
                     lo,
                     sem,
                     af,
+                    instance_id,
                 )
                 .await;
             });
@@ -858,6 +868,10 @@ impl Default for TelegramAdapter {
 /// Publish send result via the unified EventBus method
 #[async_trait]
 impl PlatformAdapter for TelegramAdapter {
+    fn set_instance(&mut self, instance: AdapterInstance) {
+        self.instance = Some(instance);
+    }
+
     fn platform_name(&self) -> &str {
         &self.platform_name
     }
@@ -1776,6 +1790,7 @@ impl PlatformAdapter for TelegramAdapter {
     fn status_summary(&self) -> AdapterStatusSummary {
         AdapterStatusSummary {
             platform: self.platform_name.clone(),
+            bot_id: self.instance.as_ref().map(|i| i.id.clone()),
             display_name: self.display_name.clone(),
             state: self.state.clone(),
             connected: self.state == AdapterState::Connected,
@@ -1954,7 +1969,7 @@ mod tests {
             video_note: None,
         };
 
-        let inbound = TelegramAdapter::convert_message(tg_msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(tg_msg, None, None).unwrap();
         assert_eq!(inbound.id, "42");
         assert_eq!(inbound.platform, "telegram");
         assert_eq!(inbound.chat_id, "-100123456");
@@ -2008,7 +2023,7 @@ mod tests {
             animation: None,
             video_note: None,
         };
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(
             inbound.chat_type, expected,
             "chat_type mapping for '{}'",
@@ -2063,7 +2078,7 @@ mod tests {
             height: 600,
             file_size: Some(102400),
         }]);
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(inbound.msg_type, MessageType::Image);
         assert!(inbound.media.is_some());
         let media = inbound.media.unwrap();
@@ -2084,7 +2099,7 @@ mod tests {
             mime_type: Some("application/pdf".to_string()),
             file_size: Some(204800),
         });
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(inbound.msg_type, MessageType::File);
         assert_eq!(
             inbound.media.as_ref().unwrap()[0].media_type,
@@ -2109,7 +2124,7 @@ mod tests {
             mime_type: Some("video/mp4".to_string()),
             file_size: Some(10485760),
         });
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(inbound.msg_type, MessageType::Video);
         assert_eq!(
             inbound.media.as_ref().unwrap()[0].media_type,
@@ -2129,7 +2144,7 @@ mod tests {
             mime_type: Some("audio/mpeg".to_string()),
             file_size: Some(5120000),
         });
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(inbound.msg_type, MessageType::Audio);
         assert_eq!(
             inbound.media.as_ref().unwrap()[0].media_type,
@@ -2147,7 +2162,7 @@ mod tests {
             mime_type: Some("audio/ogg".to_string()),
             file_size: Some(256000),
         });
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(inbound.msg_type, MessageType::Audio);
         assert_eq!(
             inbound.media.as_ref().unwrap()[0].media_type,
@@ -2168,7 +2183,7 @@ mod tests {
             thumbnail: None,
             file_size: Some(128000),
         });
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(inbound.msg_type, MessageType::Sticker);
         assert_eq!(
             inbound.media.as_ref().unwrap()[0].media_type,
@@ -2189,7 +2204,7 @@ mod tests {
             mime_type: Some("image/gif".to_string()),
             file_size: Some(500000),
         });
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(inbound.msg_type, MessageType::Animation);
         assert_eq!(
             inbound.media.as_ref().unwrap()[0].media_type,
@@ -2208,7 +2223,7 @@ mod tests {
             file_size: None,
         }]);
         msg.caption = Some("A beautiful photo".to_string());
-        let inbound = TelegramAdapter::convert_message(msg, None).unwrap();
+        let inbound = TelegramAdapter::convert_message(msg, None, None).unwrap();
         assert_eq!(inbound.msg_type, MessageType::Image);
         assert_eq!(inbound.text.as_deref(), Some("A beautiful photo"));
     }

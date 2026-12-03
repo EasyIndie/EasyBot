@@ -21,6 +21,22 @@ pub struct HandshakeResult {
     pub capabilities: Vec<String>,
 }
 
+/// 插件实例身份（RFC-0002 多实例）。
+///
+/// 同一个插件可执行文件可被 spawn 为多个实例（每个 bot 一个进程）。
+/// 插件应使用 `id` 作为任何**自有持久化命名空间**的前缀，并使用
+/// `data_dir`（若提供）作为落盘目录，避免同一插件类型的多个实例互相覆盖状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceInfo {
+    /// 路由身份（`bots.yaml` 的 `id`）；单实例部署下等于平台名。
+    pub id: String,
+    /// transport 类型（`handshake` 里自报的 platform）。
+    pub platform: String,
+    /// 该实例专属的可写目录（宿主已按 `bots.yaml` 的 `dataDir` 解析为绝对路径）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_dir: Option<String>,
+}
+
 /// `init` 的参数。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InitParams {
@@ -30,6 +46,9 @@ pub struct InitParams {
     /// 插件数据目录（宿主根据 `--dir` / `EASYBOT_HOME` 解析；供插件持久化凭据）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
+    /// 实例身份（多实例必需；旧宿主不发送 → `None`，插件应回退为单实例行为）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<InstanceInfo>,
 }
 
 /// `connect` 的结果。
@@ -181,9 +200,11 @@ mod tests {
         let p = InitParams {
             config: serde_json::json!({"enabled": true}),
             home: None,
+            instance: None,
         };
         let line = serde_json::to_string(&p).unwrap();
         assert!(!line.contains("home"), "None 字段不应序列化: {line}");
+        assert!(!line.contains("instance"), "None 字段不应序列化: {line}");
         assert_eq!(roundtrip(&p), p);
     }
 

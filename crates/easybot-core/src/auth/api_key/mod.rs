@@ -51,6 +51,9 @@ pub struct AuthInfo {
 pub struct TargetGrant {
     pub id: String,
     pub subject_id: String,
+    /// 路由身份（bot 实例 id）。RFC-0002 D3：**不允许 `'*'`**。
+    pub bot_id: String,
+    /// transport 类型（`telegram`/`discord`/…）
     pub platform: String,
     pub chat_id: String,
     pub actions: Vec<String>,

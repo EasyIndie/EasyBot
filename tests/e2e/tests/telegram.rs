@@ -40,7 +40,6 @@ async fn setup() -> (Router, String, MockServer) {
                     Ok(boxed)
                 })
             }),
-            &["TELEGRAM_BOT_TOKEN"],
         )
         .await;
 
@@ -410,14 +409,14 @@ async fn test_e2e_batch_send() {
         })),
     )
     .await;
-    assert_eq!(status, 200);
+    assert_eq!(status, 200, "body: {json}");
     assert_eq!(json["total"], 2);
     assert_eq!(json["results"]["telegram:12345"]["status"], "sent");
     assert_eq!(json["results"]["telegram:67890"]["status"], "sent");
 
     let (history_status, history) =
         auth_get(&router, "/api/v1/messages?platform=telegram&limit=10", &key).await;
-    assert_eq!(history_status, 200);
+    assert_eq!(history_status, 200, "history body: {history}");
     let messages = history["messages"].as_array().unwrap();
     assert_eq!(
         messages.len(),

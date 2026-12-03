@@ -5,7 +5,8 @@
 
 mod bridge;
 mod manager;
-mod message_persister;
+/// 消息持久化器（含运行统计 [`message_persister::stats`]，供 Prometheus 抓取）。
+pub mod message_persister;
 pub use bridge::*;
 pub use manager::*;
 pub use message_persister::*;

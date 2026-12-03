@@ -77,6 +77,11 @@ where
     );
     check(
         &mut failures,
+        "instance_identity",
+        instance_identity(factory()).await,
+    );
+    check(
+        &mut failures,
         "health_before_init",
         health_before_init(&*factory()).await,
     );
@@ -140,6 +145,42 @@ async fn identity(adapter: &dyn PlatformAdapter) -> Result<(), String> {
         return Err("display_name() 为空".into());
     }
     Ok(())
+}
+
+/// 实例身份注入（RFC-0002）：`set_instance()` 之后状态摘要必须如实回填 `bot_id`，
+/// 且该值不得为空、不得含 `:`（会破坏 `{bot_id}:{chatId}[:{threadId}]` 会话 key）。
+///
+/// 未实现 `set_instance` 的适配器（默认空实现）仍可单实例运行：此时摘要
+/// `bot_id == None` 视为通过；一旦实现，就必须与注入值一致，否则多 bot 路由
+/// 会把会话/授权/指标归错实例。
+async fn instance_identity(mut adapter: Box<dyn PlatformAdapter>) -> Result<(), String> {
+    let probe_id = "conformance-probe";
+    let platform = adapter.platform_name().to_string();
+    adapter.set_instance(easybot_core::types::adapter::AdapterInstance {
+        id: probe_id.to_string(),
+        platform,
+        data_dir: std::env::temp_dir().join("easybot-conformance"),
+    });
+
+    match adapter.status_summary().bot_id {
+        None => Ok(()), // 默认 set_instance：单实例兼容
+        Some(bot_id) => {
+            if bot_id.is_empty() {
+                return Err("set_instance() 后 status_summary.bot_id 为空".into());
+            }
+            if bot_id.contains(':') {
+                return Err(format!(
+                    "status_summary.bot_id 含 ':'，会破坏会话 key 约定: {bot_id:?}"
+                ));
+            }
+            if bot_id != probe_id {
+                return Err(format!(
+                    "status_summary.bot_id ({bot_id}) 与注入的实例 id ({probe_id}) 不一致"
+                ));
+            }
+            Ok(())
+        }
+    }
 }
 
 /// 能力声明：非空、无重复项，且必须声明 `Text`（当前所有适配器都支持文本）。
@@ -381,6 +422,7 @@ mod tests {
         fn status_summary(&self) -> easybot_core::AdapterStatusSummary {
             easybot_core::AdapterStatusSummary {
                 platform: self.platform_name().to_string(),
+                bot_id: None,
                 display_name: self.display_name().to_string(),
                 state: self.state.clone(),
                 connected: false,

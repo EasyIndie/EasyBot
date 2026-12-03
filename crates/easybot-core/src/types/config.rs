@@ -409,6 +409,14 @@ pub struct StorageConfig {
     /// TTL 保留策略
     #[serde(default)]
     pub retention: RetentionConfig,
+
+    /// 内存会话上限（`null` / 0 = 不限制）。
+    ///
+    /// 多 bot 后会话数 = bot 数 × 活跃聊天数；超限时最旧的会话**仅从内存淘汰**，
+    /// 数据库行与历史消息保留（RFC-0002 §6.3 #3）。100 bot 级部署建议设为
+    /// 20000–50000，配合 `retention.sessionTtlDays` 一起收敛。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_sessions: Option<usize>,
 }
 
 fn default_storage_type() -> String {
@@ -430,6 +438,7 @@ impl Default for StorageConfig {
             pool_size: 10,
             ssl_mode: "prefer".to_string(),
             retention: RetentionConfig::default(),
+            max_sessions: None,
         }
     }
 }
@@ -537,7 +546,11 @@ pub struct WebhookConfig {
     pub url: String,
     pub secret: Option<String>,
     pub events: Vec<String>,
+    /// 按 transport 类型过滤（`telegram`/`discord`/…）；空 = 全部
     pub platforms: Option<Vec<String>>,
+    /// 按 bot 实例过滤（RFC-0002 路由身份）；空 = 全部
+    #[serde(default)]
+    pub bots: Option<Vec<String>>,
 }
 
 impl Default for ServerConfig {

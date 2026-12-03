@@ -69,10 +69,13 @@ impl SessionBridge {
         adapter_manager: Option<Arc<AdapterManager>>,
     ) {
         let platform = msg.platform.to_string();
-        let key = Session::build_key(&platform, &msg.chat_id, msg.thread_id.as_deref());
+        // 会话归属按路由身份（bot_id）：同平台多 bot 在同一个群里必须是两条会话
+        let routing_id = msg.routing_id().to_string();
+        let key = Session::build_key(&routing_id, &msg.chat_id, msg.thread_id.as_deref());
 
         let source = SessionSource {
             platform: platform.clone(),
+            bot_id: msg.bot_id.clone(),
             chat_id: msg.chat_id,
             chat_name: msg.chat_name,
             chat_type: msg.chat_type,
@@ -104,7 +107,7 @@ impl SessionBridge {
         // 异步富化：内联执行，不 spawn 额外任务
         if let Some(ref am) = adapter_manager
             && let Some(current) = session_manager.get(&key)
-            && let Some(enriched) = am.enrich_session(&platform, &current.source).await
+            && let Some(enriched) = am.enrich_session(&routing_id, &current.source).await
             && (enriched.user_username.is_some()
                 || enriched.user_role.is_some()
                 || enriched.user_name.is_some()
@@ -135,6 +138,7 @@ mod tests {
         InboundMessage {
             id: id.to_string(),
             platform: platform.to_string().into(),
+            bot_id: None,
             msg_type: MessageType::Text,
             text: Some("test".to_string()),
             sender: MessageSender {

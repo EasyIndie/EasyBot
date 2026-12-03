@@ -2,13 +2,15 @@
 name = "easybot-bin"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
 easybot-core = { path = "../crates/easybot-core" }
 easybot-api = { path = "../crates/easybot-api" }
-# 供 plugin 子命令（scaffold/inspect）读取 SDK 常量（EASYBOT_PLUGIN_ABI_VERSION）
-easybot-plugin-sdk = { path = "../crates/easybot-plugin-sdk" }
+# 供 plugin 子命令（scaffold/inspect）读取 SDK 常量（EASYBOT_PLUGIN_ABI_VERSION）；
+# 仅 plugin-system 特性需要，否则裸构建会告警 unused dependency
+easybot-plugin-sdk = { path = "../crates/easybot-plugin-sdk", optional = true }
 easybot-adapter-telegram = { path = "../crates/easybot-adapter-telegram", optional = true }
 easybot-adapter-discord = { path = "../crates/easybot-adapter-discord", optional = true }
 easybot-adapter-feishu = { path = "../crates/easybot-adapter-feishu", optional = true }
@@ -25,6 +27,8 @@ tracing-appender.workspace = true
 flate2 = "1"
 serde_yaml.workspace = true
 serde_json.workspace = true
+# CLI 的 --hot 模式（bots add/set/rm、status）需要调用本地管理 API
+reqwest.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 rustls = { version = "0.23", features = ["aws-lc-rs"] }

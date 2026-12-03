@@ -92,6 +92,10 @@ pub struct EasyBotPaths {
     pub secrets_dir: PathBuf,
     pub config_file: PathBuf,
     pub local_config_file: PathBuf,
+    /// bot 实例配置（唯一真值，0600；RFC-0002）
+    pub bots_file: PathBuf,
+    /// bot 实例级数据目录（微信凭据/游标、插件状态）
+    pub bots_dir: PathBuf,
     pub env_path: PathBuf,
     pub db_path: PathBuf,
 }
@@ -110,6 +114,8 @@ impl EasyBotPaths {
             secrets_dir: ensure_subdir(&home, "secrets")?,
             config_file: home.join("gateway.yaml"),
             local_config_file: home.join("gateway.local.yaml"),
+            bots_file: home.join(crate::config::BOTS_FILE_NAME),
+            bots_dir: ensure_subdir(&home, "bots")?,
             env_path: home.join(".env"),
             db_path: home.join("data").join("gateway.db"),
             home,
@@ -121,6 +127,7 @@ impl EasyBotPaths {
         println!("{}", self.home.display());
         println!("├── gateway.yaml");
         println!("├── gateway.local.yaml");
+        println!("├── bots.yaml             # bot 实例配置（唯一真值，0600）");
         println!("├── .env");
         if cfg!(target_os = "linux") {
             println!("├── easybot.service         # systemd 服务单元");
@@ -134,6 +141,7 @@ impl EasyBotPaths {
         println!("├── data/");
         println!("│   ├── gateway.db");
         println!("│   └── media_cache/");
+        println!("├── bots/                 # 每 bot 的实例级数据（游标/凭据/插件状态）");
         println!("├── logs/");
         println!("│   ├── easybot.log  # logging.output = \"file\" 时写入（按大小轮转为 .1/.2/…）");
         println!("├── plugins/");
@@ -146,10 +154,23 @@ impl EasyBotPaths {
 mod tests {
     use super::*;
     use std::env;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    /// 环境变量是进程级全局状态：凡是读写 `EASYBOT_HOME` 的测试必须串行，
+    /// 否则并行执行时会互相篡改（历史上导致 CI 偶发失败）。
+    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    fn env_lock() -> MutexGuard<'static, ()> {
+        ENV_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     #[test]
     fn test_resolve_with_env_var() {
-        // SAFETY: 单线程测试
+        let _guard = env_lock();
+        // SAFETY: 环境变量测试已串行化（ENV_LOCK）
         unsafe { env::set_var("EASYBOT_HOME", "/tmp/test-easybot") };
         let home = resolve_home(None);
         assert_eq!(home, PathBuf::from("/tmp/test-easybot"));
@@ -159,7 +180,8 @@ mod tests {
 
     #[test]
     fn test_cli_override_takes_precedence() {
-        // SAFETY: 单线程测试
+        let _guard = env_lock();
+        // SAFETY: 环境变量测试已串行化（ENV_LOCK）
         unsafe { env::set_var("EASYBOT_HOME", "/tmp/should-not-use") };
         let home = resolve_home(Some(PathBuf::from("/opt/easybot")));
         assert_eq!(home, PathBuf::from("/opt/easybot"));

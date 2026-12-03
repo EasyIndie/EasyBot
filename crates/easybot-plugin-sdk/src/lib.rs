@@ -88,6 +88,42 @@ pub use easybot_core::types::message::{
 pub use easybot_core::types::error::GatewayError;
 pub use easybot_core::types::session::SessionSource;
 
+pub use easybot_plugin_protocol::InstanceInfo;
+
+/// 宿主在 `init` 时注入的实例身份（每个 bot 一个插件进程）。
+///
+/// 只有多实例部署（`bots.yaml` 中同一 platform 有多条）时才需要关心它；
+/// 单实例部署下宿主仍会注入（`id == platform`）。
+static INSTANCE: std::sync::OnceLock<InstanceInfo> = std::sync::OnceLock::new();
+
+/// 本进程所属 bot 实例的路由身份（`bots.yaml` 的 `id`）。
+///
+/// 回退顺序：`init` 参数 → 环境变量 `EASYBOT_PLUGIN_INSTANCE_ID` → `None`（旧宿主）。
+pub fn instance_id() -> Option<&'static str> {
+    if let Some(instance) = INSTANCE.get() {
+        return Some(instance.id.as_str());
+    }
+    // 环境变量是临时值，仅在 init 之前/旧宿主场景使用 → 泄漏一次换取 'static
+    std::env::var("EASYBOT_PLUGIN_INSTANCE_ID")
+        .ok()
+        .map(|value| &*Box::leak(value.into_boxed_str()))
+}
+
+/// 本实例专属的可写数据目录（宿主按 `bots.yaml` 的 `dataDir` 解析）。
+///
+/// 插件应把**任何自有持久化状态**（凭据、游标、缓存）放在这里，而不是
+/// 插件目录或共享的 `EASYBOT_HOME`，否则同一插件类型的多个实例会互相覆盖。
+pub fn data_dir() -> Option<std::path::PathBuf> {
+    if let Some(instance) = INSTANCE.get()
+        && let Some(dir) = instance.data_dir.as_deref()
+    {
+        return Some(std::path::PathBuf::from(dir));
+    }
+    std::env::var("EASYBOT_PLUGIN_DATA_DIR")
+        .ok()
+        .map(std::path::PathBuf::from)
+}
+
 pub use async_trait::async_trait;
 
 /// 插件开发者一站式导入

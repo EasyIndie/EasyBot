@@ -63,6 +63,9 @@ use auth::QqTokenStore;
 /// QQ 频道机器人适配器
 pub struct QqAdapter {
     platform_name: String,
+    /// 宿主注入的实例身份（RFC-0002）：路由身份 id + 实例级数据目录。
+    /// `None` 表示单实例/旧路径，事件里不带 `bot_id`（回退为 platform）。
+    instance: Option<AdapterInstance>,
     display_name: String,
     config: Option<AdapterConfig>,
     state: AdapterState,
@@ -190,6 +193,7 @@ impl QqAdapter {
     pub fn new() -> Self {
         Self {
             platform_name: "qq".to_string(),
+            instance: None,
             display_name: "QQ".to_string(),
             config: None,
             state: AdapterState::Created,
@@ -438,8 +442,8 @@ fn mime_to_file_type(mime_type: &str) -> u32 {
 // ── 消息发送（自动判断频道/群聊） ──
 
 impl QqAdapter {
-    /// Set the known chat type for a chat_id (used by tests to simulate
-    /// having received an inbound message before sending).
+    /// 模拟「已收到入站消息」以预置会话类型（集成测试用；生产路径由
+    /// `gateway.rs` 的入站解析写入同一张缓存）。
     #[doc(hidden)]
     pub fn set_chat_type(&self, chat_id: &str, chat_type: ChatType) {
         self.chat_types
@@ -856,6 +860,10 @@ impl QqAdapter {
 }
 #[async_trait]
 impl PlatformAdapter for QqAdapter {
+    fn set_instance(&mut self, instance: AdapterInstance) {
+        self.instance = Some(instance);
+    }
+
     fn platform_name(&self) -> &str {
         &self.platform_name
     }
@@ -986,6 +994,7 @@ impl PlatformAdapter for QqAdapter {
                 .and_then(|c| c.extra.get("intents"))
                 .and_then(|v| v.as_u64())
                 .map(|v| v as u32);
+            let instance_id = self.instance.as_ref().map(|i| i.id.clone());
             tokio::spawn(async move {
                 Self::gateway_loop(
                     ts_clone,
@@ -997,6 +1006,7 @@ impl PlatformAdapter for QqAdapter {
                     hb,
                     chat_types,
                     intents_override,
+                    instance_id,
                 )
                 .await;
             });
@@ -1064,6 +1074,7 @@ impl PlatformAdapter for QqAdapter {
     fn status_summary(&self) -> AdapterStatusSummary {
         AdapterStatusSummary {
             platform: self.platform_name.clone(),
+            bot_id: self.instance.as_ref().map(|i| i.id.clone()),
             display_name: self.display_name.clone(),
             state: self.state.clone(),
             connected: self.state == AdapterState::Connected,
@@ -1845,6 +1856,7 @@ mod tests {
             "bot_id_001",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -1888,6 +1900,7 @@ mod tests {
             "bot_id",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -1938,6 +1951,7 @@ mod tests {
             "bot_id",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -1989,6 +2003,7 @@ mod tests {
             "bot_id",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -2033,6 +2048,7 @@ mod tests {
             "bot_id",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -2073,6 +2089,7 @@ mod tests {
             "bot_self",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -2102,6 +2119,7 @@ mod tests {
             "bot_id",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -2130,6 +2148,7 @@ mod tests {
             "bot_id",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -2163,6 +2182,7 @@ mod tests {
             "bot_id",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 
@@ -2199,6 +2219,7 @@ mod tests {
             "bot_self",
             &messages_in,
             &Arc::new(Mutex::new(ChatTypeCache::new(CHAT_TYPE_CACHE_LIMIT))),
+            None,
         )
         .await;
 

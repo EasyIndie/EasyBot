@@ -44,8 +44,11 @@ pub struct Session {
 /// 会话来源
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionSource {
-    /// 平台标识
+    /// 平台标识（transport 类型，如 `telegram`）
     pub platform: String,
+    /// bot 实例 id（路由身份；`None` = 旧数据，回退为 `platform`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
     /// 聊天 ID
     pub chat_id: String,
     /// 聊天名称
@@ -62,6 +65,13 @@ pub struct SessionSource {
     pub user_username: Option<String>,
     /// 发送者角色
     pub user_role: Option<SenderRole>,
+}
+
+impl SessionSource {
+    /// 路由身份：`bot_id`，缺省回退 `platform`（单 bot 兼容）。
+    pub fn routing_id(&self) -> &str {
+        self.bot_id.as_deref().unwrap_or(&self.platform)
+    }
 }
 
 /// 会话重置策略
@@ -83,7 +93,10 @@ pub enum ResetPolicy {
 }
 
 impl Session {
-    /// 计算会话键
+    /// 计算会话键：`{routing_id}:{chatId}[:{threadId}]`
+    ///
+    /// 首段是**路由身份**（`bot_id`，单 bot 部署下等于 `platform`），不是 transport 类型；
+    /// 参见 RFC-0002 §4.3（第三段已被 `thread_id` 占用，不能再追加 bot 段）。
     ///
     /// SECURITY: Rejects colon characters in platform, chat_id, and thread_id
     /// to prevent delimiter injection that could cause key collisions.
@@ -104,7 +117,10 @@ impl Session {
 /// 会话过滤器
 #[derive(Debug, Default)]
 pub struct SessionFilter {
+    /// transport 类型过滤
     pub platform: Option<String>,
+    /// bot 实例（路由身份）过滤
+    pub bot_id: Option<String>,
     pub active_within_minutes: Option<u64>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,

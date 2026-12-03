@@ -398,11 +398,6 @@ impl Updater {
         Ok(())
     }
 
-    /// 获取预检结果
-    pub fn precheck_result(&self) -> Option<&PreCheckResult> {
-        self.precheck.as_ref()
-    }
-
     /// GitHub 客户端（对外暴露，允许 mock 测试）
     #[cfg(test)]
     pub fn github_mut(&mut self) -> &mut github::GitHubClient {

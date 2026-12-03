@@ -4,7 +4,7 @@
 //! 通过 stdin/stdout 逐行 JSON 协议（`easybot-plugin-protocol`）与宿主通信。
 //!
 //! 旧式 cdylib（`dlopen`）路径**已移除**：静态链接的宿主二进制没有动态加载器，
-//! `dlopen` 不可能成功（详见 `docs/other/rfc-out-of-process-plugins.md`）。
+//! `dlopen` 不可能成功（详见 `docs/other/archive/rfc-out-of-process-plugins.md`）。
 //!
 //! 本模块**不含任何 `unsafe`**（无 FFI）；适配器实现见
 //! [`IpcPluginAdapter`](super::ipc::IpcPluginAdapter)。
@@ -55,7 +55,7 @@ pub enum PluginError {
         "Plugin '{name}' at {path} is a legacy cdylib (only `library`, no `command`). \
          In-process plugins are no longer supported (the host is statically linked and \
          cannot dlopen): rebuild it as an executable and set `command` in plugin.yaml. \
-         See docs/other/plugin-cdylib-to-process-migration.md"
+         See docs/other/archive/plugin-cdylib-to-process-migration.md"
     )]
     LegacyCdylibPlugin { name: String, path: PathBuf },
 
@@ -144,19 +144,17 @@ impl PluginLoader {
     }
 
     /// 创建带指定加载策略的加载器
+    ///
+    /// `plugins_dir` 固定为 `{EASYBOT_HOME}/plugins`，因此其父目录即配置根目录：
+    /// 由它推导出注入给插件子进程的 `EASYBOT_HOME`（单一真值，避免两处不一致）。
     pub fn with_policy(plugins_dir: PathBuf, policy: PluginLoadPolicy) -> Self {
+        let home = plugins_dir.parent().map(|p| p.to_path_buf());
         Self {
             plugins_dir,
             policy,
-            home: None,
+            home,
             loaded: RwLock::new(HashMap::new()),
         }
-    }
-
-    /// 设置 EasyBot 配置根目录（注入子进程 `EASYBOT_HOME`）。
-    pub fn with_home(mut self, home: Option<PathBuf>) -> Self {
-        self.home = home;
-        self
     }
 
     /// 扫描并加载所有有效插件
@@ -251,7 +249,7 @@ impl PluginLoader {
             return false;
         };
         if let Some(factory) = self.get_factory(platform, event_bus).await {
-            registry.register(platform, &display, factory, &[]).await;
+            registry.register(platform, &display, factory).await;
             true
         } else {
             false
@@ -411,24 +409,18 @@ impl PluginLoader {
         let home = self.home.clone();
         drop(loaded);
 
-        Some(Arc::new(move |config| {
+        Some(Arc::new(move |_config| {
             let command = command.clone();
             let eb = event_bus.clone();
             let p = platform.clone();
             let home = home.clone();
             Box::pin(async move {
+                // 只构造：`AdapterManager` 会先 `set_instance()` 注入实例身份，
+                // 再调用 `init()`（spawn 插件进程）。若在这里 init，进程会抢在
+                // 实例身份注入之前启动，多实例下每个 bot 都拿不到自己的 id。
                 let mut adapter =
                     super::ipc::IpcPluginAdapter::new(command, p.clone(), p.clone(), home);
                 adapter.set_event_bus(eb);
-                let init_result = adapter
-                    .init(config)
-                    .await
-                    .map_err(|e| format!("plugin '{}' init failed: {}", p, e))?;
-                if !init_result.ok {
-                    return Err(init_result
-                        .error
-                        .unwrap_or_else(|| format!("plugin '{}' init returned error", p)));
-                }
                 let boxed: Box<dyn PlatformAdapter> = Box::new(adapter);
                 Ok(boxed)
             })
@@ -447,9 +439,7 @@ impl PluginLoader {
 
         for (platform, display_name) in platforms {
             if let Some(factory) = self.get_factory(&platform, event_bus.clone()).await {
-                registry
-                    .register(&platform, &display_name, factory, &[])
-                    .await;
+                registry.register(&platform, &display_name, factory).await;
             }
         }
     }

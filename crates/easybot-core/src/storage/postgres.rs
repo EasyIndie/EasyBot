@@ -44,6 +44,7 @@ pub async fn run_migrations(
 struct SessionRow {
     key: String,
     platform: String,
+    bot_id: String,
     chat_id: String,
     thread_id: Option<String>,
     created_at: i64,
@@ -58,7 +59,10 @@ struct SessionRow {
 
 impl SessionRow {
     fn into_session(self) -> Result<Session, StoreError> {
-        let source: SessionSource = serde_json::from_str(&self.source_json)?;
+        let mut source: SessionSource = serde_json::from_str(&self.source_json)?;
+        if source.bot_id.is_none() && !self.bot_id.is_empty() {
+            source.bot_id = Some(self.bot_id);
+        }
         let reset_policy = match self.reset_policy.as_str() {
             "Never" => ResetPolicy::Never,
             "After1h" => ResetPolicy::After1h,
@@ -92,6 +96,7 @@ fn row_to_session(row: &sqlx::postgres::PgRow) -> Result<SessionRow, sqlx::Error
     Ok(SessionRow {
         key: row.try_get("key")?,
         platform: row.try_get("platform")?,
+        bot_id: row.try_get("bot_id")?,
         chat_id: row.try_get("chat_id")?,
         thread_id: row.try_get("thread_id")?,
         created_at: row.try_get("created_at")?,
@@ -157,7 +162,7 @@ impl SessionStore for PgSessionStore {
 
     async fn get_session(&self, key: &str) -> Result<Option<Session>, StoreError> {
         let row = sqlx::query(
-            "SELECT key, platform, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name
+            "SELECT key, platform, bot_id, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name
              FROM sessions WHERE key = $1"
         )
         .bind(key)
@@ -191,12 +196,15 @@ impl SessionStore for PgSessionStore {
 
     async fn list_sessions(&self, filter: &SessionFilter) -> Result<Vec<Session>, StoreError> {
         let mut builder = sqlx::QueryBuilder::new(
-            "SELECT key, platform, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name \
+            "SELECT key, platform, bot_id, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name \
              FROM sessions WHERE 1=1",
         );
 
         if let Some(ref platform) = filter.platform {
             builder.push(" AND platform = ").push_bind(platform);
+        }
+        if let Some(ref bot_id) = filter.bot_id {
+            builder.push(" AND bot_id = ").push_bind(bot_id);
         }
         builder.push(" ORDER BY updated_at DESC");
 
@@ -228,7 +236,7 @@ impl SessionStore for PgSessionStore {
 
     async fn load_all_sessions(&self) -> Result<Vec<Session>, StoreError> {
         let rows = sqlx::query(
-            "SELECT key, platform, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name
+            "SELECT key, platform, bot_id, chat_id, thread_id, created_at, updated_at, source_json, reset_policy, metadata, last_message, last_message_at, custom_name
              FROM sessions"
         )
         .fetch_all(&self.pool)
@@ -252,6 +260,7 @@ struct MessageRow {
     id: String,
     session_key: String,
     platform: String,
+    bot_id: String,
     chat_id: String,
     role: String,
     text: Option<String>,
@@ -266,6 +275,7 @@ fn row_to_stored_message(row: &sqlx::postgres::PgRow) -> Result<MessageRow, sqlx
         id: row.try_get("id")?,
         session_key: row.try_get("session_key")?,
         platform: row.try_get("platform")?,
+        bot_id: row.try_get("bot_id")?,
         chat_id: row.try_get("chat_id")?,
         role: row.try_get("role")?,
         text: row.try_get("text")?,
@@ -287,6 +297,7 @@ impl MessageRow {
             id: self.id,
             session_key: self.session_key,
             platform: self.platform,
+            bot_id: self.bot_id,
             chat_id: self.chat_id,
             role,
             text: self.text,
@@ -319,13 +330,14 @@ impl MessageStore for PgMessageStore {
     ) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO outbound_deliveries
-             (id, actor_id, idempotency_key, platform, chat_id, request_json, state, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)",
+             (id, actor_id, idempotency_key, platform, bot_id, chat_id, request_json, state, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)",
         )
         .bind(&delivery.id)
         .bind(&delivery.actor_id)
         .bind(&delivery.idempotency_key)
         .bind(&delivery.platform)
+        .bind(&delivery.bot_id)
         .bind(&delivery.chat_id)
         .bind(&delivery.request_json)
         .bind(delivery.created_at)
@@ -349,13 +361,14 @@ impl MessageStore for PgMessageStore {
             };
             sqlx::query(
                 "INSERT INTO messages
-                 (id, session_key, platform, chat_id, role, text, raw_data, timestamp, created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                 (id, session_key, platform, bot_id, chat_id, role, text, raw_data, timestamp, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                  ON CONFLICT (id) DO NOTHING",
             )
             .bind(&msg.id)
             .bind(&msg.session_key)
             .bind(&msg.platform)
+            .bind(&msg.bot_id)
             .bind(&msg.chat_id)
             .bind(role)
             .bind(&msg.text)
@@ -392,10 +405,18 @@ impl MessageStore for PgMessageStore {
         &self,
         limit: usize,
     ) -> Result<Vec<OutboundEvent>, StoreError> {
-        let rows: Vec<(String, String, String, String, serde_json::Value, i64)> = sqlx::query_as(
-            "SELECT id, platform, chat_id, state, result_json, completed_at
-             FROM outbound_deliveries WHERE state != 'pending' AND event_published = FALSE
-             ORDER BY completed_at, id LIMIT $1",
+        let rows: Vec<(
+            String,
+            String,
+            String,
+            String,
+            String,
+            serde_json::Value,
+            i64,
+        )> = sqlx::query_as(
+            "SELECT id, platform, bot_id, chat_id, state, result_json, completed_at
+                 FROM outbound_deliveries WHERE state != 'pending' AND event_published = FALSE
+                 ORDER BY completed_at, id LIMIT $1",
         )
         .bind(limit.min(1000) as i64)
         .fetch_all(&self.pool)
@@ -403,10 +424,11 @@ impl MessageStore for PgMessageStore {
         Ok(rows
             .into_iter()
             .map(
-                |(delivery_id, platform, chat_id, state, result_json, completed_at)| {
+                |(delivery_id, platform, bot_id, chat_id, state, result_json, completed_at)| {
                     OutboundEvent {
                         delivery_id,
                         platform,
+                        bot_id,
                         chat_id,
                         state: if state == "succeeded" {
                             OutboundDeliveryState::Succeeded
@@ -448,6 +470,7 @@ impl MessageStore for PgMessageStore {
             Option<String>,
             String,
             String,
+            String,
             serde_json::Value,
             String,
             Option<serde_json::Value>,
@@ -457,7 +480,7 @@ impl MessageStore for PgMessageStore {
             Option<String>,
         );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, actor_id, idempotency_key, platform, chat_id, request_json, state,
+            "SELECT id, actor_id, idempotency_key, platform, bot_id, chat_id, request_json, state,
                     result_json, created_at, completed_at, reconciliation_evidence, reconciled_by
              FROM outbound_deliveries WHERE actor_id = $1
              ORDER BY created_at DESC, id DESC LIMIT $2",
@@ -473,21 +496,22 @@ impl MessageStore for PgMessageStore {
                 actor_id: row.1,
                 idempotency_key: row.2,
                 platform: row.3,
-                chat_id: row.4,
-                request_json: row.5,
-                state: row.6,
-                result_json: row.7,
-                created_at: row.8,
-                completed_at: row.9,
-                reconciliation_evidence: row.10,
-                reconciled_by: row.11,
+                bot_id: row.4,
+                chat_id: row.5,
+                request_json: row.6,
+                state: row.7,
+                result_json: row.8,
+                created_at: row.9,
+                completed_at: row.10,
+                reconciliation_evidence: row.11,
+                reconciled_by: row.12,
             })
             .collect())
     }
 
     async fn list_outbound_deliveries_by_session(
         &self,
-        platform: &str,
+        bot_id: &str,
         chat_id: &str,
         limit: usize,
         offset: usize,
@@ -496,6 +520,7 @@ impl MessageStore for PgMessageStore {
             String,
             String,
             Option<String>,
+            String,
             String,
             String,
             serde_json::Value,
@@ -507,12 +532,12 @@ impl MessageStore for PgMessageStore {
             Option<String>,
         );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, actor_id, idempotency_key, platform, chat_id, request_json, state,
+            "SELECT id, actor_id, idempotency_key, platform, bot_id, chat_id, request_json, state,
                     result_json, created_at, completed_at, reconciliation_evidence, reconciled_by
-             FROM outbound_deliveries WHERE platform = $1 AND chat_id = $2
+             FROM outbound_deliveries WHERE bot_id = $1 AND chat_id = $2
              ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4",
         )
-        .bind(platform)
+        .bind(bot_id)
         .bind(chat_id)
         .bind(limit.clamp(1, 1001) as i64)
         .bind(offset as i64)
@@ -525,26 +550,27 @@ impl MessageStore for PgMessageStore {
                 actor_id: row.1,
                 idempotency_key: row.2,
                 platform: row.3,
-                chat_id: row.4,
-                request_json: row.5,
-                state: row.6,
-                result_json: row.7,
-                created_at: row.8,
-                completed_at: row.9,
-                reconciliation_evidence: row.10,
-                reconciled_by: row.11,
+                bot_id: row.4,
+                chat_id: row.5,
+                request_json: row.6,
+                state: row.7,
+                result_json: row.8,
+                created_at: row.9,
+                completed_at: row.10,
+                reconciliation_evidence: row.11,
+                reconciled_by: row.12,
             })
             .collect())
     }
 
     async fn delete_outbound_deliveries_by_session(
         &self,
-        platform: &str,
+        bot_id: &str,
         chat_id: &str,
     ) -> Result<u64, StoreError> {
         Ok(
-            sqlx::query("DELETE FROM outbound_deliveries WHERE platform = $1 AND chat_id = $2")
-                .bind(platform)
+            sqlx::query("DELETE FROM outbound_deliveries WHERE bot_id = $1 AND chat_id = $2")
+                .bind(bot_id)
                 .bind(chat_id)
                 .execute(&self.pool)
                 .await?
@@ -621,13 +647,14 @@ impl MessageStore for PgMessageStore {
         let raw_data = serde_json::to_value(&msg.raw_data)?;
 
         sqlx::query(
-            "INSERT INTO messages (id, session_key, platform, chat_id, role, text, raw_data, timestamp, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            "INSERT INTO messages (id, session_key, platform, bot_id, chat_id, role, text, raw_data, timestamp, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (id) DO NOTHING"
         )
         .bind(&msg.id)
         .bind(&msg.session_key)
         .bind(&msg.platform)
+        .bind(&msg.bot_id)
         .bind(&msg.chat_id)
         .bind(role_str)
         .bind(&msg.text)
@@ -656,13 +683,14 @@ impl MessageStore for PgMessageStore {
             let raw_data = serde_json::to_value(&msg.raw_data)?;
 
             sqlx::query(
-                "INSERT INTO messages (id, session_key, platform, chat_id, role, text, raw_data, timestamp, created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                "INSERT INTO messages (id, session_key, platform, bot_id, chat_id, role, text, raw_data, timestamp, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                  ON CONFLICT (id) DO NOTHING"
             )
             .bind(&msg.id)
             .bind(&msg.session_key)
             .bind(&msg.platform)
+            .bind(&msg.bot_id)
             .bind(&msg.chat_id)
             .bind(role_str)
             .bind(&msg.text)
@@ -683,7 +711,7 @@ impl MessageStore for PgMessageStore {
         filter: &MessageFilter,
     ) -> Result<Vec<StoredMessage>, StoreError> {
         let mut builder = sqlx::QueryBuilder::new(
-            "SELECT id, session_key, platform, chat_id, role, text, raw_data, timestamp, created_at \
+            "SELECT id, session_key, platform, bot_id, chat_id, role, text, raw_data, timestamp, created_at \
              FROM messages WHERE 1=1",
         );
 
@@ -692,6 +720,9 @@ impl MessageStore for PgMessageStore {
         }
         if let Some(ref platform) = filter.platform {
             builder.push(" AND platform = ").push_bind(platform);
+        }
+        if let Some(ref bot_id) = filter.bot_id {
+            builder.push(" AND bot_id = ").push_bind(bot_id);
         }
         if let Some(ref chat_id) = filter.chat_id {
             builder.push(" AND chat_id = ").push_bind(chat_id);
@@ -775,6 +806,7 @@ mod tests {
             updated_at: 1000,
             source: SessionSource {
                 platform: platform.to_string(),
+                bot_id: Some(platform.to_string()),
                 chat_id: chat_id.to_string(),
                 chat_name: None,
                 chat_type: ChatType::Dm,
@@ -796,6 +828,7 @@ mod tests {
         InboundMessage {
             id: "msg1".to_string(),
             platform: "telegram".to_string().into(),
+            bot_id: None,
             chat_id: "123".to_string(),
             chat_name: None,
             chat_type: ChatType::Dm,
@@ -850,6 +883,7 @@ mod tests {
         let filter = MessageFilter {
             session_key: Some("telegram:123".to_string()),
             platform: None,
+            bot_id: None,
             chat_id: None,
             limit: Some(10),
             offset: None,

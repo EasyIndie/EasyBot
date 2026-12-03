@@ -32,7 +32,6 @@ use super::signing::trust::{CompositePublisherTrust, TrustStore};
 use super::signing::{PluginSignature, SigningError, parse_public_key, verify_artifact};
 use crate::adapter::AdapterManager;
 use crate::bus::EventBus;
-use crate::types::adapter::AdapterConfig;
 use crate::types::config::PluginConfig;
 use crate::updater::types::{current_target_triple, is_newer_than};
 use std::collections::{HashMap, HashSet};
@@ -535,27 +534,54 @@ impl PluginManager {
             });
         }
 
-        // 用启动时保存的配置（含 `enabled:false` 的平台）；缺失则用空配置，
-        // 由 AdapterManager::inject_credentials 从环境变量补齐。
-        let config = self
-            .adapter_manager
-            .saved_config(&platform)
-            .await
-            .unwrap_or_else(|| AdapterConfig {
-                enabled: Some(true),
+        // 多实例语义（RFC-0002 §4.8）：plugin enable = 启动该插件类型下
+        // **所有 enabled 的 bot**（每个 bot 一个进程）。`bots.yaml` 是唯一真值；
+        // 若该平台在 bots.yaml 里没有任何条目，则退化为「默认 bot」
+        // （`bot_id == platform`），保持旧部署可用。
+        let bots = self.adapter_manager.bots().await;
+        let instances: Vec<crate::config::BotConfig> = bots
+            .bots
+            .iter()
+            .filter(|bot| bot.platform == platform && bot.enabled)
+            .cloned()
+            .collect();
+        let instances = if instances.is_empty() {
+            vec![crate::config::BotConfig {
+                id: platform.clone(),
+                platform: platform.clone(),
+                enabled: true,
                 token: None,
+                token_file: None,
                 api_key: None,
                 base_url: None,
-                extra: serde_json::Value::default(),
-            });
-        if let Err(e) = self.adapter_manager.start(&platform, config).await {
-            // 启动失败：注销工厂，保持与「未启用」一致的状态
-            self.adapter_manager.registry().unregister(&platform).await;
-            self.loader.unload(&platform).await;
-            return Err(PluginManagerError::StopFailed {
-                platform,
-                detail: e.to_string(),
-            });
+                extra: serde_json::Value::Null,
+                data_dir: None,
+                tags: Vec::new(),
+            }]
+        } else {
+            instances
+        };
+
+        let mut started = Vec::with_capacity(instances.len());
+        for bot in &instances {
+            let config = bot.to_adapter_config();
+            match self.adapter_manager.start(&bot.id, config).await {
+                Ok(result) if result.ok => started.push(bot.id.clone()),
+                Ok(result) => {
+                    self.rollback_plugin_start(&platform, &started).await;
+                    return Err(PluginManagerError::StopFailed {
+                        platform,
+                        detail: result.error.unwrap_or_else(|| "adapter init failed".into()),
+                    });
+                }
+                Err(e) => {
+                    self.rollback_plugin_start(&platform, &started).await;
+                    return Err(PluginManagerError::StopFailed {
+                        platform,
+                        detail: format!("bot '{}': {e}", bot.id),
+                    });
+                }
+            }
         }
 
         self.platforms
@@ -570,6 +596,15 @@ impl PluginManager {
             display_name
         );
         Ok(())
+    }
+
+    /// 回滚一次「插件启用」已启动的 bot 实例（任一实例失败时保证不留半启用状态）。
+    async fn rollback_plugin_start(&self, platform: &str, started: &[String]) {
+        for bot_id in started {
+            let _ = self.adapter_manager.stop(bot_id).await;
+        }
+        self.adapter_manager.registry().unregister(platform).await;
+        self.loader.unload(platform).await;
     }
 
     /// 显式信任发布者（写入 `{plugins_dir}/.trust`）

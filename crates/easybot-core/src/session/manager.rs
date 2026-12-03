@@ -19,6 +19,12 @@ const DEFAULT_RESET_POLICY: ResetPolicy = ResetPolicy::Never;
 pub struct SessionManager {
     sessions: DashMap<String, Session>,
     store: Option<Arc<dyn SessionStore>>,
+    /// 内存会话上限（`None` = 无上限）。
+    ///
+    /// 多 bot 后会话数 = bot 数 × 活跃聊天数（相乘），无上限会让常驻内存随
+    /// 租户规模线性增长（RFC-0002 §6.3 #3）。超限时按 `updated_at` 最旧优先
+    /// **仅从内存淘汰**：DB 行不动，重启会重新加载，历史消息不受影响。
+    max_sessions: Option<usize>,
 }
 
 impl SessionManager {
@@ -27,6 +33,7 @@ impl SessionManager {
         Self {
             sessions: DashMap::new(),
             store: None,
+            max_sessions: None,
         }
     }
 
@@ -35,7 +42,61 @@ impl SessionManager {
         Self {
             sessions: DashMap::new(),
             store: Some(store),
+            max_sessions: None,
         }
+    }
+
+    /// 设置内存会话上限（builder 风格）。`None` / `Some(0)` 表示不限制。
+    pub fn with_max_sessions(mut self, max_sessions: Option<usize>) -> Self {
+        self.max_sessions = max_sessions.filter(|limit| *limit > 0);
+        self
+    }
+
+    /// 当前内存中的会话数（诊断/指标用）。
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// 内存中是否没有任何会话。
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
+    }
+
+    /// 按 `updated_at` 最旧优先淘汰，直到不超过上限。
+    ///
+    /// 只在 `len() > limit` 时做一次全表扫描（O(n log n)），正常水位下零开销。
+    /// 返回被淘汰的会话数。
+    fn enforce_memory_limit(&self) -> usize {
+        let Some(limit) = self.max_sessions else {
+            return 0;
+        };
+        let len = self.sessions.len();
+        if len <= limit {
+            return 0;
+        }
+        let excess = len - limit;
+        let mut ages: Vec<(String, i64)> = self
+            .sessions
+            .iter()
+            .map(|entry| (entry.key().clone(), entry.value().updated_at))
+            .collect();
+        ages.sort_by_key(|(_, updated_at)| *updated_at);
+
+        let mut evicted = 0;
+        for (key, _) in ages.into_iter().take(excess) {
+            if self.sessions.remove(&key).is_some() {
+                evicted += 1;
+            }
+        }
+        if evicted > 0 {
+            tracing::warn!(
+                evicted,
+                limit,
+                "session memory limit reached — evicted oldest sessions from memory \
+                 (database rows are preserved; raise storage.maxSessions or shorten TTL)"
+            );
+        }
+        evicted
     }
 
     /// 从存储层加载所有会话到 DashMap
@@ -47,6 +108,13 @@ impl SessionManager {
             let count = sessions.len();
             for session in sessions {
                 self.sessions.insert(session.key.clone(), session);
+            }
+            let evicted = self.enforce_memory_limit();
+            if evicted > 0 {
+                tracing::warn!(
+                    evicted,
+                    "startup session load exceeded the memory limit — oldest sessions kept in DB only"
+                );
             }
             Ok(count)
         } else {
@@ -92,6 +160,8 @@ impl SessionManager {
                     custom_name: None,
                 };
                 vacant.insert(session.clone());
+                // 新会话可能让内存超过上限 → 淘汰最旧的（DB 行保留）
+                self.enforce_memory_limit();
                 // 持久化新会话
                 if let Some(ref store) = self.store
                     && let Err(e) = store.upsert_session(&session).await
@@ -319,16 +389,6 @@ impl SessionMutation {
         Self::default()
     }
 
-    pub fn with_reset_policy(mut self, policy: ResetPolicy) -> Self {
-        self.reset_policy = Some(policy);
-        self
-    }
-
-    pub fn with_metadata(mut self, meta: serde_json::Value) -> Self {
-        self.metadata = Some(meta);
-        self
-    }
-
     pub fn with_custom_name(mut self, name: Option<String>) -> Self {
         self.custom_name = Some(name);
         self
@@ -343,6 +403,7 @@ mod tests {
     fn make_source(platform: &str, chat_id: &str) -> SessionSource {
         SessionSource {
             platform: platform.to_string(),
+            bot_id: None,
             chat_id: chat_id.to_string(),
             chat_name: None,
             chat_type: ChatType::Dm,
@@ -494,5 +555,95 @@ mod tests {
             )
             .await;
         assert!(missing.is_none());
+    }
+}
+
+#[cfg(test)]
+mod memory_limit_tests {
+    use super::*;
+    use crate::types::message::ChatType;
+
+    fn source(platform: &str, chat_id: &str) -> SessionSource {
+        SessionSource {
+            platform: platform.to_string(),
+            bot_id: Some(platform.to_string()),
+            chat_id: chat_id.to_string(),
+            chat_name: None,
+            chat_type: ChatType::Dm,
+            user_id: None,
+            user_name: None,
+            is_bot: false,
+            user_username: None,
+            user_role: None,
+        }
+    }
+
+    /// RFC-0002 §6.3 #3：内存会话上限 —— 超限时最旧优先淘汰，DB 行不受影响。
+    #[tokio::test]
+    async fn memory_limit_evicts_oldest_sessions_and_keeps_newest() {
+        let mgr = SessionManager::new().with_max_sessions(Some(3));
+
+        for i in 0..6 {
+            let key = Session::build_key("telegram", &format!("chat-{i}"), None);
+            mgr.get_or_create(&key, source("telegram", &format!("chat-{i}")))
+                .await;
+            // 保证 updated_at 单调递增，淘汰顺序可判定
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+
+        assert_eq!(mgr.len(), 3, "memory sessions must be capped at 3");
+        // 最新的 3 个仍在
+        for i in 3..6 {
+            let key = Session::build_key("telegram", &format!("chat-{i}"), None);
+            assert!(mgr.get(&key).is_some(), "newest session {i} must survive");
+        }
+        // 最旧的 3 个已被淘汰
+        for i in 0..3 {
+            let key = Session::build_key("telegram", &format!("chat-{i}"), None);
+            assert!(
+                mgr.get(&key).is_none(),
+                "oldest session {i} must be evicted"
+            );
+        }
+    }
+
+    /// 上限为 None / Some(0) 时不限制
+    #[tokio::test]
+    async fn no_limit_keeps_all_sessions() {
+        for cap in [None, Some(0)] {
+            let mgr = SessionManager::new().with_max_sessions(cap);
+            for i in 0..50 {
+                let key = format!("telegram:{i}");
+                mgr.get_or_create(&key, source("telegram", &i.to_string()))
+                    .await;
+            }
+            assert_eq!(mgr.len(), 50, "cap={cap:?} must not evict");
+        }
+    }
+
+    /// 被淘汰的会话在 DB 中仍可读（内存淘汰不删数据）
+    #[tokio::test]
+    async fn eviction_keeps_database_rows() {
+        use crate::storage::sqlite::{SqliteSessionStore, run_migrations};
+        use sqlx::sqlite::SqlitePool;
+
+        let pool = SqlitePool::connect(":memory:").await.unwrap();
+        run_migrations(&pool).await.unwrap();
+        let store: Arc<dyn SessionStore> = Arc::new(SqliteSessionStore::new(pool));
+        let mgr = SessionManager::with_store(store.clone()).with_max_sessions(Some(2));
+
+        for i in 0..4 {
+            let key = format!("telegram:{i}");
+            mgr.get_or_create(&key, source("telegram", &i.to_string()))
+                .await;
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+
+        assert_eq!(mgr.len(), 2, "memory capped");
+        assert_eq!(
+            store.count_sessions().await.unwrap(),
+            4,
+            "database rows must be preserved after memory eviction"
+        );
     }
 }

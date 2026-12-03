@@ -22,6 +22,11 @@ use crate::types::event::event_types;
 /// 适配器管理器
 ///
 /// 负责适配器的创建、启动、停止、健康检查等生命周期管理。
+///
+/// **键的语义（RFC-0002）**：本结构体内所有以 `HashMap<String, _>` 表达的表
+/// 都以 **`bot_id`**（路由身份）为键，历史命名中的 `platform` 参数指的是它，
+/// 而不是 transport 类型。transport 类型（`telegram`/`discord`/…）只用于
+/// 选择工厂，由 `resolve_transport()` 从 `bots` 模型解析。
 pub struct AdapterManager {
     /// 适配器注册表
     registry: AdapterRegistry,
@@ -44,14 +49,14 @@ pub struct AdapterManager {
     /// would treat it as "config exists but no instance" and resurrect it
     /// (see issue #226).
     configs: RwLock<HashMap<String, AdapterConfig>>,
-    /// Adapter configs as **declared** in the gateway config file, keyed by
-    /// platform name.  Seeded by `start_all()` for *every* platform in the
-    /// config — including explicitly disabled ones — so `plugin enable` can
-    /// hot-start a plugin adapter with its configured credentials/extra.
+    /// 当前 bot 模型（`bots.yaml` 的内存副本，唯一真值加载后的结果）。
     ///
-    /// Deliberately kept separate from [`Self::configs`]: declaration is not
-    /// intent to run, so this map must never drive the health monitor.
-    declared_configs: RwLock<HashMap<String, AdapterConfig>>,
+    /// 供 `resolve_transport()` / `saved_config()` / Admin UI 读取；
+    /// `enabled: false` 的条目也在这里，但不进入 [`Self::configs`]
+    /// （后者是健康监控的"已知运行集合"，见 issue #226）。
+    bots: RwLock<crate::config::BotsFile>,
+    /// 配置根目录：用于解析 `bots.yaml` 的 `dataDir`（缺省 `{root}/bots/{id}`）。
+    data_root: RwLock<Option<std::path::PathBuf>>,
     /// Last connect-failure classification per platform, written by the
     /// background connect task before the status cache is updated.  Read by
     /// `reconnect_adapter` so a transient connect failure is not misclassified
@@ -65,6 +70,8 @@ pub struct AdapterManager {
     /// captured when an adapter is stopped/replaced and restored before the
     /// next connect — avoids duplicate-message storms after adapter recreation.
     cursor_states: RwLock<HashMap<String, serde_json::Value>>,
+    /// 当前正在进行的**完整重连**数量（健康监控有界并发；供 `/metrics` 暴露）。
+    reconnect_inflight: std::sync::atomic::AtomicU32,
     /// Cancel sender for the health monitor background task.
     monitor_cancel_tx: RwLock<Option<broadcast::Sender<()>>>,
     /// Weak self-reference for background tasks.  Initialised by calling
@@ -85,10 +92,12 @@ impl AdapterManager {
             statuses: RwLock::new(HashMap::new()),
             event_bus: None,
             configs: RwLock::new(HashMap::new()),
-            declared_configs: RwLock::new(HashMap::new()),
+            bots: RwLock::new(crate::config::BotsFile::default()),
+            data_root: RwLock::new(None),
             last_connect_error_kind: RwLock::new(HashMap::new()),
             reconnect_info: RwLock::new(HashMap::new()),
             cursor_states: RwLock::new(HashMap::new()),
+            reconnect_inflight: std::sync::atomic::AtomicU32::new(0),
             monitor_cancel_tx: RwLock::new(None),
             self_weak: RwLock::new(None),
         }
@@ -98,6 +107,69 @@ impl AdapterManager {
     pub fn with_event_bus(mut self, event_bus: Arc<EventBus>) -> Self {
         self.event_bus = Some(event_bus);
         self
+    }
+
+    /// 设置配置根目录（用于解析 bot 的 `dataDir`；main 启动时注入）。
+    pub fn with_data_root(mut self, root: std::path::PathBuf) -> Self {
+        *self.data_root.get_mut() = Some(root);
+        self
+    }
+
+    /// 用最新 bot 模型替换内存副本（启动加载 / Admin UI CRUD / 热启停后调用）。
+    pub async fn set_bots(&self, bots: crate::config::BotsFile) {
+        *self.bots.write().await = bots;
+    }
+
+    /// 当前正在进行的完整重连数量（0 = 空闲；持续 > 0 说明有 bot 在恢复中）。
+    pub fn reconnect_inflight(&self) -> u32 {
+        self.reconnect_inflight
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// 该 bot 是否正在运行或正在连接（热更新的「先停后起」判断）。
+    pub async fn is_active(&self, bot_id: &str) -> bool {
+        self.adapters.read().await.contains_key(bot_id)
+            || self.pending_connections.read().await.contains(bot_id)
+    }
+
+    /// 当前 bot 模型的只读快照。
+    pub async fn bots(&self) -> crate::config::BotsFile {
+        self.bots.read().await.clone()
+    }
+
+    /// 解析某个 `bot_id` 对应的 transport 类型。
+    ///
+    /// 顺序：`bots.yaml` 模型 → 注册表里存在同名平台（单 bot 兼容：`id == platform`）。
+    pub async fn resolve_transport(&self, bot_id: &str) -> Option<String> {
+        if let Some(bot) = self.bots.read().await.get(bot_id) {
+            return Some(bot.platform.clone());
+        }
+        if self.registry.has_platform(bot_id).await {
+            return Some(bot_id.to_string());
+        }
+        None
+    }
+
+    /// 解析某个 bot 的实例级数据目录（绝对路径）。
+    ///
+    /// `dataDir` 相对配置根目录；缺省 `{root}/bots/{bot_id}`。未注入根目录时
+    /// 回退为相对路径 `bots/{bot_id}`（仅测试/嵌入式场景）。
+    pub async fn instance_data_dir(&self, bot_id: &str) -> std::path::PathBuf {
+        let configured = self
+            .bots
+            .read()
+            .await
+            .get(bot_id)
+            .and_then(|bot| bot.data_dir.clone())
+            .unwrap_or_else(|| format!("bots/{bot_id}"));
+        let candidate = std::path::PathBuf::from(configured);
+        if candidate.is_absolute() {
+            return candidate;
+        }
+        match self.data_root.read().await.as_ref() {
+            Some(root) => root.join(candidate),
+            None => candidate,
+        }
     }
 
     /// 获取适配器注册表引用
@@ -134,41 +206,60 @@ impl AdapterManager {
     /// 调用者可通过 `get_status()` 轮询状态变化（Connecting → Connected / Failed）。
     ///
     /// 注意：必须先通过 `init_self_ref()` 初始化弱引用，否则返回错误。
+    /// 启动适配器实例（非阻塞）
+    ///
+    /// `bot_id` 是路由身份（`bots.yaml` 的 `id`）；transport 类型由
+    /// [`Self::resolve_transport`] 从 bot 模型解析（未配置时回退
+    /// 「`bot_id` 即平台名」，保持单 bot 兼容）。
     pub async fn start(
         &self,
-        platform: &str,
+        bot_id: &str,
         mut config: AdapterConfig,
     ) -> Result<StartAdapterResult, GatewayError> {
         // 获取 Arc<Self> 用于后台任务
         let self_arc = self.ensure_self_ref().await?;
 
-        // 注入凭据环境变量（如 token 未在 config 中设置，从 env var 读取）
-        // 确保所有调用方（包括 API 手动启动）都获得凭据注入
-        self.inject_credentials(platform, &mut config).await;
+        // 解析 transport 类型（决定用哪个工厂）
+        let transport = self.resolve_transport(bot_id).await.ok_or_else(|| {
+            GatewayError::PlatformNotFound(format!(
+                "bot '{bot_id}': no platform registered for this bot id"
+            ))
+        })?;
 
         // 通过注册表创建适配器实例
         let mut adapter = self
             .registry
-            .create(platform, config.clone())
+            .create(&transport, config.clone())
             .await
-            .map_err(|e| GatewayError::PlatformNotFound(format!("{}: {}", platform, e)))?;
+            .map_err(|e| GatewayError::PlatformNotFound(format!("{bot_id} ({transport}): {e}")))?;
+
+        // 在 init 前注入实例身份：路由身份 + 实例级数据目录（RFC-0002 §4.2）
+        adapter.set_instance(AdapterInstance {
+            id: bot_id.to_string(),
+            platform: transport.clone(),
+            data_dir: self.instance_data_dir(bot_id).await,
+        });
 
         // 在 init 前获取名称（init 失败后仍需用它们更新状态缓存）
         let platform_name = adapter.platform_name().to_string();
         let display_name = adapter.display_name().to_string();
+        // 路由身份（所有 map 的键）；与 transport 类型区分
+        let bot_key = bot_id.to_string();
+        let _ = &mut config;
 
         // 初始化（同步、快速）
         let init_result = adapter.init(config.clone()).await?;
         if !init_result.ok {
             let error_msg = init_result.error.clone().unwrap_or_default();
-            self.publish_adapter_error(platform, &error_msg);
+            self.publish_adapter_error(&bot_key, &error_msg).await;
             // 更新状态为 Failed，使前端 /api/v1/adapters 能第一时间看到失败
             {
                 let mut statuses = self.statuses.write().await;
                 statuses.insert(
-                    platform_name.clone(),
+                    bot_key.clone(),
                     AdapterStatusSummary {
                         platform: platform_name.clone(),
+                        bot_id: Some(bot_key.clone()),
                         display_name: display_name.clone(),
                         state: AdapterState::Failed,
                         connected: false,
@@ -183,34 +274,29 @@ impl AdapterManager {
             return Ok(StartAdapterResult {
                 ok: false,
                 pending: false,
-                platform: platform_name,
+                platform: platform_name.clone(),
                 error: init_result.error,
                 bot_info: None,
             });
         }
 
         // 检查是否已在运行或连接中
-        if self.adapters.read().await.contains_key(&platform_name) {
+        if self.adapters.read().await.contains_key(&bot_key) {
             return Err(GatewayError::Internal(format!(
                 "Adapter '{}' is already running",
-                platform_name
+                bot_key
             )));
         }
-        if self
-            .pending_connections
-            .read()
-            .await
-            .contains(&platform_name)
-        {
+        if self.pending_connections.read().await.contains(&bot_key) {
             return Err(GatewayError::Internal(format!(
                 "Adapter '{}' is already connecting",
-                platform_name
+                bot_key
             )));
         }
 
         // 恢复上次停止/重连前持久化的游标状态（如 Telegram offset），
         // 避免适配器重建后重复拉取历史消息。
-        if let Some(saved) = self.cursor_states.read().await.get(&platform_name).cloned() {
+        if let Some(saved) = self.cursor_states.read().await.get(&bot_key).cloned() {
             adapter.restore_cursor_state(saved).await;
         }
 
@@ -218,9 +304,10 @@ impl AdapterManager {
         {
             let mut statuses = self.statuses.write().await;
             statuses.insert(
-                platform_name.clone(),
+                bot_key.clone(),
                 AdapterStatusSummary {
                     platform: platform_name.clone(),
+                    bot_id: Some(bot_key.clone()),
                     display_name: display_name.clone(),
                     state: AdapterState::Connecting,
                     connected: false,
@@ -236,15 +323,16 @@ impl AdapterManager {
         // 记录 pending connection + 保存 config（health monitor 据此跳过 / 重连）
         {
             let mut pending = self.pending_connections.write().await;
-            pending.insert(platform_name.clone());
+            pending.insert(bot_key.clone());
         }
         {
             let mut configs = self.configs.write().await;
-            configs.insert(platform_name.clone(), config.clone());
+            configs.insert(bot_key.clone(), config.clone());
         }
 
         // 后台执行 connect()
-        let pname = platform_name.clone();
+        let pname = bot_key.clone();
+        let platform_for_store = platform_name.clone();
         let config_for_store = config.clone();
         tokio::spawn(async move {
             let connect_result = adapter.connect().await;
@@ -294,7 +382,8 @@ impl AdapterManager {
                     self_arc.publish_event(
                         event_types::ADAPTER_CONNECTED,
                         serde_json::json!({
-                            "platform": &pname,
+                            "platform": &platform_for_store,
+                            "botId": &pname,
                             "connected": true,
                             "health": health_status,
                         }),
@@ -338,7 +427,7 @@ impl AdapterManager {
                     // reconnection. The 20-attempt cap in run_health_check
                     // prevents infinite retries; explicit stop() still removes it.
 
-                    self_arc.publish_adapter_error(&pname, &error_msg);
+                    self_arc.publish_adapter_error(&pname, &error_msg).await;
                     error!("Adapter '{}' failed to connect: {}", pname, error_msg);
                 }
             }
@@ -347,7 +436,7 @@ impl AdapterManager {
         Ok(StartAdapterResult {
             ok: true,
             pending: true,
-            platform: platform_name,
+            platform: platform_name.clone(),
             error: None,
             bot_info: None,
         })
@@ -384,10 +473,12 @@ impl AdapterManager {
                     status.connected = false;
                 }
             }
+            let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
             self.publish_event(
                 event_types::ADAPTER_DISCONNECTED,
                 serde_json::json!({
-                    "platform": platform,
+                    "platform": platform_ty,
+                    "botId": bot_id_v,
                     "connected": false,
                 }),
             );
@@ -424,10 +515,12 @@ impl AdapterManager {
                     status.connected = false;
                 }
             }
+            let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
             self.publish_event(
                 event_types::ADAPTER_DISCONNECTED,
                 serde_json::json!({
-                    "platform": platform,
+                    "platform": platform_ty,
+                    "botId": bot_id_v,
                     "connected": false,
                 }),
             );
@@ -529,18 +622,19 @@ impl AdapterManager {
     }
 
     /// 获取单个适配器状态（优先实时查询，已停止适配器回退缓存）
-    /// 读取启动时保存的适配器配置（含 `enabled: false` 的平台）。
+    /// 读取某个 bot 的适配器配置（用于插件热启用 / Admin UI / 诊断）。
     ///
-    /// 优先返回运行中平台的实际配置（已注入凭据），其次回退到配置文件里
-    /// 声明的配置。
-    ///
-    /// 供插件热启用使用：`plugin enable` 时据此构造 `AdapterConfig`，
-    /// 再由 [`start`](Self::start) 注入环境变量凭据并启动。
-    pub async fn saved_config(&self, platform: &str) -> Option<AdapterConfig> {
-        if let Some(config) = self.configs.read().await.get(platform) {
+    /// 优先返回运行中的实际配置（已注入凭据），其次回退到 `bots.yaml` 模型
+    /// （含 `enabled: false` 的条目）。
+    pub async fn saved_config(&self, bot_id: &str) -> Option<AdapterConfig> {
+        if let Some(config) = self.configs.read().await.get(bot_id) {
             return Some(config.clone());
         }
-        self.declared_configs.read().await.get(platform).cloned()
+        self.bots
+            .read()
+            .await
+            .get(bot_id)
+            .map(|bot| bot.to_adapter_config())
     }
 
     pub async fn get_status(&self, platform: &str) -> Option<AdapterStatusSummary> {
@@ -576,14 +670,25 @@ impl AdapterManager {
         // 先从已连接适配器收集实时状态（读锁，不阻塞 statuses 的其他读取）
         let fresh_statuses: Vec<AdapterStatusSummary> = {
             let adapters = self.adapters.read().await;
-            adapters.values().map(|a| a.status_summary()).collect()
+            adapters
+                .iter()
+                .map(|(bot_id, adapter)| {
+                    let mut summary = adapter.status_summary();
+                    // 适配器可能未实现 set_instance → 用 map 键补齐路由身份
+                    if summary.bot_id.is_none() {
+                        summary.bot_id = Some(bot_id.clone());
+                    }
+                    summary
+                })
+                .collect()
         };
 
         // 合并到缓存时获取写锁。保留缓存中的终止状态（Failed/Stopped），
         // 避免健康监测器设置的永久失败状态被适配器自身报告覆盖。
         let mut statuses = self.statuses.write().await;
         for s in &fresh_statuses {
-            let should_update = match statuses.get(&s.platform) {
+            let key = s.bot_id.clone().unwrap_or_else(|| s.platform.clone());
+            let should_update = match statuses.get(&key) {
                 Some(cached)
                     if cached.state == AdapterState::Failed
                         || cached.state == AdapterState::Stopped =>
@@ -596,167 +701,52 @@ impl AdapterManager {
                 _ => true,
             };
             if should_update {
-                statuses.insert(s.platform.clone(), s.clone());
+                statuses.insert(key, s.clone());
             }
         }
         statuses.values().cloned().collect()
     }
 
-    /// 启动所有适配器（基于注册表 + 凭据自动检测）
+    /// 按 bot 模型启动所有 `enabled` 的实例（`bots.yaml` 是唯一真值）。
     ///
-    /// 遍历所有已注册的适配器平台，根据配置和凭据环境变量决定是否启动：
-    /// - `enabled: Some(false)` — 强制跳过，不启动
-    /// - `enabled: Some(true)` — 强制启用，即使凭据未就绪
-    /// - `enabled: None`（默认）— 自动检测：所有凭据环境变量已设置则启用
+    /// 与旧实现的区别（RFC-0002 D2）：**不再有凭据环境变量自动检测** ——
+    /// 未在 `bots.yaml` 声明的 bot 一律不启动；`enabled: false` 的条目
+    /// 只保留在模型中（可由 Admin UI 一键启动），不参与健康监控。
     ///
-    /// 自动启用时，会将凭据环境变量的值注入 AdapterConfig：
-    /// - 第一个凭据变量 → `config.token`
-    /// - 所有凭据变量 → `config.extra`（key 为去掉平台前缀的小写名，如 FEISHU_APP_ID → app_id）
-    pub async fn start_all(&self, configs: HashMap<String, AdapterConfig>) -> StartAllResult {
+    /// 失败原因会带上 bot id 与 transport 类型，便于多实例场景定位。
+    pub async fn start_all(&self, bots: &crate::config::BotsFile) -> StartAllResult {
+        // 保存模型副本：`resolve_transport` / `saved_config` / Admin UI 都读它
+        self.set_bots(bots.clone()).await;
+
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
 
-        // 记住**全部**声明配置（含 `enabled: false` 的平台）：插件热启用
-        // （`plugin enable`）需要拿到该平台的凭据/extra 才能启动适配器。
-        //
-        // 注意：只写 `declared_configs`，**不**写 `configs` —— `configs` 是
-        // 健康监控的「已知平台」清单，被跳过的平台一旦进入就会被当成
-        // 「有配置、无实例」而自动拉起（issue #226）。
-        {
-            let mut declared = self.declared_configs.write().await;
-            for (platform, cfg) in &configs {
-                declared.insert(platform.clone(), cfg.clone());
+        for bot in &bots.bots {
+            if !bot.enabled {
+                info!(
+                    "Skipping bot '{}' ({}) — disabled in bots.yaml",
+                    bot.id, bot.platform
+                );
+                continue;
             }
-        }
-
-        // 遍历所有已注册的适配器平台（而非仅配置文件中的平台）
-        let platforms = self.registry.list_platforms().await;
-
-        for (platform, display_name) in platforms {
-            // 从配置中获取覆盖值（如果存在），否则使用默认配置
-            let config = configs
-                .get(&platform)
-                .cloned()
-                .unwrap_or_else(|| AdapterConfig {
-                    enabled: None,
-                    token: None,
-                    api_key: None,
-                    base_url: None,
-                    extra: serde_json::Value::default(),
-                });
-
-            // 解析 enabled 状态
-            let effective_enabled = match config.enabled {
-                Some(false) => {
-                    info!(
-                        "Skipping adapter '{}' ({}) — explicitly disabled in config",
-                        platform, display_name
-                    );
-                    continue;
-                }
-                Some(true) => {
-                    info!(
-                        "Starting adapter '{}' ({}) — explicitly enabled",
-                        platform, display_name
-                    );
-                    true
-                }
-                None => {
-                    // 自动检测：检查凭据环境变量是否全部设置
-                    let env_vars = self.registry.credential_env_vars(&platform).await;
-                    if env_vars.is_empty() {
-                        // 无凭据要求：是否自动启用取决于注册策略。
-                        // 个人微信（扫码登录）默认关闭，需显式 `enabled: true`。
-                        if self
-                            .registry
-                            .auto_enable_without_credentials(&platform)
-                            .await
-                        {
-                            info!(
-                                "Auto-enabling adapter '{}' ({}) — no credentials required",
-                                platform, display_name
-                            );
-                            true
-                        } else {
-                            info!(
-                                "Skipping adapter '{}' ({}) — no credentials; requires explicit `enabled: true`",
-                                platform, display_name
-                            );
-                            continue;
-                        }
-                    } else {
-                        let all_set = env_vars
-                            .iter()
-                            .all(|v| std::env::var(v).map(|val| !val.is_empty()).unwrap_or(false));
-                        if all_set {
-                            info!(
-                                "Auto-enabling adapter '{}' ({}) — credentials detected via env vars: {:?}",
-                                platform, display_name, env_vars
-                            );
-                            true
-                        } else {
-                            info!(
-                                "Skipping adapter '{}' ({}) — credentials not set (env vars: {:?})",
-                                platform, display_name, env_vars
-                            );
-                            continue;
-                        }
-                    }
-                }
-            };
-
-            if effective_enabled {
-                // 凭据注入已由 start() 内部完成，无需在此处重复调用 inject_credentials
-                match self.start(&platform, config).await {
-                    Ok(r) if r.ok => succeeded.push(platform),
-                    Ok(r) => failed.push((platform, r.error.unwrap_or_default())),
-                    Err(e) => failed.push((platform, e.to_string())),
-                }
+            if !self.registry.has_platform(&bot.platform).await {
+                let reason = format!(
+                    "platform '{}' is not registered (adapter feature disabled or plugin not loaded)",
+                    bot.platform
+                );
+                warn!("Cannot start bot '{}': {}", bot.id, reason);
+                failed.push((bot.id.clone(), reason));
+                continue;
+            }
+            let config = bot.to_adapter_config();
+            match self.start(&bot.id, config).await {
+                Ok(r) if r.ok => succeeded.push(bot.id.clone()),
+                Ok(r) => failed.push((bot.id.clone(), r.error.unwrap_or_default())),
+                Err(e) => failed.push((bot.id.clone(), e.to_string())),
             }
         }
 
         StartAllResult { succeeded, failed }
-    }
-
-    /// 将凭据环境变量注入 AdapterConfig
-    ///
-    /// - 若 `config.token` 未设置，从最后一个凭据环境变量读取（Secret/Token 惯例排在最后）
-    /// - 所有凭据变量值写入 `config.extra`，key 为去掉平台前缀的小写名
-    async fn inject_credentials(&self, platform: &str, config: &mut AdapterConfig) {
-        let env_vars = self.registry.credential_env_vars(platform).await;
-        if env_vars.is_empty() {
-            return;
-        }
-
-        // 最后一个凭据变量 → token（惯例：ID 在前，Secret/Token 在后）
-        if config.token.is_none()
-            && let Some(last_var) = env_vars.last()
-            && let Ok(val) = std::env::var(last_var)
-            && !val.is_empty()
-        {
-            config.token = Some(val);
-        }
-
-        // 所有凭据变量 → extra（key: 去掉平台前缀，小写）
-        let prefix = platform.to_uppercase() + "_";
-        let mut extra_map = match config.extra.clone() {
-            serde_json::Value::Object(m) => m,
-            _ => serde_json::Map::new(),
-        };
-        for var_name in &env_vars {
-            let key = var_name
-                .strip_prefix(&prefix)
-                .unwrap_or(var_name)
-                .to_lowercase();
-            if let Ok(val) = std::env::var(var_name)
-                && !val.is_empty()
-            {
-                extra_map
-                    .entry(key)
-                    .or_insert(serde_json::Value::String(val));
-            }
-        }
-        config.extra = serde_json::Value::Object(extra_map);
     }
 
     /// 停止所有适配器
@@ -777,14 +767,10 @@ impl AdapterManager {
             let mut locked = self.adapters.write().await;
             locked.drain().collect()
         };
-        // Clear all saved configs (both running and declared)
+        // Clear all saved configs (running set); bot model 保留（重启轮询会重建）
         {
             let mut configs = self.configs.write().await;
             configs.clear();
-        }
-        {
-            let mut declared = self.declared_configs.write().await;
-            declared.clear();
         }
         for (name, mut adapter) in adapters {
             if let Err(e) = adapter.disconnect().await {
@@ -793,10 +779,12 @@ impl AdapterManager {
             if let Some(state) = adapter.cursor_state().await {
                 self.cursor_states.write().await.insert(name.clone(), state);
             }
+            let (platform_ty, bot_id_v) = self.identity_fields(&name).await;
             self.publish_event(
                 event_types::ADAPTER_DISCONNECTED,
                 serde_json::json!({
-                    "platform": &name,
+                    "platform": platform_ty,
+                    "botId": bot_id_v,
                     "connected": false,
                 }),
             );
@@ -877,6 +865,10 @@ impl AdapterManager {
         // 只在 `declared_configs` 里，不参与健康检查 —— 否则会被
         // `needs_reconnect = true`（“有配置、无实例”）重新拉起（issue #226）。
         let platforms: Vec<String> = { self.configs.read().await.keys().cloned().collect() };
+
+        // 需要「完整重连」的实例：本轮循环只收集，循环结束后统一有界并发执行。
+        // 这样单个 bot 的 2s 排空 + 最多 60s 等连接不会阻塞其余 bot 的恢复判定。
+        let mut full_reconnects: Vec<(String, AdapterConfig)> = Vec::new();
 
         for platform in &platforms {
             let state = reconnect_state.entry(platform.clone()).or_default();
@@ -975,10 +967,13 @@ impl AdapterManager {
                     }
 
                     // Publish reconnecting event so frontend can update in real-time
-                    self.publish_event(
-                        event_types::ADAPTER_RECONNECTING,
-                        serde_json::json!({"platform": platform}),
-                    );
+                    {
+                        let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
+                        self.publish_event(
+                            event_types::ADAPTER_RECONNECTING,
+                            serde_json::json!({"platform": platform_ty, "botId": bot_id_v}),
+                        );
+                    }
 
                     match self.retry_transport(platform).await {
                         Ok(true) => {
@@ -1000,14 +995,18 @@ impl AdapterManager {
                                     status.connected = true;
                                 }
                             }
-                            self.publish_event(
-                                event_types::ADAPTER_RECONNECTED,
-                                serde_json::json!({
-                                    "platform": platform,
-                                    "connected": true,
-                                    "health": health_status,
-                                }),
-                            );
+                            {
+                                let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
+                                self.publish_event(
+                                    event_types::ADAPTER_RECONNECTED,
+                                    serde_json::json!({
+                                        "platform": platform_ty,
+                                        "botId": bot_id_v,
+                                        "connected": true,
+                                        "health": health_status,
+                                    }),
+                                );
+                            }
                             info!(
                                 "Transport retry succeeded for '{}' (attempt {}/{})",
                                 platform, state.transport_retries, MAX_TRANSPORT_RETRIES
@@ -1051,13 +1050,18 @@ impl AdapterManager {
                                         }
                                     }
                                     self.set_status_failed(platform, &msg).await;
-                                    self.publish_event(
-                                        event_types::ADAPTER_RECONNECT_FAILED,
-                                        serde_json::json!({
-                                            "platform": platform,
-                                            "error": &msg,
-                                        }),
-                                    );
+                                    {
+                                        let (platform_ty, bot_id_v) =
+                                            self.identity_fields(platform).await;
+                                        self.publish_event(
+                                            event_types::ADAPTER_RECONNECT_FAILED,
+                                            serde_json::json!({
+                                                "platform": platform_ty,
+                                                "botId": bot_id_v,
+                                                "error": &msg,
+                                            }),
+                                        );
+                                    }
                                     self.sync_reconnect_info(platform, state).await;
                                     continue;
                                 }
@@ -1092,64 +1096,9 @@ impl AdapterManager {
                     }
                 }
 
-                // Clone config for the reconnect attempt
-                let config = { self.configs.read().await.get(platform).cloned() };
-                let config = match config {
-                    Some(c) => c,
-                    None => continue,
-                };
-
-                match self.do_full_reconnect(platform, config).await {
-                    Ok(()) => {
-                        state.consecutive_failures = 0;
-                        state.total_failures = 0;
-                        state.transport_retries = 0;
-                        state.backoff_until = None;
-                        state.permanent_failure = false;
-                        info!("Full reconnect succeeded for '{}'", platform);
-                    }
-                    Err(e) => {
-                        let failure = classify_error(&e);
-                        match failure {
-                            ReconnectFailure::Permanent(msg) => {
-                                // Auth failure — stop retrying immediately.
-                                error!(
-                                    "Permanent failure for '{}': {} — adapter disabled",
-                                    platform, msg
-                                );
-                                state.permanent_failure = true;
-                                self.set_status_failed(platform, &msg).await;
-                            }
-                            ReconnectFailure::Transient(_msg) => {
-                                state.consecutive_failures += 1;
-                                state.total_failures += 1;
-
-                                let delay = if state.total_failures > MAX_TOTAL_RECONNECT_ATTEMPTS {
-                                    Duration::from_secs(1800) // 30-min slow retry
-                                } else {
-                                    compute_backoff(state.consecutive_failures)
-                                };
-                                state.backoff_until = Some(Instant::now() + delay);
-
-                                let attempt_label =
-                                    if state.total_failures > MAX_TOTAL_RECONNECT_ATTEMPTS {
-                                        format!(
-                                            "slow retry #{} (every 30min)",
-                                            state.total_failures - MAX_TOTAL_RECONNECT_ATTEMPTS
-                                        )
-                                    } else {
-                                        format!(
-                                            "attempt {}/{}",
-                                            state.total_failures, MAX_TOTAL_RECONNECT_ATTEMPTS
-                                        )
-                                    };
-                                warn!(
-                                    "Reconnect failed for '{}' ({}): {} — next retry in {:?}",
-                                    platform, attempt_label, e, delay,
-                                );
-                            }
-                        }
-                    }
+                // 收集配置，稍后并发重连（见本函数末尾的批次执行）
+                if let Some(config) = self.configs.read().await.get(platform).cloned() {
+                    full_reconnects.push((platform.clone(), config));
                 }
             } else {
                 // All healthy — reset transient counters with hysteresis
@@ -1167,6 +1116,105 @@ impl AdapterManager {
             // immediately rather than waiting for the next tick.
             self.sync_reconnect_info(platform, state).await;
         }
+
+        self.run_full_reconnects_batch(full_reconnects, reconnect_state)
+            .await;
+    }
+
+    /// 有界并发执行一批「完整重连」，并把结果写回各平台的 [`ReconnectState`]。
+    ///
+    /// 并发上限见 [`MAX_CONCURRENT_RECONNECTS`]：故障恢复时间从 O(N)×单次重连
+    /// 降为 ceil(N / 8)×单次重连；状态迁移仍在单任务内串行应用，避免
+    /// `reconnect_state` 的并发写。
+    async fn run_full_reconnects_batch(
+        &self,
+        batch: Vec<(String, AdapterConfig)>,
+        reconnect_state: &mut HashMap<String, ReconnectState>,
+    ) {
+        if batch.is_empty() {
+            return;
+        }
+
+        use futures::StreamExt as _;
+
+        let total = batch.len();
+        if total > MAX_CONCURRENT_RECONNECTS {
+            warn!(
+                "{} adapters need a full reconnect; running at most {} concurrently",
+                total, MAX_CONCURRENT_RECONNECTS
+            );
+        }
+        self.reconnect_inflight
+            .store(total as u32, std::sync::atomic::Ordering::Relaxed);
+        info!(
+            "Running {} full reconnect(s) with concurrency {}",
+            total, MAX_CONCURRENT_RECONNECTS
+        );
+
+        let results: Vec<(String, Result<(), GatewayError>)> =
+            futures::stream::iter(batch.into_iter().map(|(platform, config)| async move {
+                let result = self.do_full_reconnect(&platform, config).await;
+                (platform, result)
+            }))
+            .buffer_unordered(MAX_CONCURRENT_RECONNECTS)
+            .collect()
+            .await;
+
+        self.reconnect_inflight
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+
+        for (platform, result) in results {
+            let state = reconnect_state.entry(platform.clone()).or_default();
+            match result {
+                Ok(()) => {
+                    state.consecutive_failures = 0;
+                    state.total_failures = 0;
+                    state.transport_retries = 0;
+                    state.backoff_until = None;
+                    state.permanent_failure = false;
+                    info!("Full reconnect succeeded for '{}'", platform);
+                }
+                Err(e) => match classify_error(&e) {
+                    ReconnectFailure::Permanent(msg) => {
+                        // Auth failure — stop retrying immediately.
+                        error!(
+                            "Permanent failure for '{}': {} — adapter disabled",
+                            platform, msg
+                        );
+                        state.permanent_failure = true;
+                        self.set_status_failed(&platform, &msg).await;
+                    }
+                    ReconnectFailure::Transient(_msg) => {
+                        state.consecutive_failures += 1;
+                        state.total_failures += 1;
+
+                        let delay = if state.total_failures > MAX_TOTAL_RECONNECT_ATTEMPTS {
+                            Duration::from_secs(1800) // 30-min slow retry
+                        } else {
+                            compute_backoff(state.consecutive_failures)
+                        };
+                        state.backoff_until = Some(Instant::now() + delay);
+
+                        let attempt_label = if state.total_failures > MAX_TOTAL_RECONNECT_ATTEMPTS {
+                            format!(
+                                "slow retry #{} (every 30min)",
+                                state.total_failures - MAX_TOTAL_RECONNECT_ATTEMPTS
+                            )
+                        } else {
+                            format!(
+                                "attempt {}/{}",
+                                state.total_failures, MAX_TOTAL_RECONNECT_ATTEMPTS
+                            )
+                        };
+                        warn!(
+                            "Reconnect failed for '{}' ({}): {} — next retry in {:?}",
+                            platform, attempt_label, e, delay,
+                        );
+                    }
+                },
+            }
+            self.sync_reconnect_info(&platform, state).await;
+        }
     }
 
     /// Stop + start an adapter with the given config.  Publishes lifecycle events.
@@ -1179,10 +1227,13 @@ impl AdapterManager {
         config: AdapterConfig,
     ) -> Result<(), GatewayError> {
         // Publish reconnecting event
-        self.publish_event(
-            event_types::ADAPTER_RECONNECTING,
-            serde_json::json!({"platform": platform}),
-        );
+        {
+            let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
+            self.publish_event(
+                event_types::ADAPTER_RECONNECTING,
+                serde_json::json!({"platform": platform_ty, "botId": bot_id_v}),
+            );
+        }
         info!("Reconnecting adapter '{}'...", platform);
 
         // Step 1: stop (this removes from pending or adapters + disconnects)
@@ -1204,23 +1255,30 @@ impl AdapterManager {
                         && let Some(status) = self.get_status(platform).await
                     {
                         if status.state == AdapterState::Connected {
-                            self.publish_event(
-                                event_types::ADAPTER_RECONNECTED,
-                                serde_json::json!({
-                                    "platform": platform,
-                                    "connected": true,
-                                    "health": status.health,
-                                }),
-                            );
+                            {
+                                let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
+                                self.publish_event(
+                                    event_types::ADAPTER_RECONNECTED,
+                                    serde_json::json!({
+                                        "platform": platform_ty,
+                                        "botId": bot_id_v,
+                                        "connected": true,
+                                        "health": status.health,
+                                    }),
+                                );
+                            }
                             info!("Reconnect succeeded for '{}'", platform);
                             return Ok(());
                         }
                         if status.state == AdapterState::Failed {
                             let err = status.last_error.unwrap_or_default();
-                            self.publish_event(
-                                event_types::ADAPTER_RECONNECT_FAILED,
-                                serde_json::json!({"platform": platform, "error": &err}),
-                            );
+                            {
+                                let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
+                                self.publish_event(
+                                    event_types::ADAPTER_RECONNECT_FAILED,
+                                    serde_json::json!({"platform": platform_ty, "botId": bot_id_v, "error": &err}),
+                                );
+                            }
                             // 透传结构化分类：瞬态失败返回 Transient 变体，
                             // 使 classify_error 结构化命中 → 退避重试（而非永久停用）。
                             return Err(
@@ -1247,26 +1305,35 @@ impl AdapterManager {
                 }
                 // Timeout
                 let err = format!("Reconnect timeout for '{}'", platform);
-                self.publish_event(
-                    event_types::ADAPTER_RECONNECT_FAILED,
-                    serde_json::json!({"platform": platform, "error": &err}),
-                );
+                {
+                    let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
+                    self.publish_event(
+                        event_types::ADAPTER_RECONNECT_FAILED,
+                        serde_json::json!({"platform": platform_ty, "botId": bot_id_v, "error": &err}),
+                    );
+                }
                 Err(GatewayError::Internal(err))
             }
             Ok(result) => {
                 // start() returned ok:false — init failed
                 let err = result.error.unwrap_or_else(|| "unknown error".to_string());
-                self.publish_event(
-                    event_types::ADAPTER_RECONNECT_FAILED,
-                    serde_json::json!({"platform": platform, "error": &err}),
-                );
+                {
+                    let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
+                    self.publish_event(
+                        event_types::ADAPTER_RECONNECT_FAILED,
+                        serde_json::json!({"platform": platform_ty, "botId": bot_id_v, "error": &err}),
+                    );
+                }
                 Err(GatewayError::Internal(err))
             }
             Err(e) => {
-                self.publish_event(
-                    event_types::ADAPTER_RECONNECT_FAILED,
-                    serde_json::json!({"platform": platform, "error": e.to_string()}),
-                );
+                {
+                    let (platform_ty, bot_id_v) = self.identity_fields(platform).await;
+                    self.publish_event(
+                        event_types::ADAPTER_RECONNECT_FAILED,
+                        serde_json::json!({"platform": platform_ty, "botId": bot_id_v, "error": e.to_string()}),
+                    );
+                }
                 Err(e)
             }
         }
@@ -1318,6 +1385,7 @@ impl AdapterManager {
                 platform.to_string(),
                 AdapterStatusSummary {
                     platform: platform.to_string(),
+                    bot_id: Some(platform.to_string()),
                     display_name: platform.to_string(),
                     state: AdapterState::Failed,
                     connected: false,
@@ -1329,7 +1397,7 @@ impl AdapterManager {
                 },
             );
         }
-        self.publish_adapter_error(platform, error_msg);
+        self.publish_adapter_error(platform, error_msg).await;
     }
 
     /// Snapshot the reconnect/retry state for a platform (defaults when unknown).
@@ -1369,12 +1437,27 @@ impl AdapterManager {
     }
 
     /// 发布适配器错误事件
-    fn publish_adapter_error(&self, platform: &str, error: &str) {
-        error!("Adapter '{}' error: {}", platform, error);
+    /// 发布适配器错误事件。
+    ///
+    /// `bot_id` 是路由身份；`platform` 字段同时给出 transport 类型，
+    /// 供指标/前端按类型聚合（RFC-0002 §4.9）。
+    /// 事件载荷的身份字段：`platform` = transport 类型，`botId` = 路由身份。
+    async fn identity_fields(&self, bot_id: &str) -> (String, String) {
+        let platform = self
+            .resolve_transport(bot_id)
+            .await
+            .unwrap_or_else(|| bot_id.to_string());
+        (platform, bot_id.to_string())
+    }
+
+    async fn publish_adapter_error(&self, bot_id: &str, error: &str) {
+        error!("Adapter '{}' error: {}", bot_id, error);
+        let (platform_ty, bot_id_v) = self.identity_fields(bot_id).await;
         self.publish_event(
             event_types::ADAPTER_ERROR,
             serde_json::json!({
-                "platform": platform,
+                "platform": platform_ty,
+                "botId": bot_id_v,
                 "error": error,
             }),
         );

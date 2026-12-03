@@ -1,5 +1,6 @@
 use super::*;
 use crate::adapter::AdapterFactory;
+use crate::config::{BotConfig, BotsFile};
 use crate::types::message::{ChatInfo, SendResult, SendTextParams};
 use async_trait::async_trait;
 
@@ -8,6 +9,22 @@ async fn new_manager() -> Arc<AdapterManager> {
     let mgr = Arc::new(AdapterManager::new());
     mgr.init_self_ref().await;
     mgr
+}
+
+/// 构造一个 bot 模型（id == platform，等价于「默认 bot」）
+fn bot_config(id: &str, platform: &str, enabled: bool) -> BotConfig {
+    BotConfig {
+        id: id.to_string(),
+        platform: platform.to_string(),
+        enabled,
+        token: None,
+        token_file: None,
+        api_key: None,
+        base_url: None,
+        extra: serde_json::Value::Null,
+        data_dir: None,
+        tags: Vec::new(),
+    }
 }
 
 /// 注册 MockTestAdapter 到 manager
@@ -24,9 +41,7 @@ async fn register_mock_adapter(manager: &AdapterManager) {
             Ok(boxed)
         })
     });
-    registry
-        .register("test-mock", "Test Mock", factory, &[])
-        .await;
+    registry.register("test-mock", "Test Mock", factory).await;
 }
 
 /// 注册一个 connect 会失败的 mock 适配器（用于测试健康监控的重连分类）。
@@ -44,9 +59,7 @@ async fn register_failing_mock_adapter(manager: &AdapterManager, failure: MockCo
             Ok(boxed)
         })
     });
-    registry
-        .register("test-mock", "Test Mock", factory, &[])
-        .await;
+    registry.register("test-mock", "Test Mock", factory).await;
 }
 
 /// 等待适配器从 Connecting 变为 Connected（最长 2 秒）
@@ -207,6 +220,7 @@ impl PlatformAdapter for MockTestAdapter {
     fn status_summary(&self) -> AdapterStatusSummary {
         AdapterStatusSummary {
             platform: self.platform.clone(),
+            bot_id: None,
             display_name: self.display.clone(),
             state: self.state.clone(),
             connected: self.state == AdapterState::Connected,
@@ -321,96 +335,23 @@ async fn test_start_all_skips_disabled() {
     let manager = new_manager().await;
     register_mock_adapter(&manager).await;
 
-    let mut configs = HashMap::new();
-    configs.insert(
-        "test-mock".to_string(),
-        AdapterConfig {
-            enabled: Some(false),
-            token: None,
-            api_key: None,
-            base_url: None,
-            extra: serde_json::json!({}),
-        },
-    );
+    let bots = BotsFile::new(vec![bot_config("test-mock", "test-mock", false)]);
 
-    let result = manager.start_all(configs).await;
-    assert!(
-        result.succeeded.is_empty(),
-        "disabled adapter should not start"
-    );
+    let result = manager.start_all(&bots).await;
+    assert!(result.succeeded.is_empty(), "disabled bot should not start");
     assert!(
         result.failed.is_empty(),
-        "disabled adapter should not fail either"
+        "disabled bot should not fail either"
     );
-    // 声明配置保留（plugin enable 需要），但不得进入健康监控的已知平台清单（#226）
+    // 模型保留（Admin UI 可一键启用），但不得进入健康监控的运行清单（#226）
     assert!(
-        manager
-            .declared_configs
-            .read()
-            .await
-            .contains_key("test-mock"),
-        "declared config must be kept for plugin enable"
+        manager.bots().await.get("test-mock").is_some(),
+        "bot definition must be kept in the model"
     );
     assert!(
         !manager.configs.read().await.contains_key("test-mock"),
-        "disabled adapter must not enter the health-monitor platform list"
+        "disabled bot must not enter the health-monitor list"
     );
-}
-
-#[tokio::test]
-async fn test_start_all_disabled_by_config_overrides_env_vars() {
-    // 模拟真实场景：.env 中已设置凭据（候选 auto-enable），
-    // 但 gateway.local.yaml 中 enabled: false → 应跳过
-    let manager = new_manager().await;
-    register_mock_adapter(&manager).await;
-
-    let registry = manager.registry();
-    registry
-        .register(
-            "cred-mock",
-            "Cred Mock",
-            Arc::new(|config| {
-                Box::pin(async move {
-                    let mut adapter = MockTestAdapter::new();
-                    adapter.platform = "cred-mock".into();
-                    let result = adapter.init(config).await.map_err(|e| e.to_string())?;
-                    if !result.ok {
-                        return Err(result.error.unwrap_or_default());
-                    }
-                    let boxed: Box<dyn PlatformAdapter> = Box::new(adapter);
-                    Ok(boxed)
-                })
-            }),
-            &["CRED_MOCK_TOKEN"],
-        )
-        .await;
-
-    // 设置凭据 — auto-enable 会因此尝试启动，但 enabled: false 优先
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::set_var("CRED_MOCK_TOKEN", "some-token") };
-
-    let mut configs = HashMap::new();
-    configs.insert(
-        "cred-mock".to_string(),
-        AdapterConfig {
-            enabled: Some(false),
-            token: None,
-            api_key: None,
-            base_url: None,
-            extra: serde_json::json!({}),
-        },
-    );
-
-    let result = manager.start_all(configs).await;
-    assert!(
-        !result.succeeded.contains(&"cred-mock".to_string()),
-        "cred-mock should NOT start when enabled:false in config \
-             even though env vars are set for auto-enable; succeeded: {:?}",
-        result.succeeded
-    );
-
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::remove_var("CRED_MOCK_TOKEN") };
 }
 
 #[tokio::test]
@@ -472,153 +413,6 @@ async fn test_stop_publishes_adapter_disconnected() {
 // ── inject_credentials 测试 ───────────────────────────────
 
 #[tokio::test]
-async fn test_inject_credentials_populates_token_and_extra() {
-    let manager = AdapterManager::new();
-    let registry = manager.registry();
-    let factory: AdapterFactory = Arc::new(|_config| {
-        Box::pin(async move {
-            let adapter = MockTestAdapter::new();
-            let boxed: Box<dyn PlatformAdapter> = Box::new(adapter);
-            Ok(boxed)
-        })
-    });
-    // platform "test" → prefix "TEST_" → env vars must start with "TEST_"
-    registry
-        .register("test", "Test", factory, &["TEST_APP_ID", "TEST_APP_SECRET"])
-        .await;
-
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::set_var("TEST_APP_ID", "app-id-123") };
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::set_var("TEST_APP_SECRET", "secret-456") };
-
-    let mut config = AdapterConfig {
-        enabled: None,
-        token: None,
-        api_key: None,
-        base_url: None,
-        extra: serde_json::json!({}),
-    };
-
-    manager.inject_credentials("test", &mut config).await;
-
-    // token 应为最后一个凭据变量（SECRET）
-    assert_eq!(config.token.as_deref(), Some("secret-456"));
-    // extra: 去掉平台前缀 TEST_ 后的小写 key
-    assert_eq!(config.extra["app_id"], "app-id-123");
-    assert_eq!(config.extra["app_secret"], "secret-456");
-
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::remove_var("TEST_APP_ID") };
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::remove_var("TEST_APP_SECRET") };
-}
-
-#[tokio::test]
-async fn test_inject_credentials_does_not_overwrite_existing_token() {
-    let manager = AdapterManager::new();
-    let registry = manager.registry();
-    let factory: AdapterFactory = Arc::new(|_config| {
-        Box::pin(async move {
-            let adapter = MockTestAdapter::new();
-            let boxed: Box<dyn PlatformAdapter> = Box::new(adapter);
-            Ok(boxed)
-        })
-    });
-    registry
-        .register("toktest", "TokTest", factory, &["TOKTEST_TOKEN"])
-        .await;
-
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::set_var("TOKTEST_TOKEN", "from-env") };
-
-    let mut config = AdapterConfig {
-        enabled: None,
-        token: Some("explicit-token".to_string()),
-        api_key: None,
-        base_url: None,
-        extra: serde_json::json!({}),
-    };
-
-    manager.inject_credentials("toktest", &mut config).await;
-
-    // 显式设置的 token 保持不变
-    assert_eq!(config.token.as_deref(), Some("explicit-token"));
-    // extra 仍会被填充，key 为去前缀后的小写: TOKTEST_TOKEN → strip TOKTEST_ → TOKEN → lowercase → token
-    assert_eq!(config.extra["token"], "from-env");
-
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::remove_var("TOKTEST_TOKEN") };
-}
-
-#[tokio::test]
-async fn test_start_all_auto_enables_with_injected_credentials() {
-    let manager = new_manager().await;
-    let registry = manager.registry();
-    let factory: AdapterFactory = Arc::new(|config| {
-        Box::pin(async move {
-            let mut adapter = MockTestAdapter::new();
-            // 验证 config 已被注入凭据
-            let init_result = adapter.init(config).await.map_err(|e| e.to_string())?;
-            if !init_result.ok {
-                return Err(init_result.error.unwrap_or_default());
-            }
-            let boxed: Box<dyn PlatformAdapter> = Box::new(adapter);
-            Ok(boxed)
-        })
-    });
-    registry
-        .register("autotest", "AutoTest", factory, &["AUTOTEST_TOKEN"])
-        .await;
-
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::set_var("AUTOTEST_TOKEN", "my-token") };
-
-    // 不传入任何 config — start_all 应自动检测并注入凭据
-    let result = manager.start_all(HashMap::new()).await;
-    assert!(
-        result.succeeded.contains(&"autotest".to_string()),
-        "autotest should be auto-enabled: {:?}",
-        result
-    );
-
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::remove_var("AUTOTEST_TOKEN") };
-}
-
-#[tokio::test]
-async fn test_start_all_skips_opt_in_adapter_without_explicit_enable() {
-    // 回归：无凭据 + 注册策略为「不自动启用」（个人微信语义）时，默认不应启动。
-    let manager = new_manager().await;
-    let factory: AdapterFactory = Arc::new(|config| {
-        Box::pin(async move {
-            let mut adapter = MockTestAdapter::new();
-            let result = adapter.init(config).await.map_err(|e| e.to_string())?;
-            if !result.ok {
-                return Err(result.error.unwrap_or_default());
-            }
-            let boxed: Box<dyn PlatformAdapter> = Box::new(adapter);
-            Ok(boxed)
-        })
-    });
-    manager
-        .registry()
-        .register_with_policy("optin", "OptIn", factory, &[], false)
-        .await;
-
-    let result = manager.start_all(HashMap::new()).await;
-    assert!(
-        !result.succeeded.contains(&"optin".to_string()),
-        "opt-in 适配器未显式 enabled: true 时不得自动启动: {:?}",
-        result
-    );
-    assert!(
-        manager.get_status("optin").await.is_none(),
-        "opt-in 适配器不应被创建"
-    );
-}
-
-#[tokio::test]
 async fn test_start_all_starts_opt_in_adapter_with_explicit_enable() {
     let manager = new_manager().await;
     let factory: AdapterFactory = Arc::new(|config| {
@@ -632,27 +426,13 @@ async fn test_start_all_starts_opt_in_adapter_with_explicit_enable() {
             Ok(boxed)
         })
     });
-    manager
-        .registry()
-        .register_with_policy("optin", "OptIn", factory, &[], false)
-        .await;
+    manager.registry().register("optin", "OptIn", factory).await;
 
-    let mut configs = HashMap::new();
-    configs.insert(
-        "optin".to_string(),
-        AdapterConfig {
-            enabled: Some(true),
-            token: None,
-            api_key: None,
-            base_url: None,
-            extra: serde_json::json!({}),
-        },
-    );
-
-    let result = manager.start_all(configs).await;
+    let bots = BotsFile::new(vec![bot_config("optin", "optin", true)]);
+    let result = manager.start_all(&bots).await;
     assert!(
         result.succeeded.contains(&"optin".to_string()),
-        "opt-in 适配器在显式 enabled: true 时应启动: {:?}",
+        "enabled bot should start: {:?}",
         result
     );
 }
@@ -731,9 +511,8 @@ async fn test_stop_all_clears_configs() {
 
     manager.stop_all().await;
 
-    // stop_all now clears configs as well
+    // stop_all clears the running configs (bot 模型保留)
     assert!(manager.configs.read().await.is_empty());
-    assert!(manager.declared_configs.read().await.is_empty());
 }
 
 #[tokio::test]
@@ -1129,30 +908,22 @@ async fn test_health_monitor_never_resurrects_explicitly_disabled_adapter() {
     AdapterManager::init_self_ref(&manager).await;
     register_mock_adapter(&manager).await;
 
-    let mut configs = HashMap::new();
-    configs.insert(
-        "test-mock".to_string(),
-        AdapterConfig {
-            enabled: Some(false),
-            token: Some("declared-token".into()),
-            api_key: None,
-            base_url: None,
-            extra: serde_json::json!({}),
-        },
-    );
+    let mut disabled_bot = bot_config("test-mock", "test-mock", false);
+    disabled_bot.token = Some("declared-token".into());
+    let bots = BotsFile::new(vec![disabled_bot]);
 
-    let result = manager.start_all(configs).await;
+    let result = manager.start_all(&bots).await;
     assert!(
         result.succeeded.is_empty(),
-        "disabled adapter must not start: {:?}",
+        "disabled bot must not start: {:?}",
         result.succeeded
     );
 
-    // 声明配置仍需保留（`plugin enable` 热启用依赖它）
+    // 模型中的配置仍可读（`plugin enable` / Admin UI 热启用依赖它）
     let declared = manager
         .saved_config("test-mock")
         .await
-        .expect("declared config must stay readable for plugin enable");
+        .expect("bot definition must stay readable for hot enable");
     assert_eq!(declared.enabled, Some(false));
     assert_eq!(declared.token.as_deref(), Some("declared-token"));
 
@@ -1181,63 +952,328 @@ async fn test_health_monitor_never_resurrects_explicitly_disabled_adapter() {
 }
 
 #[tokio::test]
-async fn test_health_monitor_skips_adapter_with_missing_credentials() {
-    // 同类回归：配置里声明了（`enabled` 缺省）但凭据未设置的平台同样被跳过，
-    // 健康监控不得到把它拉起（否则会对没有凭据的适配器反复重连）。
+async fn test_start_all_reports_unregistered_platform_and_health_monitor_skips_it() {
+    // RFC-0002 D2 后的语义：bots.yaml 里声明的 platform 必须先由内置/插件工厂注册，
+    // 否则该 bot 启动失败（带 bot id 与类型的原因），健康监控不得反复拉起重连。
     let manager = new_manager().await;
-    let registry = manager.registry();
-    registry
-        .register(
-            "cred-mock",
-            "Cred Mock",
-            Arc::new(|config| {
-                Box::pin(async move {
-                    let mut adapter = MockTestAdapter::new();
-                    adapter.platform = "cred-mock".into();
-                    let result = adapter.init(config).await.map_err(|e| e.to_string())?;
-                    if !result.ok {
-                        return Err(result.error.unwrap_or_default());
-                    }
-                    let boxed: Box<dyn PlatformAdapter> = Box::new(adapter);
-                    Ok(boxed)
-                })
-            }),
-            &["EASYBOT_TEST_MISSING_CRED_TOKEN"],
-        )
-        .await;
+    register_mock_adapter(&manager).await;
 
-    // 确保凭据变量确实未设置
-    // SAFETY: 测试环境，单线程执行
-    unsafe { std::env::remove_var("EASYBOT_TEST_MISSING_CRED_TOKEN") };
+    let bots = BotsFile::new(vec![bot_config("ghost-bot", "not-registered", true)]);
+    let result = manager.start_all(&bots).await;
 
-    let mut configs = HashMap::new();
-    configs.insert(
-        "cred-mock".to_string(),
-        AdapterConfig {
-            enabled: None,
-            token: None,
-            api_key: None,
-            base_url: None,
-            extra: serde_json::json!({}),
-        },
-    );
-
-    let result = manager.start_all(configs).await;
     assert!(
         result.succeeded.is_empty(),
-        "adapter without credentials must not start: {:?}",
+        "unregistered platform must not start: {:?}",
         result.succeeded
+    );
+    let reason = result
+        .failed
+        .iter()
+        .find(|(id, _)| id == "ghost-bot")
+        .map(|(_, reason)| reason.clone())
+        .expect("failed list must contain the bot id");
+    assert!(
+        reason.contains("not registered"),
+        "failure reason must explain the missing factory: {reason}"
     );
 
     let mut reconnect_state = HashMap::new();
     manager.run_health_check(&mut reconnect_state).await;
-
     assert!(
-        !manager.adapters.read().await.contains_key("cred-mock"),
-        "health monitor must not start an adapter whose credentials are missing"
+        !manager.adapters.read().await.contains_key("ghost-bot"),
+        "health monitor must not start a bot without a registered platform"
+    );
+}
+
+// ── 多 bot（RFC-0002）：同平台两实例不得互相串扰 ─────────────
+
+#[tokio::test]
+async fn test_two_bots_same_platform_are_isolated() {
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+
+    // 两个 bot 都是 transport 类型 `test-mock`，但路由身份不同
+    let bots = BotsFile::new(vec![
+        bot_config("mock-a", "test-mock", true),
+        bot_config("mock-b", "test-mock", true),
+    ]);
+    manager.set_bots(bots.clone()).await;
+
+    for bot in &bots.bots {
+        let started = manager
+            .start(&bot.id, bot.to_adapter_config())
+            .await
+            .unwrap();
+        assert!(started.ok, "bot {} must start", bot.id);
+    }
+    wait_connected(&manager, "mock-a").await;
+    wait_connected(&manager, "mock-b").await;
+
+    // 两个实例同时在线（旧实现会因」同平台已存在「而拒绝第二个）
+    {
+        let adapters = manager.adapters.read().await;
+        assert_eq!(adapters.len(), 2, "both bot instances must be running");
+        assert!(adapters.contains_key("mock-a"));
+        assert!(adapters.contains_key("mock-b"));
+    }
+
+    // 状态按 bot_id 分列，且每条都带路由身份 + transport 类型
+    let statuses = manager.list_statuses().await;
+    let a = statuses
+        .iter()
+        .find(|s| s.bot_id.as_deref() == Some("mock-a"))
+        .expect("status for mock-a");
+    let b = statuses
+        .iter()
+        .find(|s| s.bot_id.as_deref() == Some("mock-b"))
+        .expect("status for mock-b");
+    assert_eq!(a.platform, "test-mock");
+    assert_eq!(b.platform, "test-mock");
+
+    // 停掉 A 不影响 B
+    manager.stop("mock-a").await.unwrap();
+    assert!(
+        manager
+            .get_status("mock-a")
+            .await
+            .is_some_and(|s| s.state == AdapterState::Stopped)
     );
     assert!(
-        manager.get_status("cred-mock").await.is_none(),
-        "health monitor must not create a status entry for a skipped adapter"
+        manager
+            .get_status("mock-b")
+            .await
+            .is_some_and(|s| s.state == AdapterState::Connected),
+        "stopping mock-a must not affect mock-b"
+    );
+    assert!(!manager.adapters.read().await.contains_key("mock-a"));
+    assert!(manager.adapters.read().await.contains_key("mock-b"));
+}
+
+#[tokio::test]
+async fn test_same_bot_id_cannot_start_twice() {
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+    let bots = BotsFile::new(vec![bot_config("mock-a", "test-mock", true)]);
+    manager.set_bots(bots.clone()).await;
+
+    manager
+        .start("mock-a", bots.bots[0].to_adapter_config())
+        .await
+        .unwrap();
+    wait_connected(&manager, "mock-a").await;
+
+    let error = manager
+        .start("mock-a", bots.bots[0].to_adapter_config())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("already running"), "got {error}");
+}
+
+// ── BotAdmin：热生效 CRUD + 回滚（RFC-0002 §4.10） ──────────────
+
+/// 建一个独立的 bots.yaml 路径（测试间互不干扰）
+fn bots_path(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("easybot-admin-{}-{name}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("bots.yaml")
+}
+
+#[tokio::test]
+async fn bot_admin_create_list_update_delete() {
+    use crate::adapter::BotAdmin;
+
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+    let path = bots_path("crud");
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+
+    // 创建 → 立即启动（202 语义：状态可能还在 Connecting）
+    let created = admin
+        .create(bot_config("mock-a", "test-mock", true))
+        .await
+        .unwrap();
+    assert_eq!(created.config.id, "mock-a");
+    assert!(path.is_file(), "bots.yaml must be written");
+    wait_connected(&manager, "mock-a").await;
+
+    // 列表（脱敏 + 分页字段）
+    let (items, total) = admin.list(None, 100, 0).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(items[0].config.id, "mock-a");
+    assert!(items[0].connected, "created bot should connect");
+
+    // 重复 id → 冲突
+    let conflict = admin
+        .create(bot_config("mock-a", "test-mock", true))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        conflict,
+        crate::adapter::BotAdminError::Conflict(_)
+    ));
+
+    // 更新：改名不可，但改 enabled/token 可
+    let updated = admin
+        .update(
+            "mock-a",
+            crate::adapter::BotPatch {
+                token: Some("new-token".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.config.id, "mock-a");
+    // 更新后仍在运行（先停后起）
+    wait_connected(&manager, "mock-a").await;
+
+    // 停止 → 状态 Stopped，配置保留
+    admin.stop("mock-a").await.unwrap();
+    assert!(
+        manager
+            .get_status("mock-a")
+            .await
+            .is_some_and(|s| s.state == AdapterState::Stopped)
+    );
+    let (items, _) = admin.list(None, 10, 0).await.unwrap();
+    assert_eq!(items.len(), 1, "stop keeps the definition");
+
+    // 删除 → 文件与模型都不再有
+    admin.delete("mock-a").await.unwrap();
+    let (items, total) = admin.list(None, 10, 0).await.unwrap();
+    assert!(items.is_empty());
+    assert_eq!(total, 0);
+    assert!(admin.get("mock-a").await.is_err());
+
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[tokio::test]
+async fn bot_admin_rejects_unregistered_platform() {
+    use crate::adapter::BotAdmin;
+
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+    let path = bots_path("unregistered");
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+
+    let error = admin
+        .create(bot_config("ghost", "not-a-platform", true))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, crate::adapter::BotAdminError::Conflict(_)));
+    // 文件不应被写入
+    assert!(!path.exists());
+
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[tokio::test]
+async fn bot_admin_rolls_back_when_duplicate_credential() {
+    use crate::adapter::BotAdmin;
+
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+    let path = bots_path("rollback");
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+
+    admin
+        .create(bot_config("mock-a", "test-mock", true))
+        .await
+        .unwrap();
+    wait_connected(&manager, "mock-a").await;
+
+    // 第二个 bot 用相同凭据 → 校验失败（同一凭据不能给两个实例）
+    let mut duplicate = bot_config("mock-b", "test-mock", true);
+    duplicate.token = Some("same-token".into());
+    let mut first = bot_config("mock-a", "test-mock", true);
+    first.token = Some("same-token".into());
+    // 让 mock-a 也带上同一 token（更新不会重启失败，仅写入配置）
+    admin
+        .update(
+            "mock-a",
+            crate::adapter::BotPatch {
+                token: first.token.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let error = admin.create(duplicate).await.unwrap_err();
+    assert!(
+        matches!(error, crate::adapter::BotAdminError::Invalid(_)),
+        "duplicate credential must be rejected: {error:?}"
+    );
+    assert!(
+        admin.get("mock-b").await.is_err(),
+        "failed create must not leave a definition behind"
+    );
+    // mock-a 仍在运行且文件仍可用
+    assert!(admin.get("mock-a").await.is_ok());
+    assert!(path.is_file());
+
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+// ── 4b：完整重连有界并发（RFC-0002 §6.3 #2） ──────────────
+
+/// 多个 bot 同时需要完整重连时，一轮健康检查应把全部实例都推进到终态
+/// （而不是只处理第一个就卡住），且 inflight 计数回到 0。
+#[tokio::test]
+async fn health_check_reconnects_all_failing_bots_in_one_tick() {
+    let manager = new_manager().await;
+    register_failing_mock_adapter(&manager, MockConnectFailure::Transient).await;
+
+    // 3 个实例都配置为「运行中」（configs 是健康监控的已知集合）
+    let bots = BotsFile::new(vec![
+        bot_config("failing-a", "test-mock", true),
+        bot_config("failing-b", "test-mock", true),
+        bot_config("failing-c", "test-mock", true),
+    ]);
+    manager.set_bots(bots.clone()).await;
+    for bot in &bots.bots {
+        {
+            let mut configs = manager.configs.write().await;
+            configs.insert(bot.id.clone(), bot.to_adapter_config());
+        }
+    }
+
+    // 一轮健康检查：三个实例都应被（并发）尝试重连并进入退避，而不是只处理第一个
+    let mut reconnect_state = HashMap::new();
+    manager.run_health_check(&mut reconnect_state).await;
+
+    assert_eq!(
+        manager.reconnect_inflight(),
+        0,
+        "inflight gauge must return to 0 after the batch completes"
+    );
+    for id in ["failing-a", "failing-b", "failing-c"] {
+        let state = reconnect_state
+            .get(id)
+            .unwrap_or_else(|| panic!("reconnect state missing for {id}"));
+        assert!(
+            state.total_failures >= 1,
+            "{id} must record a failed full reconnect attempt (state: {state:?})"
+        );
+        assert!(
+            state.backoff_until.is_some(),
+            "{id} must schedule a backoff retry"
+        );
+    }
+}
+
+/// 有界并发常量必须是「并发」而不是 1，否则恢复仍是 O(N) 串行。
+///
+/// 用运行时断言（而非 `assert!` 常量）避免 clippy 的 constant-assertion 警告。
+#[test]
+fn reconnect_concurrency_is_bounded_but_parallel() {
+    let concurrency = MAX_CONCURRENT_RECONNECTS;
+    assert_ne!(concurrency, 1, "bounded concurrency must be > 1");
+    assert!(concurrency >= 2, "recovery must run in parallel");
+    assert!(
+        concurrency <= 16,
+        "keep the burst under platform rate limits"
     );
 }

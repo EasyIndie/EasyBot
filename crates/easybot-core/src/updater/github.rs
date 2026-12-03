@@ -19,8 +19,6 @@ pub struct GitHubClient {
     owner: String,
     repo: String,
     base_url: String,
-    #[allow(dead_code)]
-    token: Option<String>,
 
     // 简单内存缓存
     release_cache: Option<(ReleaseInfo, Instant)>,
@@ -67,7 +65,6 @@ impl GitHubClient {
             owner: owner.to_string(),
             repo: repo.to_string(),
             base_url: base_url.to_string(),
-            token,
             release_cache: None,
             manifest_cache: None,
             checksums_cache: None,

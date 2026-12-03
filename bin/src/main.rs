@@ -8,11 +8,11 @@
 //!   easybot init
 
 use clap::{Parser, Subcommand};
-#[allow(unused_imports)]
-use easybot_core::PlatformAdapter;
 use easybot_core::types::event::{GatewayEvent, event_types};
 use std::sync::Arc;
 
+mod bots_cli;
+mod doctor;
 mod logging;
 
 #[cfg(feature = "plugin-system")]
@@ -70,6 +70,34 @@ enum Commands {
         /// Skip confirmation prompt
         #[arg(long)]
         yes: bool,
+    },
+    /// bot 实例管理（bots.yaml：导入/新增/修改/删除/列表；RFC-0002）
+    Bots {
+        #[command(subcommand)]
+        cmd: bots_cli::BotsCmd,
+    },
+    /// 部署体检：配置/权限/凭据/存储/端口/nofile（离线，可 --json）
+    Doctor {
+        /// 输出 JSON（CI 用）
+        #[arg(long)]
+        json: bool,
+    },
+    /// 查看运行中实例状态（需要管理 API Key）
+    Status {
+        /// 管理 API 基址（默认取配置的 host:port）
+        #[arg(long)]
+        api_url: Option<String>,
+        /// 管理 API Key（也可用 EASYBOT_API_KEY）
+        #[arg(long)]
+        api_key: Option<String>,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// API Key 管理（离线创建，明文只打印一次）
+    ApiKey {
+        #[command(subcommand)]
+        cmd: ApiKeyCmd,
     },
     /// 插件市场与管理（安装/更新/信任/检查；需 plugin-system 特性）
     #[cfg(feature = "plugin-system")]
@@ -160,6 +188,22 @@ async fn main() -> anyhow::Result<()> {
         Some(Commands::Update { yes }) => {
             return handle_update(cli.dir.clone(), *yes).await;
         }
+        Some(Commands::Bots { cmd }) => {
+            return bots_cli::handle(cmd.clone(), cli.dir.clone()).await;
+        }
+        Some(Commands::Doctor { json }) => {
+            return handle_doctor(cli.dir.clone(), *json).await;
+        }
+        Some(Commands::Status {
+            api_url,
+            api_key,
+            json,
+        }) => {
+            return handle_status(cli.dir.clone(), api_url.clone(), api_key.clone(), *json).await;
+        }
+        Some(Commands::ApiKey { cmd }) => {
+            return handle_api_key(cmd.clone(), cli.dir.clone()).await;
+        }
         Some(Commands::Rollback { yes }) => {
             return handle_rollback(cli.dir.clone(), *yes).await;
         }
@@ -202,6 +246,10 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("[info] Run `easybot --init` to create a default configuration.");
         easybot_core::types::config::GatewayConfig::default()
     };
+
+    // ── bot 实例定义（bots.yaml 是唯一真值；RFC-0002 D1/D2）────────────
+    // 旧 `gateway.yaml` 的 `adapters:` 段与运行期凭据环境变量自动检测均已取消。
+    let bots = load_bots_or_bail(&paths, &config)?;
 
     // ── 根据配置初始化 tracing 日志系统 ─────────────────────────
     // CLI --debug 优先于配置文件中的 level
@@ -483,7 +531,10 @@ async fn main() -> anyhow::Result<()> {
                     let msg_store: Arc<dyn easybot_core::storage::MessageStore> =
                         Arc::new(easybot_core::storage::postgres::PgMessageStore::new(pool));
 
-                    let sm = Arc::new(easybot_core::session::SessionManager::with_store(store));
+                    let sm = Arc::new(
+                        easybot_core::session::SessionManager::with_store(store)
+                            .with_max_sessions(config.storage.max_sessions),
+                    );
                     let loaded = sm
                         .load_from_store()
                         .await
@@ -542,7 +593,10 @@ async fn main() -> anyhow::Result<()> {
                     let msg_store: Arc<dyn easybot_core::storage::MessageStore> =
                         Arc::new(easybot_core::storage::sqlite::SqliteMessageStore::new(pool));
 
-                    let sm = Arc::new(easybot_core::session::SessionManager::with_store(store));
+                    let sm = Arc::new(
+                        easybot_core::session::SessionManager::with_store(store)
+                            .with_max_sessions(config.storage.max_sessions),
+                    );
                     let loaded = sm
                         .load_from_store()
                         .await
@@ -589,7 +643,10 @@ async fn main() -> anyhow::Result<()> {
                         Arc::new(easybot_core::storage::sqlite::SqliteMessageStore::new(pool));
                     (
                         msg_store,
-                        Arc::new(easybot_core::session::SessionManager::new()),
+                        Arc::new(
+                            easybot_core::session::SessionManager::new()
+                                .with_max_sessions(config.storage.max_sessions),
+                        ),
                     )
                 }
             }
@@ -639,12 +696,33 @@ async fn main() -> anyhow::Result<()> {
         auth_pool = Some(pool);
     }
 
-    let adapter_manager =
-        Arc::new(easybot_core::adapter::AdapterManager::new().with_event_bus(event_bus.clone()));
+    let adapter_manager = Arc::new(
+        easybot_core::adapter::AdapterManager::new()
+            .with_event_bus(event_bus.clone())
+            // bot 的 dataDir 相对配置根目录解析（RFC-0002 §4.1）
+            .with_data_root(home.clone()),
+    );
     // 初始化自引用，使后台任务能安全持有 Arc<AdapterManager>
     easybot_core::adapter::AdapterManager::init_self_ref(&adapter_manager).await;
     let auth_manager = Arc::new(easybot_core::auth::ApiKeyManager::new(auth_pool));
     auth_manager.load_from_db().await;
+
+    // RFC-0002 D3：`bot_id = '*'` 的通配目标授权已禁止；升级时把存量通配行
+    // 一次性展开为「每个现有 bot 一行」，避免新 bot 上线后旧 key 自动获得权限。
+    {
+        let bot_pairs: Vec<(String, String)> = bots
+            .bots
+            .iter()
+            .map(|bot| (bot.id.clone(), bot.platform.clone()))
+            .collect();
+        match auth_manager.expand_wildcard_target_grants(&bot_pairs).await {
+            Ok(0) => {}
+            Ok(count) => tracing::warn!(
+                "Expanded {count} wildcard target grant row(s) into per-bot grants (RFC-0002 D3)"
+            ),
+            Err(error) => tracing::error!("Failed to expand wildcard target grants: {error}"),
+        }
+    }
 
     // 注册内置适配器
     register_builtin_adapters(&adapter_manager, event_bus.clone()).await;
@@ -741,8 +819,8 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
-    // 提前暂存适配器配置（config 稍后会被移动进 AppState）
-    let adapters_config = config.adapters.clone();
+    // 提前暂存 bot 模型（config 稍后会被移动进 AppState）
+    let bots_for_start = bots.clone();
 
     // 提前暂存 session_manager 引用（稍后被移动进 AppState，但 DashMap 清理需要它）
     let sm_for_prune = session_manager.clone();
@@ -768,6 +846,8 @@ async fn main() -> anyhow::Result<()> {
         admin_password,
     );
     app_state.storage_ephemeral = storage_ephemeral;
+    // bot CRUD 必须读写真实的配置目录（`--dir` / EASYBOT_HOME 解析结果）
+    app_state.set_bots_file(paths.bots_file.clone());
 
     // 注入插件管理器（/api/v1/plugins* 路由与市场管理用）
     #[cfg(feature = "plugin-system")]
@@ -818,9 +898,9 @@ async fn main() -> anyhow::Result<()> {
 
     // 后台启动适配器和健康监控（不阻塞 HTTP 服务）
     let am = adapter_manager.clone();
-    let cfg = adapters_config;
+    let cfg = bots_for_start;
     tokio::spawn(async move {
-        let start_result = am.start_all(cfg).await;
+        let start_result = am.start_all(&cfg).await;
         if !start_result.succeeded.is_empty() {
             tracing::info!("Started adapters: {:?}", start_result.succeeded);
         }
@@ -972,6 +1052,187 @@ async fn shutdown_signal() -> std::io::Result<()> {
 }
 
 /// 处理 init 命令：创建默认配置目录
+/// 加载 `bots.yaml`（bot 定义的唯一真值）。
+///
+/// 启动门槛（RFC-0002 D1/D2）：
+/// - `gateway.yaml` 仍含 `adapters:` → 拒绝启动（两套真值必然漂移）；
+/// - `bots.yaml` 缺失但检测到旧凭据环境变量 → 拒绝启动并提示 `easybot bots import`；
+/// - 两者都没有（全新部署）→ 创建空文件并继续（0 个 bot，打 warn）。
+fn load_bots_or_bail(
+    paths: &easybot_core::config::EasyBotPaths,
+    config: &easybot_core::types::config::GatewayConfig,
+) -> anyhow::Result<easybot_core::config::BotsFile> {
+    use easybot_core::config::{BotsError, BotsFile};
+
+    if !config.adapters.is_empty() {
+        let platforms: Vec<&str> = config.adapters.keys().map(String::as_str).collect();
+        anyhow::bail!(
+            "`gateway.yaml` 中仍存在 `adapters:` 段（{platforms:?}），但自 RFC-0002 起 bot 定义
+             的唯一真值是 `{}`。请执行：
+
+    easybot bots import
+
+             然后删除 `gateway.yaml` 中的 `adapters:` 段。
+             文档：docs/other/rfc-0002-multi-bot-instances.md",
+            paths.bots_file.display()
+        );
+    }
+
+    match BotsFile::load(&paths.bots_file) {
+        Ok(file) => {
+            if file.bots.is_empty() {
+                eprintln!(
+                    "[warn] {} 里没有任何 bot —— 网关将不启动任何平台连接（管理后台 Bots 页可添加）",
+                    paths.bots_file.display()
+                );
+            }
+            Ok(file)
+        }
+        Err(BotsError::Io { ref source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            let detected: Vec<&str> = easybot_core::config::bots::LEGACY_CREDENTIAL_VARS
+                .iter()
+                .filter(|(_, vars)| {
+                    vars.iter()
+                        .all(|v| std::env::var(v).map(|val| !val.is_empty()).unwrap_or(false))
+                })
+                .map(|(platform, _)| *platform)
+                .collect();
+            if !detected.is_empty() {
+                // RFC-0002 D2 的「运行期不做凭据环境变量自动检测」针对的是**每次启动**。
+                // 首启（无 bots.yaml）做**一次性 bootstrap**：把检测到的平台写成
+                // `${VAR}` 引用，让 Docker/裸机都不必先手工迁移才能起来。
+                // 严格「配置文件先行」的部署可设 EASYBOT_BOOTSTRAP_BOTS=0 关闭。
+                if std::env::var("EASYBOT_BOOTSTRAP_BOTS").is_ok_and(|v| v == "0") {
+                    anyhow::bail!(
+                        "检测到旧版凭据环境变量（平台：{detected:?}），但未找到 {}，\
+                         且 EASYBOT_BOOTSTRAP_BOTS=0 关闭了自动引导。请手动执行：\n\n\
+                             easybot bots import\n",
+                        paths.bots_file.display()
+                    );
+                }
+                let imported = BotsFile::import_legacy(detected.iter().copied());
+                imported.save(&paths.bots_file)?;
+                // 此时 tracing 尚未初始化 → 用 stderr 直出，避免提示被静默丢弃
+                eprintln!(
+                    "[warn] 未找到 {}，已按检测到的凭据环境变量（{:?}）生成初始 bot 定义。",
+                    paths.bots_file.display(),
+                    detected
+                );
+                eprintln!(
+                    "[warn] 这是一次性引导：之后 bot 只以 bots.yaml 为准（管理后台 Bots 页可增删改）。"
+                );
+                eprintln!(
+                    "[warn] 如不希望自动引导：EASYBOT_BOOTSTRAP_BOTS=0 + 手动 `easybot bots import`。"
+                );
+                return Ok(imported);
+            }
+            let empty = BotsFile::default();
+            empty.save(&paths.bots_file)?;
+            // tracing 尚未初始化 → stderr
+            eprintln!(
+                "[info] 已创建空的 bot 定义文件：{}（用 Bots 页或 `easybot bots add` 添加 bot）",
+                paths.bots_file.display()
+            );
+            Ok(empty)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// `--init` 的交互式向导：按需创建第一个 bot（TTY only）。
+///
+/// 只写 `${VAR}` 引用（密钥仍放 `.env`），因此可以安全地引导用户直接粘贴 token。
+async fn init_wizard(paths: &easybot_core::config::EasyBotPaths) -> anyhow::Result<()> {
+    use std::io::Write as _;
+
+    const PLATFORMS: &[(&str, &str, &str)] = &[
+        ("telegram", "Telegram", "TELEGRAM_BOT_TOKEN"),
+        ("discord", "Discord", "DISCORD_BOT_TOKEN"),
+        ("feishu", "飞书", "FEISHU_APP_SECRET"),
+        ("qq", "QQ", "QQ_CLIENT_SECRET"),
+        ("wechat", "个人微信（扫码，无凭据）", ""),
+    ];
+
+    println!("\n是否现在创建第一个 bot？[y/N] ");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        println!("  已跳过。之后可用管理后台「Bots」页或 `easybot bots add`。");
+        return Ok(());
+    }
+
+    println!("选择平台：");
+    for (i, (_, label, _)) in PLATFORMS.iter().enumerate() {
+        println!("  {}) {label}", i + 1);
+    }
+    print!("编号 [1]: ");
+    std::io::stdout().flush()?;
+    let mut choice = String::new();
+    std::io::stdin().read_line(&mut choice)?;
+    let index = choice.trim().parse::<usize>().unwrap_or(1);
+    let (platform, label, env_var) = *PLATFORMS
+        .get(index.saturating_sub(1))
+        .unwrap_or(&PLATFORMS[0]);
+
+    print!("bot id [{}]: ", platform);
+    std::io::stdout().flush()?;
+    let mut id = String::new();
+    std::io::stdin().read_line(&mut id)?;
+    let id = id.trim();
+    let id = if id.is_empty() { platform } else { id };
+
+    let mut bot = easybot_core::config::BotConfig {
+        id: id.to_string(),
+        platform: platform.to_string(),
+        enabled: true,
+        token: None,
+        token_file: None,
+        api_key: None,
+        base_url: None,
+        extra: serde_json::Value::Null,
+        data_dir: None,
+        tags: Vec::new(),
+    };
+
+    if !env_var.is_empty() {
+        print!("粘贴 {label} 的凭据（直接回车跳过，稍后写 .env）: ");
+        std::io::stdout().flush()?;
+        let mut secret = String::new();
+        std::io::stdin().read_line(&mut secret)?;
+        let secret = secret.trim();
+        if !secret.is_empty() {
+            // 写入 .env（0600）+ bots.yaml 引用 ${VAR}：密钥不落在 bots.yaml
+            let env_path = &paths.env_path;
+            let mut env_content = std::fs::read_to_string(env_path).unwrap_or_default();
+            if !env_content.ends_with('\n') && !env_content.is_empty() {
+                env_content.push('\n');
+            }
+            env_content.push_str(&format!("{env_var}={secret}\n"));
+            std::fs::write(env_path, env_content)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(env_path, std::fs::Permissions::from_mode(0o600));
+            }
+            println!("  ✓ 已写入 .env（{env_var}=***，文件 0600）");
+        }
+        bot.token = Some(format!("${{{env_var}}}"));
+    }
+
+    let mut model = easybot_core::config::BotsFile::load(&paths.bots_file).unwrap_or_default();
+    model.bots.retain(|existing| existing.id != bot.id);
+    model.bots.push(bot.clone());
+    model.save(&paths.bots_file)?;
+    println!(
+        "  ✓ 已创建 bot '{}'（platform={}）→ {}",
+        bot.id,
+        bot.platform,
+        paths.bots_file.display()
+    );
+    println!("  启动后可在 /admin 的 Bots 页继续增删改。");
+    Ok(())
+}
+
 async fn handle_init(cli: Cli) -> anyhow::Result<()> {
     let home = easybot_core::config::resolve_home(cli.dir.map(std::path::PathBuf::from));
     let paths = easybot_core::config::EasyBotPaths::new(home.clone())?;
@@ -990,6 +1251,13 @@ async fn handle_init(cli: Cli) -> anyhow::Result<()> {
             let env_content = easybot_core::config::generate_env_example();
             tokio::fs::write(env_path, &env_content).await?;
             tracing::info!("Created .env: {}", env_path.display());
+        }
+
+        // 同时创建 bots.yaml（若不存在）——bot 定义的唯一真值（RFC-0002）
+        if !paths.bots_file.exists() {
+            let empty = easybot_core::config::BotsFile::default();
+            empty.save(&paths.bots_file)?;
+            tracing::info!("Created bot definitions: {}", paths.bots_file.display());
         }
 
         // 同时创建 gateway.local.yaml（若不存在）
@@ -1025,10 +1293,30 @@ async fn handle_init(cli: Cli) -> anyhow::Result<()> {
         paths.print_tree();
         println!("\nNext steps:");
         println!(
-            "  1. Edit {} — uncomment and fill in your tokens",
+            "  1. Edit {} — fill in your tokens (referenced from bots.yaml as ${{VAR}})",
             paths.env_path.display()
         );
-        println!("  2. Run `easybot --debug` to start locally");
+        println!(
+            "  2. Add your bot(s) in {} or via the admin UI (Bots page)",
+            paths.bots_file.display()
+        );
+        println!("  3. Run `easybot --debug` to start locally");
+        println!("  4. 体检：`easybot doctor`；查看运行态：`easybot status --api-key <KEY>`");
+
+        // 交互式引导（仅 TTY）：直接按平台创建 bot，避免"--init 之后不知道下一步"。
+        // 非交互环境（容器 / CI）保持完全静默，只在提示里给出 `bots add` 命令。
+        let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin())
+            && std::io::IsTerminal::is_terminal(&std::io::stdout())
+            && std::env::var("EASYBOT_NO_WIZARD").is_err();
+        if interactive {
+            if let Err(error) = init_wizard(&paths).await {
+                println!("\n  （引导已跳过：{error}）");
+            }
+        } else {
+            println!(
+                "     非交互环境：用 `easybot bots add --id <ID> --platform <P> --token-env <VAR>` 建 bot"
+            );
+        }
 
         // 按平台显示服务安装指引
         if cfg!(target_os = "linux") {
@@ -1150,18 +1438,16 @@ fn scan_plugins_for_production(
 /// 注册单个内置适配器的宏
 ///
 /// 消除 5 个适配器注册代码的重复模式：创建 factory → 注册到 registry → 日志输出。
+// 全部 adapter feature 关闭时宏无展开点 → 允许 unused_macros
 #[allow(unused_macros)]
 macro_rules! register_adapter {
-    // 默认：无凭据要求时自动启用
-    ($registry:expr, $eb:expr, $platform:literal, $display:literal, $ty:ty, $creds:expr) => {
-        register_adapter!($registry, $eb, $platform, $display, $ty, $creds, true)
-    };
-    // 带策略：$auto = 无凭据时是否自动启用（false = 需显式 enabled: true）
-    ($registry:expr, $eb:expr, $platform:literal, $display:literal, $ty:ty, $creds:expr, $auto:expr) => {{
+    ($registry:expr, $eb:expr, $platform:literal, $display:literal, $ty:ty) => {{
         let eb_cloned = $eb.clone();
         let factory: easybot_core::adapter::AdapterFactory = std::sync::Arc::new(move |config| {
             let eb = eb_cloned.clone();
             Box::pin(async move {
+                // trait 只在宏展开处需要（文件级 import 在无 adapter feature 时会告警）
+                use easybot_core::PlatformAdapter as _;
                 let mut adapter = <$ty>::new();
                 adapter.set_event_bus(eb);
                 let init_result = adapter
@@ -1177,19 +1463,19 @@ macro_rules! register_adapter {
                 Ok(boxed)
             })
         });
-        $registry
-            .register_with_policy($platform, $display, factory, $creds, $auto)
-            .await;
-        tracing::info!("Registered built-in adapter: {}", $platform);
+        // RFC-0002 D2：不再登记凭据环境变量；是否启动完全由 bots.yaml 决定
+        $registry.register($platform, $display, factory).await;
+        tracing::info!("Registered built-in adapter type: {}", $platform);
     }};
 }
 
 /// 注册内置适配器工厂
-#[allow(unused_variables)]
 async fn register_builtin_adapters(
     adapter_manager: &easybot_core::adapter::AdapterManager,
     event_bus: Arc<easybot_core::bus::EventBus>,
 ) {
+    // （全部 adapter feature 关闭）时无任何注册调用
+    #[allow(unused_variables)]
     let registry = adapter_manager.registry();
 
     #[cfg(feature = "adapter-telegram")]
@@ -1198,8 +1484,7 @@ async fn register_builtin_adapters(
         event_bus,
         "telegram",
         "Telegram",
-        easybot_adapter_telegram::TelegramAdapter,
-        &["TELEGRAM_BOT_TOKEN"]
+        easybot_adapter_telegram::TelegramAdapter
     );
 
     #[cfg(feature = "adapter-discord")]
@@ -1208,8 +1493,7 @@ async fn register_builtin_adapters(
         event_bus,
         "discord",
         "Discord",
-        easybot_adapter_discord::DiscordAdapter,
-        &["DISCORD_BOT_TOKEN"]
+        easybot_adapter_discord::DiscordAdapter
     );
 
     #[cfg(feature = "adapter-feishu")]
@@ -1218,8 +1502,7 @@ async fn register_builtin_adapters(
         event_bus,
         "feishu",
         "飞书",
-        easybot_adapter_feishu::FeishuAdapter,
-        &["FEISHU_APP_ID", "FEISHU_APP_SECRET"]
+        easybot_adapter_feishu::FeishuAdapter
     );
 
     #[cfg(feature = "adapter-qq")]
@@ -1228,8 +1511,7 @@ async fn register_builtin_adapters(
         event_bus,
         "qq",
         "QQ",
-        easybot_adapter_qq::QqAdapter,
-        &["QQ_APP_ID", "QQ_CLIENT_SECRET"]
+        easybot_adapter_qq::QqAdapter
     );
 
     #[cfg(feature = "adapter-wechat")]
@@ -1238,9 +1520,7 @@ async fn register_builtin_adapters(
         event_bus,
         "wechat",
         "个人微信",
-        easybot_adapter_wechat::WeChatAdapter,
-        &[],
-        false // 无凭据但默认关闭：需显式 adapters.wechat.enabled: true
+        easybot_adapter_wechat::WeChatAdapter
     );
 
     #[cfg(not(any(
@@ -1264,7 +1544,8 @@ async fn register_builtin_adapters(
 
 /// 处理 `easybot check-update` 命令
 async fn handle_check_update(dir_override: Option<String>) -> anyhow::Result<()> {
-    let home = easybot_core::config::resolve_home(dir_override.map(std::path::PathBuf::from));
+    let home =
+        easybot_core::config::resolve_home(dir_override.clone().map(std::path::PathBuf::from));
     let mut updater = easybot_core::updater::Updater::new(home);
 
     match updater.check_update().await {
@@ -1290,7 +1571,28 @@ async fn handle_check_update(dir_override: Option<String>) -> anyhow::Result<()>
                 let size_mb = plan.binary_size as f64 / 1_000_000.0;
                 println!("\n  📥 Download size: {:.1} MB", size_mb);
             }
-            println!("\n  Run `easybot update` to install.");
+            // RFC-0002：升级后 bot 定义必须来自 bots.yaml；旧配置需要一次性迁移
+            let home =
+                easybot_core::config::resolve_home(dir_override.map(std::path::PathBuf::from));
+            let paths = easybot_core::config::EasyBotPaths::new(home)?;
+            let bots_yaml = paths.bots_file.exists();
+            let legacy_adapters = easybot_core::config::load_config(&paths.config_file)
+                .await
+                .map(|c| !c.adapters.is_empty())
+                .unwrap_or(false);
+            if !bots_yaml || legacy_adapters {
+                println!("\n  ⚠ 升级前需迁移 bot 配置（RFC-0002）：");
+                if legacy_adapters {
+                    println!("    • gateway.yaml 仍含 `adapters:`（新版本会拒绝启动）");
+                }
+                if !bots_yaml {
+                    println!("    • 未找到 bots.yaml（bot 定义的唯一真值）");
+                }
+                println!(
+                    "    修复：`easybot bots import`（只写 ${{VAR}} 引用）→ 删除 adapters: → 重启"
+                );
+            }
+            println!("\n  Run `easybot update` to install, then `easybot doctor` to verify.");
             Ok(())
         }
         Err(e) => match &e {
@@ -1458,4 +1760,126 @@ async fn handle_rollback(dir_override: Option<String>, yes: bool) -> anyhow::Res
             Ok(())
         }
     }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// doctor / status / api-key 子命令
+// ══════════════════════════════════════════════════════════════════
+
+/// `easybot api-key` 子命令
+#[derive(Clone, clap::Subcommand)]
+enum ApiKeyCmd {
+    /// 创建 API Key（明文只打印一次）
+    Create {
+        /// 名称（用于审计/列表）
+        #[arg(long)]
+        name: String,
+        /// 权限（逗号分隔；`*` = 全部）。如 `messages:send,adaptersread`
+        #[arg(long, default_value = "*")]
+        permissions: String,
+        /// 有效期（如 `30d` / `12h` / `0` = 永久）
+        #[arg(long, default_value = "0")]
+        expires: String,
+        /// 每分钟请求配额（可选）
+        #[arg(long)]
+        requests_per_minute: Option<u32>,
+    },
+}
+
+/// `easybot doctor`
+async fn handle_doctor(dir: Option<String>, json: bool) -> anyhow::Result<()> {
+    let home = easybot_core::config::resolve_home(dir.map(std::path::PathBuf::from));
+    let paths = easybot_core::config::EasyBotPaths::new(home)?;
+    easybot_core::config::load_env(&paths).ok();
+    let has_error = doctor::run_doctor(&paths, json).await?;
+    if has_error {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `easybot status`
+async fn handle_status(
+    dir: Option<String>,
+    api_url: Option<String>,
+    api_key: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let home = easybot_core::config::resolve_home(dir.map(std::path::PathBuf::from));
+    let paths = easybot_core::config::EasyBotPaths::new(home)?;
+    doctor::run_status(&paths, api_url, api_key, json).await
+}
+
+/// `easybot api-key create`（离线，直接写数据库）
+async fn handle_api_key(cmd: ApiKeyCmd, dir: Option<String>) -> anyhow::Result<()> {
+    let ApiKeyCmd::Create {
+        name,
+        permissions,
+        expires,
+        requests_per_minute,
+    } = cmd;
+
+    let home = easybot_core::config::resolve_home(dir.map(std::path::PathBuf::from));
+    let paths = easybot_core::config::EasyBotPaths::new(home)?;
+    easybot_core::config::load_env(&paths)?;
+    // 确保配置文件存在且可解析（存储路径/连接串的其它校验交给网关启动）
+    let _config = easybot_core::config::load_config(&paths.config_file).await?;
+
+    // 解析权限（接受 `messages:send` / `MessagesSend` / `messagessend`）
+    let permissions: Vec<String> = permissions
+        .split(',')
+        .map(|p| easybot_core::auth::permissions::parse_permission_name(p.trim()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let expires_at = parse_expiry(&expires)?;
+
+    // API Key 存在**独立**的 SQLite 库（{data}/auth.db），与网关启动逻辑一致：
+    // 即使消息/会话用 PostgreSQL，凭据库也保持本地独立（便于轮换/备份）。
+    let auth_db_path = paths.data_dir.join("auth.db");
+    let pool = easybot_core::storage::sqlite::create_pool(&auth_db_path).await?;
+    easybot_core::storage::sqlite::run_migrations(&pool).await?;
+    let manager = easybot_core::auth::ApiKeyManager::new(Some(pool));
+
+    let (id, raw_key) = manager
+        .create_key_with_quota(&name, permissions.clone(), expires_at, requests_per_minute)
+        .await
+        .map_err(|e| anyhow::anyhow!("create key failed: {e}"))?;
+
+    println!("✓ API Key 已创建（明文只显示这一次）");
+    println!("  id:          {id}");
+    println!("  permissions: {}", permissions.join(","));
+    match expires_at {
+        Some(ts) => println!("  expires_at:  {ts}"),
+        None => println!("  expires_at:  never"),
+    }
+    if let Some(quota) = requests_per_minute {
+        println!("  quota:       {quota} req/min");
+    }
+    println!("\n{raw_key}\n");
+    println!("用法：export EASYBOT_API_KEY=<上面的值>");
+    Ok(())
+}
+
+/// 解析 `30d` / `12h` / `90m` / `0`（永久）为毫秒时间戳。
+fn parse_expiry(value: &str) -> anyhow::Result<Option<i64>> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("never") {
+        return Ok(None);
+    }
+    let (num, unit) = trimmed.split_at(trimmed.len().saturating_sub(1));
+    let amount: i64 = num
+        .parse()
+        .map_err(|_| anyhow::anyhow!("invalid --expires '{value}' (use e.g. 30d, 12h, 0)"))?;
+    let seconds = match unit {
+        "d" => amount * 86_400,
+        "h" => amount * 3_600,
+        "m" => amount * 60,
+        "s" => amount,
+        _ => anyhow::bail!("invalid --expires unit '{unit}' (use d/h/m/s)"),
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    Ok(Some(now_ms + seconds * 1_000))
 }

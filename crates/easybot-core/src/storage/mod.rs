@@ -152,7 +152,7 @@ pub trait MessageStore: Send + Sync {
 
     async fn delete_outbound_deliveries_by_session(
         &self,
-        _platform: &str,
+        _bot_id: &str,
         _chat_id: &str,
     ) -> Result<u64, StoreError> {
         Ok(0)
@@ -204,7 +204,10 @@ pub struct OutboundDelivery {
     pub id: String,
     pub actor_id: String,
     pub idempotency_key: Option<String>,
+    /// transport 类型
     pub platform: String,
+    /// 路由身份（bot 实例 id）
+    pub bot_id: String,
     pub chat_id: String,
     pub request_json: serde_json::Value,
     pub created_at: i64,
@@ -214,6 +217,7 @@ pub struct OutboundDelivery {
 pub struct OutboundEvent {
     pub delivery_id: String,
     pub platform: String,
+    pub bot_id: String,
     pub chat_id: String,
     pub state: OutboundDeliveryState,
     pub result_json: serde_json::Value,
@@ -226,6 +230,7 @@ pub struct OutboundDeliveryRecord {
     pub actor_id: String,
     pub idempotency_key: Option<String>,
     pub platform: String,
+    pub bot_id: String,
     pub chat_id: String,
     pub request_json: serde_json::Value,
     pub state: String,
@@ -261,8 +266,10 @@ pub struct StoredMessage {
     pub id: String,
     /// 关联的会话键
     pub session_key: String,
-    /// 平台标识
+    /// 平台标识（transport 类型）
     pub platform: String,
+    /// bot 实例 id（路由身份；旧数据回填为 platform）
+    pub bot_id: String,
     /// 聊天 ID
     pub chat_id: String,
     /// 消息方向
@@ -280,12 +287,15 @@ pub struct StoredMessage {
 impl StoredMessage {
     /// 从入站消息构建
     pub fn from_inbound(msg: &InboundMessage) -> Self {
-        let session_key = Session::build_key(&msg.platform, &msg.chat_id, msg.thread_id.as_deref());
+        // 会话 key / 消息 id 均按**路由身份**（bot_id）构造，避免同平台多 bot 撞车
+        let routing_id = msg.routing_id();
+        let session_key = Session::build_key(routing_id, &msg.chat_id, msg.thread_id.as_deref());
         let raw = serde_json::to_value(msg).unwrap_or_default();
         Self {
-            id: format!("inbound:{}:{}", msg.platform, msg.id),
+            id: format!("inbound:{}:{}", routing_id, msg.id),
             session_key,
             platform: msg.platform.to_string(),
+            bot_id: routing_id.to_string(),
             chat_id: msg.chat_id.clone(),
             role: MessageRole::User,
             text: msg.text.clone(),
@@ -296,18 +306,23 @@ impl StoredMessage {
     }
 
     /// 从出站发送结果构建
+    ///
+    /// `bot_id` 是路由身份（target 首段），`platform` 是 transport 类型；
+    /// 二者在单 bot 部署下相同，多 bot 时必须分别记录。
     pub fn from_outbound(
+        bot_id: &str,
         platform: &str,
         chat_id: &str,
         thread_id: Option<&str>,
         text: &str,
         result: &SendResult,
     ) -> Self {
-        let session_key = Session::build_key(platform, chat_id, thread_id);
+        let session_key = Session::build_key(bot_id, chat_id, thread_id);
         let raw = serde_json::json!({
             "text": text,
             "result": result,
             "platform": platform,
+            "botId": bot_id,
             "chat_id": chat_id,
         });
         Self {
@@ -318,6 +333,7 @@ impl StoredMessage {
             id: format!("outbound:{}", uuid::Uuid::now_v7()),
             session_key,
             platform: platform.to_string(),
+            bot_id: bot_id.to_string(),
             chat_id: chat_id.to_string(),
             role: MessageRole::Assistant,
             text: Some(text.to_string()),
@@ -337,8 +353,10 @@ impl StoredMessage {
 pub struct MessageFilter {
     /// 按会话键过滤
     pub session_key: Option<String>,
-    /// 按平台过滤
+    /// 按平台过滤（transport 类型）
     pub platform: Option<String>,
+    /// 按 bot 实例过滤（路由身份）
+    pub bot_id: Option<String>,
     /// 按聊天 ID 过滤
     pub chat_id: Option<String>,
     /// 分页大小

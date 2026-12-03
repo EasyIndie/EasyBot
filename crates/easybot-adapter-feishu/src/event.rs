@@ -139,6 +139,7 @@ pub async fn handle_message_receive(
     event_bus: &EventBus,
     _bot_id: &str,
     sender_role: Option<SenderRole>,
+    instance_id: Option<&str>,
 ) {
     let receive_event: FeishuMessageReceiveEvent = match serde_json::from_value(event_data) {
         Ok(e) => e,
@@ -200,6 +201,7 @@ pub async fn handle_message_receive(
     let inbound = InboundMessage {
         id: message.message_id,
         platform: Cow::Borrowed("feishu"),
+        bot_id: instance_id.map(str::to_string),
         msg_type,
         chat_id: message.chat_id,
         chat_type,
@@ -270,7 +272,7 @@ mod tests {
         let mut rx = bus.subscribe("message.inbound");
 
         let data = make_event_data("group", "text", r#"{"text":"hello"}"#);
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         // 验证事件被发布
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
@@ -295,7 +297,7 @@ mod tests {
         let mut rx = bus.subscribe("message.inbound");
 
         let data = make_event_data("p2p", "text", r#"{"text":"hi"}"#);
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
@@ -314,7 +316,7 @@ mod tests {
         let mut rx = bus.subscribe("message.inbound");
 
         let data = make_event_data("group", "image", r#"{"image_key":"img_abc"}"#);
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
@@ -336,7 +338,7 @@ mod tests {
             "media",
             r#"{"file_key":"file_v3_abc","image_key":"img_v3_cover"}"#,
         );
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
@@ -361,7 +363,7 @@ mod tests {
             "post",
             r#"{"zh-CN":{"title":"标题","content":[[{"tag":"text","text":"正文"}]]}}"#,
         );
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
@@ -378,7 +380,7 @@ mod tests {
         let mut rx = bus.subscribe("message.inbound");
 
         let data = make_event_data("group", "interactive", r#"{"type":"card"}"#);
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
@@ -395,7 +397,7 @@ mod tests {
         let mut rx = bus.subscribe("message.inbound");
 
         let data = make_event_data("group", "share_chat", r#"{"chat_id":"oc_xxx"}"#);
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
@@ -412,7 +414,7 @@ mod tests {
         let mut rx = bus.subscribe("message.inbound");
 
         let data = make_event_data("unknown", "text", r#"{"text":"x"}"#);
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         // 不应该有事件被发布
         let result = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await;
@@ -429,7 +431,7 @@ mod tests {
 
         // content 不是有效 JSON
         let data = make_event_data("group", "text", "not_json");
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
@@ -448,7 +450,7 @@ mod tests {
 
         // 无效的事件数据（没有 message 字段）
         let invalid_data = serde_json::json!({"invalid": true});
-        handle_message_receive(invalid_data, &bus, "bot_id", None).await;
+        handle_message_receive(invalid_data, &bus, "bot_id", None, None).await;
 
         // 不应该发布事件
         let result = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await;
@@ -475,7 +477,7 @@ mod tests {
                 "create_time": "0"
             }
         });
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         // 使用旧字段名 msg_type 会导致解析失败，不应发布事件
         let result = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await;
@@ -497,7 +499,7 @@ mod tests {
         {
             obj.insert("create_time".to_string(), serde_json::json!("not_a_number"));
         }
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
@@ -524,7 +526,7 @@ mod tests {
             obj.remove("open_id");
             obj.insert("user_id".to_string(), serde_json::json!("u_emp_001"));
         }
-        handle_message_receive(data, &bus, "bot_id", None).await;
+        handle_message_receive(data, &bus, "bot_id", None, None).await;
 
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await

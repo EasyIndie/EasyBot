@@ -320,11 +320,6 @@ impl Heartbeat {
         now.saturating_sub(self.last_success_at_ms.load(Ordering::Relaxed))
     }
 
-    /// Convenience: is the liveness heartbeat within a given threshold?
-    pub fn is_fresh(&self, threshold_ms: i64) -> bool {
-        self.age_ms() <= threshold_ms
-    }
-
     /// Uptime in seconds since this Heartbeat was created.
     pub fn uptime_secs(&self) -> u64 {
         let now = chrono::Utc::now().timestamp_millis();
@@ -382,7 +377,12 @@ pub struct AdapterRuntimeConfig {
 /// 适配器状态摘要（对外 API 使用）
 #[derive(Debug, Clone, serde::Serialize, ToSchema)]
 pub struct AdapterStatusSummary {
+    /// transport 类型（`platform_name()` 的返回值）
     pub platform: String,
+    /// 路由身份（`bots.yaml` 的 `id`）；适配器未注入时为 `None`，
+    /// 由 `AdapterManager` 用 map 键补齐
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
     pub display_name: String,
     pub state: AdapterState,
     pub connected: bool,
@@ -408,6 +408,21 @@ pub struct ReconnectInfo {
     pub next_retry_in_ms: Option<u64>,
 }
 
+/// 适配器实例信息
+///
+/// 由宿主（`AdapterManager`）在 `init()` 前注入。一个 `platform` 类型可对应
+/// 多个实例（`bots.yaml` 中同一 `platform` 的多条记录），实例 id 是路由身份：
+/// 会话 key 首段、target 前段、授权粒度、指标 label、数据目录名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdapterInstance {
+    /// 实例 id（`bots.yaml` 的 `id`；单 bot 部署下等于 `platform`）
+    pub id: String,
+    /// transport 类型（= [`PlatformAdapter::platform_name`]）
+    pub platform: String,
+    /// 实例级可写数据目录（游标/凭据/插件状态；已按配置解析为绝对路径）
+    pub data_dir: std::path::PathBuf,
+}
+
 /// 平台适配器 Trait
 ///
 /// 所有 IM 平台连接器必须实现此 trait。
@@ -428,6 +443,12 @@ pub trait PlatformAdapter: Send + Sync {
     /// 设置事件总线（在 init() 前由管理器调用）
     /// 默认实现为空操作；需要发布 IM 消息到总线的适配器应覆盖此方法。
     fn set_event_bus(&mut self, _bus: Arc<crate::bus::EventBus>) {}
+
+    /// 注入实例身份（在 `init()` 前由管理器调用）。
+    ///
+    /// 默认实现为空操作；需要多实例路由的适配器应覆盖并保存
+    /// （最小要求：构造 `InboundMessage` 时把 `bot_id` 填为 `instance.id`）。
+    fn set_instance(&mut self, _instance: AdapterInstance) {}
 
     // ── 生命周期 ──
 

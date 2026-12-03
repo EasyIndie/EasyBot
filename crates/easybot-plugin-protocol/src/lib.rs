@@ -24,4 +24,8 @@ pub use lifecycle::*;
 pub use message::*;
 
 /// 当前协议版本。握手时由插件回传，宿主校验兼容性。
+///
+/// v1 内向后兼容的新增（插件可忽略）：`InitParams.instance`（多实例身份，
+/// 见 [`InstanceInfo`]）。因此引入多实例**不 bump 版本**：
+/// 旧插件收到未知字段会被 serde 忽略，行为退化为单实例。
 pub const PROTOCOL_VERSION: u32 = 1;

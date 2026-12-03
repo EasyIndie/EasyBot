@@ -2,12 +2,15 @@
 name = "integration-tests"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish = false
 
-[dependencies]
+# 本 crate 的全部内容都在 `#[cfg(test)]` 之下（src/lib.rs 只声明测试模块），
+# 因此依赖走 dev-dependencies：放在 `[dependencies]` 会让非测试构建报
+# `unused dependency`（Cargo 按 target 判定）。
+[dev-dependencies]
 easybot-core = { path = "../../crates/easybot-core", features = ["plugin-system"] }
-easybot-plugin-sdk = { path = "../../crates/easybot-plugin-sdk" }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

@@ -12,7 +12,13 @@ use tokio_stream::wrappers::BroadcastStream;
 use tracing::warn;
 
 /// 默认广播通道容量
-const DEFAULT_CHANNEL_CAPACITY: usize = 256;
+/// 每个事件类型广播通道的默认容量。
+///
+/// 256 在单 bot 时够用，但多 bot 后入站速率是各实例之和；配合
+/// `MessagePersister` 的独立有界队列（RFC-0002 §6.3 #1），这里放宽到 1024
+/// 作为第二道缓冲。Prometheus 指标 `persister_dropped_total` 用于发现
+/// 仍然发生的溢出。
+const DEFAULT_CHANNEL_CAPACITY: usize = 1024;
 
 /// 消息总线
 ///

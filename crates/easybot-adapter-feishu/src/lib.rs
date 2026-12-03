@@ -190,6 +190,9 @@ fn is_feishu_token_invalid(e: &GatewayError) -> bool {
 /// 飞书适配器
 pub struct FeishuAdapter {
     platform_name: String,
+    /// 宿主注入的实例身份（RFC-0002）：路由身份 id + 实例级数据目录。
+    /// `None` 表示单实例/旧路径，事件里不带 `bot_id`（回退为 platform）。
+    instance: Option<AdapterInstance>,
     display_name: String,
     config: Option<AdapterConfig>,
     state: AdapterState,
@@ -215,6 +218,7 @@ impl FeishuAdapter {
     pub fn new() -> Self {
         Self {
             platform_name: "feishu".to_string(),
+            instance: None,
             display_name: "飞书".to_string(),
             config: None,
             state: AdapterState::Created,
@@ -453,6 +457,10 @@ impl FeishuAdapter {
 }
 #[async_trait]
 impl PlatformAdapter for FeishuAdapter {
+    fn set_instance(&mut self, instance: AdapterInstance) {
+        self.instance = Some(instance);
+    }
+
     fn platform_name(&self) -> &str {
         &self.platform_name
     }
@@ -617,6 +625,7 @@ impl PlatformAdapter for FeishuAdapter {
     fn status_summary(&self) -> AdapterStatusSummary {
         AdapterStatusSummary {
             platform: self.platform_name.clone(),
+            bot_id: self.instance.as_ref().map(|i| i.id.clone()),
             display_name: self.display_name.clone(),
             state: self.state.clone(),
             connected: self.state == AdapterState::Connected,
@@ -1096,6 +1105,8 @@ impl FeishuAdapter {
         };
 
         let hb_for_events = self.heartbeat.clone();
+        // 实例路由身份（RFC-0002）：随事件一起进入 handle_message_receive
+        let instance_id = self.instance.as_ref().map(|i| i.id.clone());
         let dispatcher = dispatcher
             .on_customized_event(EVENT_MESSAGE_RECEIVE_V1, {
                 let rc = role_cache.clone();
@@ -1107,6 +1118,7 @@ impl FeishuAdapter {
                 let ts = shared_token_store.clone();
                 let mi = mi.clone();
                 let dedup = event_dedup.clone();
+                let instance_id = instance_id.clone();
                 move |_req: larksuite_oapi_sdk_rs::EventReq,
                       body: larksuite_oapi_sdk_rs::EventV2Body| {
                     let eb = eb.clone();
@@ -1118,6 +1130,7 @@ impl FeishuAdapter {
                     let mi = mi.clone();
                     let hb = hb.clone();
                     let dedup = dedup.clone();
+                    let instance_id = instance_id.clone();
                     async move {
                         // 按 header.event_id 去重（平台超时未 ACK 会重推事件）
                         let event_id = body
@@ -1132,7 +1145,14 @@ impl FeishuAdapter {
                         let event_data = body.event.into_value();
                         let sender_role =
                             Self::resolve_feishu_role(&event_data, &hc, &bu, &ts, &rc).await;
-                        event::handle_message_receive(event_data, &eb, &bot_id, sender_role).await;
+                        event::handle_message_receive(
+                            event_data,
+                            &eb,
+                            &bot_id,
+                            sender_role,
+                            instance_id.as_deref(),
+                        )
+                        .await;
                         mi.fetch_add(1, Ordering::Relaxed);
                         hb.beat_success();
                         Ok(())

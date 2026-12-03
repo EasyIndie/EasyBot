@@ -972,7 +972,8 @@ async fn target_grants_are_subject_scoped_action_scoped_and_fail_closed() {
     let grant = manager
         .create_target_grant(
             &subject,
-            "QQ",
+            "qq",
+            "qq",
             "group-a",
             vec![target_actions::INBOUND_READ.into()],
             "admin",
@@ -1008,6 +1009,142 @@ async fn target_grants_are_subject_scoped_action_scoped_and_fail_closed() {
     assert!(
         !manager
             .target_authorized(&subject, "qq", "group-a", target_actions::INBOUND_READ,)
+            .await
+            .unwrap()
+    );
+}
+
+// ── RFC-0002 D3：bot 粒度授权 ────────────────────────────
+
+#[tokio::test]
+async fn wildcard_bot_grants_are_rejected() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    crate::storage::sqlite::run_migrations(&pool).await.unwrap();
+    let manager = ApiKeyManager::new(Some(pool));
+    let (_, raw_key) = manager
+        .create_key("wildcard-owner", vec!["websocketconnect".into()], None)
+        .await
+        .unwrap();
+    let subject = manager.authenticate(&raw_key).await.unwrap().subject_id;
+
+    let error = manager
+        .create_target_grant(
+            &subject,
+            "*",
+            "*",
+            "*",
+            vec![target_actions::MESSAGES_SEND.into()],
+            "admin",
+        )
+        .await
+        .expect_err("wildcard bot grants must be rejected");
+    assert!(
+        error.contains("wildcard bot grants are forbidden"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn grants_do_not_leak_between_bots_of_the_same_platform() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    crate::storage::sqlite::run_migrations(&pool).await.unwrap();
+    let manager = ApiKeyManager::new(Some(pool));
+    let (_, raw_key) = manager
+        .create_key("bot-scope", vec!["websocketconnect".into()], None)
+        .await
+        .unwrap();
+    let subject = manager.authenticate(&raw_key).await.unwrap().subject_id;
+
+    // 只授权默认 bot 的一个会话
+    manager
+        .create_target_grant(
+            &subject,
+            "telegram",
+            "telegram",
+            "1001",
+            vec![target_actions::MESSAGES_SEND.into()],
+            "admin",
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        manager
+            .target_authorized(&subject, "telegram", "1001", target_actions::MESSAGES_SEND)
+            .await
+            .unwrap()
+    );
+    // 同平台的另一个 bot：不得继承授权
+    assert!(
+        !manager
+            .target_authorized(
+                &subject,
+                "telegram-work",
+                "1001",
+                target_actions::MESSAGES_SEND
+            )
+            .await
+            .unwrap()
+    );
+    // 另一个会话：不得继承授权
+    assert!(
+        !manager
+            .target_authorized(&subject, "telegram", "1002", target_actions::MESSAGES_SEND)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn legacy_wildcard_grants_expand_to_one_row_per_bot() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    crate::storage::sqlite::run_migrations(&pool).await.unwrap();
+    let manager = ApiKeyManager::new(Some(pool.clone()));
+    let (_, raw_key) = manager
+        .create_key("legacy", vec!["websocketconnect".into()], None)
+        .await
+        .unwrap();
+    let subject = manager.authenticate(&raw_key).await.unwrap().subject_id;
+
+    // 模拟升级前写入的通配授权（v5 迁移会把 bot_id 回填为 platform）
+    sqlx::query(
+        "INSERT INTO target_grants(id,subject_id,bot_id,platform,chat_id,actions,created_at,created_by) \
+         VALUES ('legacy-1', ?1, '*', '*', '*', ?2, 1, 'legacy')",
+    )
+    .bind(&subject)
+    .bind(serde_json::json!([target_actions::MESSAGES_READ]).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let bots = vec![
+        ("telegram".to_string(), "telegram".to_string()),
+        ("telegram-work".to_string(), "telegram".to_string()),
+    ];
+    let expanded = manager.expand_wildcard_target_grants(&bots).await.unwrap();
+    assert_eq!(expanded, 2, "one row per configured bot");
+
+    let grants = manager.list_target_grants(&subject).await.unwrap();
+    assert_eq!(grants.len(), 2);
+    assert!(grants.iter().all(|g| g.bot_id != "*"));
+    for bot_id in ["telegram", "telegram-work"] {
+        assert!(
+            manager
+                .target_authorized(&subject, bot_id, "any-chat", target_actions::MESSAGES_READ)
+                .await
+                .unwrap(),
+            "expanded grant must cover {bot_id}"
+        );
+    }
+    // 展开后的授权不再覆盖之后新增的 bot
+    assert!(
+        !manager
+            .target_authorized(
+                &subject,
+                "brand-new-bot",
+                "any-chat",
+                target_actions::MESSAGES_READ
+            )
             .await
             .unwrap()
     );

@@ -15,6 +15,16 @@ pub(super) const MAX_TRANSPORT_RETRIES: u32 = 5;
 /// Backoff interval between transport-only retry attempts.
 pub(super) const TRANSPORT_RETRY_BACKOFF: Duration = Duration::from_secs(30);
 
+/// 单轮健康检查中**并发**执行的完整重连上限（RFC-0002 §6.3 #2）。
+///
+/// 旧实现按平台**串行**重连，每次 `reconnect_adapter` 含 2s 排空 + 最长 60s 等连接；
+/// N 个 bot 同时故障时恢复时间 O(N)。改为有界并发后，恢复时间约为
+/// `ceil(N / MAX_CONCURRENT_RECONNECTS)` × 单次重连耗时。
+///
+/// 上限取 8：既让故障恢复接近并发，又避免瞬间打出 N 个 TLS 握手 /
+/// 平台鉴权请求（Telegram/Discord 对短时高频 connect 有速率限制）。
+pub(super) const MAX_CONCURRENT_RECONNECTS: usize = 8;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct ReconnectState {
     pub(super) consecutive_failures: u32,

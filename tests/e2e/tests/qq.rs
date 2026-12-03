@@ -44,7 +44,6 @@ async fn setup() -> (Router, String, MockServer) {
                     Ok(boxed)
                 })
             }),
-            &["QQ_APP_ID", "QQ_CLIENT_SECRET"],
         )
         .await;
 

@@ -3,9 +3,15 @@
 use super::*;
 
 impl ApiKeyManager {
+    /// 创建目标授权：`subject × bot_id × chat_id × actions`。
+    ///
+    /// `bot_id` 是**路由身份**（`bot.yaml` 的 id），`platform` 是其 transport 类型。
+    /// RFC-0002 D3：`bot_id` 不允许 `'*'`（禁止 wildcard 权限蔓延）；
+    /// `chat_id` 仍允许 `'*'`（同一 bot 内的会话范围）。
     pub async fn create_target_grant(
         &self,
         subject_id: &str,
+        bot_id: &str,
         platform: &str,
         chat_id: &str,
         actions: Vec<String>,
@@ -15,13 +21,19 @@ impl ApiKeyManager {
             .pool
             .as_ref()
             .ok_or_else(|| "target authorization requires durable storage".to_string())?;
+        let bot_id = bot_id.trim().to_ascii_lowercase();
         let platform = platform.trim().to_ascii_lowercase();
         let chat_id = chat_id.trim();
-        if subject_id.trim().is_empty() || platform.is_empty() || chat_id.is_empty() {
-            return Err("subject_id, platform and chat_id are required".into());
+        if subject_id.trim().is_empty() || bot_id.is_empty() || chat_id.is_empty() {
+            return Err("subject_id, bot_id and chat_id are required".into());
         }
-        if platform.len() > 64 || chat_id.len() > 255 {
-            return Err("platform or chat_id exceeds policy limits".into());
+        if bot_id == "*" {
+            return Err(
+                "wildcard bot grants are forbidden; enumerate bot ids instead (RFC-0002 D3)".into(),
+            );
+        }
+        if bot_id.len() > 64 || platform.len() > 64 || chat_id.len() > 255 {
+            return Err("bot_id/platform/chat_id exceeds policy limits".into());
         }
         if actions.is_empty() || actions.len() > target_actions::ALL.len() {
             return Err("at least one target action is required".into());
@@ -46,6 +58,7 @@ impl ApiKeyManager {
         let grant = TargetGrant {
             id: Uuid::now_v7().to_string(),
             subject_id: subject_id.to_string(),
+            bot_id,
             platform,
             chat_id: chat_id.to_string(),
             actions,
@@ -54,11 +67,12 @@ impl ApiKeyManager {
         };
         let actions_json = serde_json::to_string(&grant.actions).map_err(|e| e.to_string())?;
         sqlx::query(
-            "INSERT INTO target_grants(id,subject_id,platform,chat_id,actions,created_at,created_by) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO target_grants(id,subject_id,bot_id,platform,chat_id,actions,created_at,created_by) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         )
         .bind(&grant.id)
         .bind(&grant.subject_id)
+        .bind(&grant.bot_id)
         .bind(&grant.platform)
         .bind(&grant.chat_id)
         .bind(actions_json)
@@ -77,8 +91,8 @@ impl ApiKeyManager {
             .ok_or_else(|| "target authorization requires durable storage".to_string())?;
         use sqlx::Row as _;
         let rows = sqlx::query(
-            "SELECT id,subject_id,platform,chat_id,actions,created_at,created_by \
-             FROM target_grants WHERE subject_id = ?1 ORDER BY platform,chat_id,id",
+            "SELECT id,subject_id,bot_id,platform,chat_id,actions,created_at,created_by \
+             FROM target_grants WHERE subject_id = ?1 ORDER BY bot_id,chat_id,id",
         )
         .bind(subject_id)
         .fetch_all(pool)
@@ -90,6 +104,7 @@ impl ApiKeyManager {
                 Ok(TargetGrant {
                     id: row.try_get("id").map_err(|e| e.to_string())?,
                     subject_id: row.try_get("subject_id").map_err(|e| e.to_string())?,
+                    bot_id: row.try_get("bot_id").map_err(|e| e.to_string())?,
                     platform: row.try_get("platform").map_err(|e| e.to_string())?,
                     chat_id: row.try_get("chat_id").map_err(|e| e.to_string())?,
                     actions: serde_json::from_str(&actions_json).map_err(|e| e.to_string())?,
@@ -118,10 +133,11 @@ impl ApiKeyManager {
             .map_err(|error| error.to_string())
     }
 
+    /// 目标授权判定：`bot_id` 精确匹配（D3 禁止 wildcard bot），`chat_id` 支持 `'*'`。
     pub async fn target_authorized(
         &self,
         subject_id: &str,
-        platform: &str,
+        bot_id: &str,
         chat_id: &str,
         action: &str,
     ) -> Result<bool, String> {
@@ -134,10 +150,10 @@ impl ApiKeyManager {
             .ok_or_else(|| "target authorization requires durable storage".to_string())?;
         let rows: Vec<String> = sqlx::query_scalar(
             "SELECT actions FROM target_grants WHERE subject_id = ?1 \
-             AND (platform = ?2 OR platform = '*') AND (chat_id = ?3 OR chat_id = '*')",
+             AND bot_id = ?2 AND (chat_id = ?3 OR chat_id = '*')",
         )
         .bind(subject_id)
-        .bind(platform.trim().to_ascii_lowercase())
+        .bind(bot_id.trim().to_ascii_lowercase())
         .bind(chat_id.trim())
         .fetch_all(pool)
         .await
@@ -146,5 +162,82 @@ impl ApiKeyManager {
             serde_json::from_str::<Vec<String>>(&json)
                 .is_ok_and(|actions| actions.iter().any(|candidate| candidate == action))
         }))
+    }
+    /// 把历史 wildcard 目标授权（`platform='*'` / `bot_id='*'`）展开为**每个现有 bot 一行**。
+    ///
+    /// RFC-0002 D3：`bot_id = '*'` 已禁止；升级时若库里存在通配行，则一次性展开并删除，
+    /// 避免「新 bot 上线后旧 key 自动获得权限」的权限蔓延。返回被展开的行数。
+    ///
+    /// `bots` 为 `(bot_id, platform_type)` 列表（来自 `bots.yaml`）。
+    pub async fn expand_wildcard_target_grants(
+        &self,
+        bots: &[(String, String)],
+    ) -> Result<u64, String> {
+        let pool = self
+            .pool
+            .as_ref()
+            .ok_or_else(|| "target authorization requires durable storage".to_string())?;
+        if bots.is_empty() {
+            return Ok(0);
+        }
+
+        use sqlx::Row as _;
+        let rows = sqlx::query(
+            "SELECT id,subject_id,platform,chat_id,actions,created_at,created_by \
+             FROM target_grants WHERE platform = '*' OR bot_id = '*'",
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+        if rows.is_empty() {
+            return Ok(0);
+        }
+
+        let mut expanded = 0u64;
+        for row in rows {
+            let id: String = row.try_get("id").map_err(|e| e.to_string())?;
+            let subject_id: String = row.try_get("subject_id").map_err(|e| e.to_string())?;
+            let chat_id: String = row.try_get("chat_id").map_err(|e| e.to_string())?;
+            let actions: String = row.try_get("actions").map_err(|e| e.to_string())?;
+            let created_at: i64 = row.try_get("created_at").map_err(|e| e.to_string())?;
+            let created_by: String = row.try_get("created_by").map_err(|e| e.to_string())?;
+
+            for (bot_id, platform) in bots {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO target_grants \
+                     (id,subject_id,bot_id,platform,chat_id,actions,created_at,created_by) \
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                )
+                .bind(Uuid::now_v7().to_string())
+                .bind(&subject_id)
+                .bind(bot_id)
+                .bind(platform)
+                .bind(&chat_id)
+                .bind(&actions)
+                .bind(created_at)
+                .bind(&created_by)
+                .execute(pool)
+                .await
+                .map_err(|error| error.to_string())?;
+                expanded += 1;
+            }
+
+            sqlx::query("DELETE FROM target_grants WHERE id = ?1")
+                .bind(&id)
+                .execute(pool)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+
+        let _ = self
+            .record_audit(
+                "system:migration",
+                "target_grant.wildcard_expanded",
+                "target_grants",
+                serde_json::json!({ "expanded_rows": expanded, "bots": bots.len() }),
+            )
+            .await;
+
+        Ok(expanded)
     }
 }

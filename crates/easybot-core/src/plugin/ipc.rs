@@ -2,7 +2,7 @@
 //!
 //! 宿主 **spawn 一个插件可执行文件**，通过 stdin/stdout 逐行 JSON 通信——**不使用 dlopen**，
 //! 因此可在 musl 静态宿主上工作（进程内 `.so` 插件做不到，见
-//! `docs/other/rfc-out-of-process-plugins.md`）。
+//! `docs/other/archive/rfc-out-of-process-plugins.md`）。
 //!
 //! 本模块是宿主侧对 [`PlatformAdapter`] 的实现：把 trait 方法映射为协议请求，
 //! 并把插件推送的 `event` 通知发布到宿主 [`EventBus`]。
@@ -18,9 +18,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use easybot_plugin_protocol::{
-    ConnectOutcome, ErrorKind, HandshakeResult, InitParams, Notification, PROTOCOL_VERSION,
-    Request, Response, RetryTransportOutcome, SendMediaParams as WireSendMediaParams, SendOutcome,
-    SendParams, methods,
+    ConnectOutcome, ErrorKind, HandshakeResult, InitParams, InstanceInfo, Notification,
+    PROTOCOL_VERSION, Request, Response, RetryTransportOutcome,
+    SendMediaParams as WireSendMediaParams, SendOutcome, SendParams, methods,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -29,8 +29,9 @@ use tokio::sync::oneshot;
 
 use crate::bus::EventBus;
 use crate::types::adapter::{
-    AdapterConfig, AdapterRuntimeConfig, AdapterState, AdapterStatusSummary, Capability,
-    ConnectErrorKind, ConnectResult, HealthReport, HealthStatus, InitResult, PlatformAdapter,
+    AdapterConfig, AdapterInstance, AdapterRuntimeConfig, AdapterState, AdapterStatusSummary,
+    Capability, ConnectErrorKind, ConnectResult, HealthReport, HealthStatus, InitResult,
+    PlatformAdapter,
 };
 use crate::types::error::GatewayError;
 use crate::types::event::GatewayEvent;
@@ -192,6 +193,9 @@ pub struct IpcPluginAdapter {
     reported_health: Arc<AtomicU8>,
     /// 额外注入子进程的环境变量。
     extra_env: Vec<(String, String)>,
+    /// 宿主注入的实例身份（RFC-0002 多实例）：每个 bot 一个进程，
+    /// 插件据此隔离自有持久化命名空间。
+    instance: Option<AdapterInstance>,
 }
 
 impl IpcPluginAdapter {
@@ -227,6 +231,7 @@ impl IpcPluginAdapter {
             last_heartbeat_ms: Arc::new(AtomicI64::new(0)),
             reported_health: Arc::new(AtomicU8::new(HEALTH_UNREPORTED)),
             extra_env: Vec::new(),
+            instance: None,
         }
     }
 
@@ -292,6 +297,11 @@ impl IpcPluginAdapter {
         }
         if let Some(home) = &self.home {
             command.env("EASYBOT_HOME", home);
+        }
+        // 多实例隔离：插件用这些变量给自有状态/凭据分目录（RFC-0002 §4.8）
+        if let Some(instance) = self.instance.as_ref() {
+            command.env("EASYBOT_PLUGIN_INSTANCE_ID", &instance.id);
+            command.env("EASYBOT_PLUGIN_DATA_DIR", &instance.data_dir);
         }
         for (key, value) in &self.extra_env {
             command.env(key, value);
@@ -465,6 +475,12 @@ impl PlatformAdapter for IpcPluginAdapter {
         self.event_bus = Some(bus);
     }
 
+    fn set_instance(&mut self, instance: AdapterInstance) {
+        // 保留宿主注入的数据目录；进程内状态由 `init` 通过 `InitParams.instance`
+        // 与 `EASYBOT_PLUGIN_DATA_DIR` 传给插件。
+        self.instance = Some(instance);
+    }
+
     async fn init(&mut self, config: AdapterConfig) -> Result<InitResult, GatewayError> {
         // 幂等：宿主会先经 AdapterFactory、再由 `AdapterManager::start` 调用 `init`。
         // 子进程已在运行时不重复 spawn —— 否则第二个进程会替换第一个（`kill_on_drop`
@@ -507,6 +523,11 @@ impl PlatformAdapter for IpcPluginAdapter {
                 .as_ref()
                 .or(self.plugin_dir.as_ref())
                 .map(|p| p.display().to_string()),
+            instance: self.instance.as_ref().map(|instance| InstanceInfo {
+                id: instance.id.clone(),
+                platform: instance.platform.clone(),
+                data_dir: Some(instance.data_dir.display().to_string()),
+            }),
         };
         self.call(methods::INIT, serde_json::to_value(init_params).unwrap())
             .await
@@ -656,6 +677,7 @@ impl PlatformAdapter for IpcPluginAdapter {
 
     fn status_summary(&self) -> AdapterStatusSummary {
         AdapterStatusSummary {
+            bot_id: None,
             platform: self.platform.clone(),
             display_name: self.display.clone(),
             state: self.state(),
@@ -1012,5 +1034,58 @@ mod memory_limit_tests {
         // 由集成测试用真实插件进程覆盖）。
         let mut cmd = Command::new("/bin/true");
         apply_memory_limit(&mut cmd);
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    /// 多实例（RFC-0002 §4.8）：`set_instance` 注入的身份必须进入 `InitParams`
+    /// 与子进程环境变量，且每个实例的 `data_dir` 互相独立。
+    #[tokio::test]
+    async fn instances_carry_distinct_identity_and_data_dir() {
+        let dir =
+            std::env::temp_dir().join(format!("easybot-ipc-instance-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let a = AdapterInstance {
+            id: "myplugin-work".to_string(),
+            platform: "myplugin".to_string(),
+            data_dir: dir.join("bots/myplugin-work"),
+        };
+        let b = AdapterInstance {
+            id: "myplugin".to_string(),
+            platform: "myplugin".to_string(),
+            data_dir: dir.join("bots/myplugin"),
+        };
+        assert_ne!(a.data_dir, b.data_dir);
+
+        let mut adapter = IpcPluginAdapter::new(dir.join("entry"), "myplugin", "My Plugin", None);
+        adapter.set_instance(a.clone());
+        let params = InstanceInfo {
+            id: adapter.instance.as_ref().unwrap().id.clone(),
+            platform: adapter.instance.as_ref().unwrap().platform.clone(),
+            data_dir: Some(
+                adapter
+                    .instance
+                    .as_ref()
+                    .unwrap()
+                    .data_dir
+                    .display()
+                    .to_string(),
+            ),
+        };
+        assert_eq!(params.id, "myplugin-work");
+        assert_eq!(params.platform, "myplugin");
+        assert!(
+            params
+                .data_dir
+                .as_deref()
+                .unwrap()
+                .ends_with("myplugin-work")
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

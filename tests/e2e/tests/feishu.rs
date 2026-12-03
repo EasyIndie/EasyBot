@@ -44,7 +44,6 @@ async fn setup() -> (Router, String, MockServer) {
                     Ok(boxed)
                 })
             }),
-            &["FEISHU_APP_ID", "FEISHU_APP_SECRET"],
         )
         .await;
 

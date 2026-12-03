@@ -2,6 +2,7 @@
 name = "easybot-adapter-kit"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "适配器共享骨架：有界缓存、HTTP 客户端工厂、重试计数、契约测试（conformance）"
 repository.workspace = true

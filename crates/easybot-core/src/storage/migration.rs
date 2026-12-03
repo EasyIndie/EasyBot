@@ -30,7 +30,7 @@ use sqlx::{PgPool, Sqlite, SqlitePool, Transaction};
 /// 当前二进制所期望的数据库 schema 版本。
 ///
 /// 每次新增/修改表结构时 +1，并追加 `MIGRATIONS` 条目。
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// 版本追踪表（两种后端通用）
 const VERSION_TABLE_SQL: &str = "
@@ -107,6 +107,14 @@ pub static MIGRATIONS: &[Migration] = &[
         sql_postgres: V4_POSTGRES,
         rollback_sqlite: Some(V4_ROLLBACK_SQLITE),
         rollback_postgres: Some(V4_ROLLBACK_POSTGRES),
+    },
+    Migration {
+        version: 5,
+        description: "Bot instance identity (bot_id) for sessions, messages, deliveries, grants",
+        sql_sqlite: V5_SQLITE,
+        sql_postgres: V5_POSTGRES,
+        rollback_sqlite: Some(V5_ROLLBACK_SQLITE),
+        rollback_postgres: Some(V5_ROLLBACK_POSTGRES),
     },
     // ── 后续版本在此追加 ──
     // Migration { version: 2, description: "Add webhook_url to sessions", ... }
@@ -622,6 +630,65 @@ DROP INDEX IF EXISTS idx_outbound_deliveries_session;
 ";
 
 // ══════════════════════════════════════════════════════════════════
+// v5: bot 实例身份（RFC-0002）
+//
+// 把「归属」从只有 platform（transport 类型）扩展为 bot_id（路由身份）：
+// - sessions/messages: `?bot=` 过滤与按实例统计；
+// - outbound_deliveries: 幂等键与清理按实例隔离，避免同平台两 bot 互相命中；
+// - target_grants: 授权粒度改为 bot_id（D3：禁止 `bot_id = '*'`）。
+//
+// 回填策略：历史上每平台只有一个实例（`id == platform`），所以 bot_id = platform。
+// ══════════════════════════════════════════════════════════════════
+
+/// v5 由 Rust 逐表执行（见 [`apply_sqlite_v5`]）：早期手工/半初始化的 v1 库可能
+/// 缺 `messages` 等表，直接 `ALTER TABLE` 会让整次迁移失败。
+const V5_SQLITE: &str = "";
+
+const V5_POSTGRES: &str = "";
+
+const V5_ROLLBACK_SQLITE: &str = "
+DROP INDEX IF EXISTS idx_target_grants_bot;
+DROP INDEX IF EXISTS idx_messages_bot;
+DROP INDEX IF EXISTS idx_sessions_bot;
+DROP INDEX IF EXISTS idx_outbound_deliveries_bot;
+DROP INDEX IF EXISTS idx_target_grants_subject;
+
+CREATE TABLE target_grants_v4 (
+    id         TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    platform   TEXT NOT NULL,
+    chat_id    TEXT NOT NULL,
+    actions    TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    UNIQUE(subject_id, platform, chat_id)
+);
+INSERT INTO target_grants_v4(id, subject_id, platform, chat_id, actions, created_at, created_by)
+SELECT id, subject_id, platform, chat_id, actions, created_at, created_by FROM target_grants;
+DROP TABLE target_grants;
+ALTER TABLE target_grants_v4 RENAME TO target_grants;
+CREATE INDEX idx_target_grants_subject ON target_grants(subject_id);
+
+ALTER TABLE sessions  DROP COLUMN bot_id;
+ALTER TABLE messages  DROP COLUMN bot_id;
+ALTER TABLE outbound_deliveries DROP COLUMN bot_id;
+";
+
+const V5_ROLLBACK_POSTGRES: &str = "
+DROP INDEX IF EXISTS idx_target_grants_bot;
+DROP INDEX IF EXISTS idx_messages_bot;
+DROP INDEX IF EXISTS idx_sessions_bot;
+DROP INDEX IF EXISTS idx_outbound_deliveries_bot;
+ALTER TABLE target_grants DROP CONSTRAINT IF EXISTS target_grants_subject_bot_chat_key;
+ALTER TABLE target_grants ADD CONSTRAINT target_grants_subject_id_platform_chat_id_key
+    UNIQUE(subject_id, platform, chat_id);
+ALTER TABLE sessions  DROP COLUMN IF EXISTS bot_id;
+ALTER TABLE messages  DROP COLUMN IF EXISTS bot_id;
+ALTER TABLE outbound_deliveries DROP COLUMN IF EXISTS bot_id;
+ALTER TABLE target_grants DROP COLUMN IF EXISTS bot_id;
+";
+
+// ══════════════════════════════════════════════════════════════════
 // SQLite 迁移函数
 // ══════════════════════════════════════════════════════════════════
 
@@ -686,6 +753,8 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<Vec<AppliedMigration>, 
             let outcome = async {
                 if m.version == 2 {
                     apply_sqlite_v2(&mut tx).await?;
+                } else if m.version == 5 {
+                    apply_sqlite_v5(&mut tx).await?;
                 } else {
                     execute_sqlite_batch(&mut tx, m.sql_sqlite).await?;
                 }
@@ -779,6 +848,154 @@ async fn add_sqlite_column_if_missing(
         .await?;
     if !columns.iter().any(|existing| existing == column) {
         sqlx::query(alter_sql).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
+/// v5 SQLite：给四张表补 `bot_id` 并回填（历史语义 `id == platform`）。
+///
+/// 逐表判断存在性：老库可能缺少某些表，缺失即跳过，不阻断迁移。
+async fn apply_sqlite_v5(tx: &mut Transaction<'_, Sqlite>) -> Result<(), StoreError> {
+    const TABLES: &[(&str, &str, &str, &str)] = &[
+        (
+            "sessions",
+            "SELECT name FROM pragma_table_info('sessions')",
+            "ALTER TABLE sessions ADD COLUMN bot_id TEXT NOT NULL DEFAULT ''",
+            "UPDATE sessions SET bot_id = platform WHERE bot_id = ''",
+        ),
+        (
+            "messages",
+            "SELECT name FROM pragma_table_info('messages')",
+            "ALTER TABLE messages ADD COLUMN bot_id TEXT NOT NULL DEFAULT ''",
+            "UPDATE messages SET bot_id = platform WHERE bot_id = ''",
+        ),
+        (
+            "outbound_deliveries",
+            "SELECT name FROM pragma_table_info('outbound_deliveries')",
+            "ALTER TABLE outbound_deliveries ADD COLUMN bot_id TEXT NOT NULL DEFAULT ''",
+            "UPDATE outbound_deliveries SET bot_id = platform WHERE bot_id = ''",
+        ),
+        (
+            "target_grants",
+            "SELECT name FROM pragma_table_info('target_grants')",
+            "ALTER TABLE target_grants ADD COLUMN bot_id TEXT NOT NULL DEFAULT ''",
+            "UPDATE target_grants SET bot_id = platform WHERE bot_id = ''",
+        ),
+    ];
+
+    for (table, table_info, alter, backfill) in TABLES {
+        if !sqlite_table_exists(tx, table).await? {
+            tracing::warn!("migration v5: table '{}' missing, skipping bot_id", table);
+            continue;
+        }
+        add_sqlite_column_if_missing(tx, table_info, "bot_id", alter).await?;
+        // 迁移 SQL 为编译期常量（非用户输入）
+        sqlx::query(sqlx::AssertSqlSafe(*backfill))
+            .execute(&mut **tx)
+            .await?;
+    }
+
+    if sqlite_table_exists(tx, "sessions").await? {
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(bot_id, updated_at DESC)",
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    if sqlite_table_exists(tx, "messages").await? {
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_messages_bot \
+             ON messages(bot_id, chat_id, timestamp DESC)",
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    if sqlite_table_exists(tx, "outbound_deliveries").await? {
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_outbound_deliveries_bot \
+             ON outbound_deliveries(bot_id, chat_id, created_at DESC, id DESC)",
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+
+    if sqlite_table_exists(tx, "target_grants").await? {
+        // SQLite 的 UNIQUE 由隐式 autoindex 承载，无法 DROP INDEX → 重建表。
+        execute_sqlite_batch(
+            tx,
+            "CREATE TABLE target_grants_v5 (
+                 id TEXT PRIMARY KEY,
+                 subject_id TEXT NOT NULL,
+                 bot_id TEXT NOT NULL,
+                 platform TEXT NOT NULL,
+                 chat_id TEXT NOT NULL,
+                 actions TEXT NOT NULL,
+                 created_at INTEGER NOT NULL,
+                 created_by TEXT NOT NULL,
+                 UNIQUE(subject_id, bot_id, chat_id)
+             );
+             INSERT INTO target_grants_v5
+                 (id, subject_id, bot_id, platform, chat_id, actions, created_at, created_by)
+             SELECT id, subject_id, bot_id, platform, chat_id, actions, created_at, created_by
+             FROM target_grants;
+             DROP TABLE target_grants;
+             ALTER TABLE target_grants_v5 RENAME TO target_grants;
+             CREATE INDEX IF NOT EXISTS idx_target_grants_subject ON target_grants(subject_id);
+             CREATE INDEX IF NOT EXISTS idx_target_grants_bot ON target_grants(subject_id, bot_id);",
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// v5 PostgreSQL：同 [`apply_sqlite_v5`]，逐表判断存在性。
+async fn apply_pg_v5(pool: &PgPool) -> Result<(), StoreError> {
+    for table in [
+        "sessions",
+        "messages",
+        "outbound_deliveries",
+        "target_grants",
+    ] {
+        let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+            .bind(format!("public.{table}"))
+            .fetch_one(pool)
+            .await
+            .unwrap_or(false);
+        if !exists {
+            tracing::warn!("migration v5: table '{}' missing, skipping bot_id", table);
+            continue;
+        }
+        let alter = format!(
+            "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS bot_id VARCHAR(32) NOT NULL DEFAULT ''"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(alter))
+            .execute(pool)
+            .await?;
+        let backfill = format!("UPDATE {table} SET bot_id = platform WHERE bot_id = ''");
+        sqlx::query(sqlx::AssertSqlSafe(backfill))
+            .execute(pool)
+            .await?;
+    }
+
+    for statement in [
+        "CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(bot_id, updated_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_messages_bot ON messages(bot_id, chat_id, timestamp DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_outbound_deliveries_bot ON outbound_deliveries(bot_id, chat_id, created_at DESC, id DESC)",
+        "ALTER TABLE target_grants DROP CONSTRAINT IF EXISTS target_grants_subject_id_platform_chat_id_key",
+        "ALTER TABLE target_grants ADD CONSTRAINT target_grants_subject_bot_chat_key UNIQUE(subject_id, bot_id, chat_id)",
+        "CREATE INDEX IF NOT EXISTS idx_target_grants_bot ON target_grants(subject_id, bot_id)",
+    ] {
+        match sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(pool)
+            .await
+        {
+            Ok(_) => {}
+            // 表缺失时索引/约束语句会失败：与逐表跳过保持一致
+            Err(error) if error.to_string().contains("does not exist") => {
+                tracing::warn!("migration v5: skipped `{}`: {}", statement, error);
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(())
 }
@@ -894,15 +1111,6 @@ async fn record_migration_pg(
     Ok(())
 }
 
-/// 删除 PostgreSQL 迁移记录
-async fn delete_migration_pg(pool: &PgPool, version: i64) -> Result<(), StoreError> {
-    sqlx::query("DELETE FROM _schema_version WHERE version = $1")
-        .bind(version)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
 /// 运行所有未执行的 PostgreSQL 前向迁移（带 `pg_advisory_lock` 互斥）
 pub async fn run_migrations_pg(pool: &PgPool) -> Result<Vec<AppliedMigration>, StoreError> {
     // 获取应用级互斥锁，防止多实例竞争迁移
@@ -948,7 +1156,11 @@ async fn run_migrations_pg_inner(pool: &PgPool) -> Result<Vec<AppliedMigration>,
                 m.version,
                 m.description
             );
-            sqlx::raw_sql(m.sql_postgres).execute(pool).await?;
+            if m.version == 5 {
+                apply_pg_v5(pool).await?;
+            } else {
+                sqlx::raw_sql(m.sql_postgres).execute(pool).await?;
+            }
             record_migration_pg(pool, m.version, m.description).await?;
             applied.push(AppliedMigration {
                 version: m.version,
@@ -968,57 +1180,6 @@ async fn run_migrations_pg_inner(pool: &PgPool) -> Result<Vec<AppliedMigration>,
     }
 
     Ok(applied)
-}
-
-/// 回滚 PostgreSQL schema 到指定版本（带锁）
-pub async fn rollback_to_pg(pool: &PgPool, target_version: i64) -> Result<(), StoreError> {
-    sqlx::query("SELECT pg_advisory_lock(1145258561)")
-        .execute(pool)
-        .await
-        .ok();
-
-    let result = rollback_to_pg_inner(pool, target_version).await;
-
-    sqlx::query("SELECT pg_advisory_unlock(1145258561)")
-        .execute(pool)
-        .await
-        .ok();
-
-    result
-}
-
-async fn rollback_to_pg_inner(pool: &PgPool, target_version: i64) -> Result<(), StoreError> {
-    let current = get_current_version_pg(pool).await?;
-    if target_version >= current {
-        return Err(StoreError::Database(
-            "Target version is not older than current".into(),
-        ));
-    }
-
-    for m in MIGRATIONS.iter().rev() {
-        if m.version > target_version && m.version <= current {
-            if let Some(rollback) = m.rollback_postgres {
-                tracing::warn!(
-                    "Rolling back PostgreSQL migration v{}: {}",
-                    m.version,
-                    m.description
-                );
-                sqlx::query(rollback).execute(pool).await?;
-                delete_migration_pg(pool, m.version).await?;
-                tracing::info!("PostgreSQL migration v{} rolled back", m.version);
-            } else {
-                tracing::warn!(
-                    "Migration v{} has no rollback SQL, cannot rollback past this version",
-                    m.version
-                );
-                return Err(StoreError::Database(format!(
-                    "Migration v{} has no rollback SQL",
-                    m.version
-                )));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// 检查 PostgreSQL 是否存在未版本化的数据表。

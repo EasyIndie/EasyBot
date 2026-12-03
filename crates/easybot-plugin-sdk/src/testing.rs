@@ -195,6 +195,7 @@ impl PluginTestHost {
         InboundMessage {
             id: format!("in-{}", chat_id),
             platform: std::borrow::Cow::Owned(platform),
+            bot_id: None,
             msg_type: MessageType::Text,
             text: Some(text.into()),
             media: None,
@@ -370,6 +371,7 @@ mod tests {
         fn status_summary(&self) -> AdapterStatusSummary {
             AdapterStatusSummary {
                 platform: "echo".into(),
+                bot_id: None,
                 display_name: "Echo".into(),
                 state: self.state(),
                 connected: self.connected,
@@ -555,6 +557,7 @@ mod tests {
         fn status_summary(&self) -> AdapterStatusSummary {
             AdapterStatusSummary {
                 platform: "fail".into(),
+                bot_id: None,
                 display_name: "Fail".into(),
                 state: self.state(),
                 connected: false,

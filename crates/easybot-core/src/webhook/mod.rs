@@ -99,13 +99,21 @@ impl WebhookDispatcher {
                         .and_then(|v| v.as_str())
                         .unwrap_or("unknown")
                         .to_string();
+                    // 路由身份（RFC-0002）：老事件没有 botId 时退化为 platform
+                    let bot_id = event
+                        .data
+                        .get("botId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(platform.as_str())
+                        .to_string();
 
                     let sem = dispatch_semaphore.clone();
                     let client = client.clone();
                     let webhooks = webhooks.clone();
                     tokio::spawn(async move {
                         let _permit = sem.acquire().await.expect("Semaphore not closed");
-                        Self::dispatch_event(client, webhooks, event, event_type, platform).await;
+                        Self::dispatch_event(client, webhooks, event, event_type, platform, bot_id)
+                            .await;
                     });
                 }
                 None => {
@@ -124,8 +132,10 @@ impl WebhookDispatcher {
         event: GatewayEvent,
         event_type: String,
         platform: String,
+        bot_id: String,
     ) {
-        Self::dispatch_with_client(&client, &webhooks, &event, &event_type, &platform).await;
+        Self::dispatch_with_client(&client, &webhooks, &event, &event_type, &platform, &bot_id)
+            .await;
     }
 
     /// dispatch_event 内部实现，便于直接测试
@@ -135,6 +145,7 @@ impl WebhookDispatcher {
         event: &GatewayEvent,
         event_type: &str,
         platform: &str,
+        bot_id: &str,
     ) {
         let payload_bytes = match serde_json::to_vec(&event) {
             Ok(b) => b,
@@ -154,6 +165,12 @@ impl WebhookDispatcher {
             }
 
             // 检查平台是否匹配
+            if let Some(ref bots) = wh.bots
+                && !bots.is_empty()
+                && !bots.contains(&bot_id.to_string())
+            {
+                continue;
+            }
             if let Some(ref platforms) = wh.platforms
                 && !platforms.is_empty()
                 && !platforms.contains(&platform.to_string())
@@ -271,6 +288,7 @@ mod tests {
             url: url.to_string(),
             events: events.into_iter().map(String::from).collect(),
             platforms: platform.map(|p| vec![p.to_string()]),
+            bots: None,
             secret: secret.map(String::from),
         }
     }
@@ -285,8 +303,16 @@ mod tests {
             .and_then(|v| v.as_str())
             .unwrap_or("unknown")
             .to_string();
-        WebhookDispatcher::dispatch_with_client(&client, &webhooks, &event, &event_type, &platform)
-            .await;
+        let bot_id = platform.clone();
+        WebhookDispatcher::dispatch_with_client(
+            &client,
+            &webhooks,
+            &event,
+            &event_type,
+            &platform,
+            &bot_id,
+        )
+        .await;
     }
 
     // ── hex_encode 单元测试 ──
