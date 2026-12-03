@@ -28,12 +28,24 @@ impl ConfigManager {
     ///
     /// 这些覆盖无法通过 YAML 的 `${VAR_NAME}` 替换实现，因为它们依赖于
     /// 特殊优先级（env var 无条件覆盖配置文件）或运行时上下文。
-    fn apply_runtime_overrides(config: &mut GatewayConfig) {
+    ///
+    /// **必须在绑定监听端口之前调用**（`bin/src/main.rs` 在 `load_config` 之后
+    /// 直接调用一次），否则 `EASYBOT_PORT` 只会改「配置报告值」，实际监听仍是
+    /// 配置文件里的端口 —— 二者不一致比不支持更糟。
+    pub fn apply_runtime_overrides(config: &mut GatewayConfig) {
         // EASYBOT_ADMIN_PASSWORD 无条件覆盖 gateway.yaml 中的值
         if let Ok(password) = std::env::var("EASYBOT_ADMIN_PASSWORD")
             && !password.is_empty()
         {
             config.server.admin_password = password;
+        }
+        // EASYBOT_PORT：容器/本地开发常见的「换端口但不改配置文件」需求
+        // （`EASYBOT_PORT=9090 easybot --dir …`；make ui 也用它选空闲端口）
+        if let Ok(port) = std::env::var("EASYBOT_PORT")
+            && let Ok(port) = port.trim().parse::<u16>()
+            && port > 0
+        {
+            config.server.port = port;
         }
     }
 

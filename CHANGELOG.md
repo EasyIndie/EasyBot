@@ -8,6 +8,13 @@
   `/admin/_dev/revision` 自动刷新），不必重新编译；`scripts/test-admin-ui.sh`
   用真二进制 + 真 HTTP 覆盖「0 bot 也能建 bot」、下拉数据源语义与热模板生效，
   已接入 `release-preflight`。
+- **`make ui` 端口占用不再直接失败**：优先端口被占用（Docker / 已运行网关很常见）时
+  自动顺延到下一个空闲端口并提示；`EASYBOT_DEV_STRICT_PORT=1` 改为直接报错。
+  数据目录默认放到 Linux 侧（`~/.cache/easybot-dev-ui`），避免 `/mnt/e`（9p/drvfs）
+  上 `chmod` 不持久导致 `bots.yaml` 的 0600 校验拒绝启动。
+- **`EASYBOT_PORT` 环境变量**：覆盖 `server.port`，并在**绑定监听之前**生效
+  （此前只影响 `/config` 的报告值，实际监听仍是配置文件端口）。绑定失败时的错误
+  改为可操作提示（端口 + 占用排查命令 / 权限不足），不再只有 `os error 98`。
 
 ### Fixed
 

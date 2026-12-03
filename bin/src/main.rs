@@ -830,6 +830,9 @@ async fn main() -> anyhow::Result<()> {
     let config_manager = easybot_api::config_manager::ConfigManager::new(config.clone());
 
     // 构建应用状态
+    // 运行时覆盖（EASYBOT_ADMIN_PASSWORD / EASYBOT_PORT）必须在绑定端口之前生效；
+    // ConfigManager 内部也会再应用一次（幂等），保证两处看到同一份值。
+    easybot_api::config_manager::ConfigManager::apply_runtime_overrides(&mut config);
     let server_config = config.server.clone();
     // 仅在 plugin-system 构建下会可变（注入 plugin_manager）；禁用时无需 mut
     #[allow(unused_mut)]

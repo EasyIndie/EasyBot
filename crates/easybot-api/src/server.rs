@@ -255,7 +255,21 @@ impl Server {
             );
         }
 
-        let listener = tokio::net::TcpListener::bind(&addr).await?;
+        let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| {
+            // 端口占用是最常见的启动失败：裸 `os error 98` 无法指导用户操作。
+            let hint = if e.kind() == std::io::ErrorKind::AddrInUse {
+                format!(
+                    "（端口 {addr} 已被占用：改 gateway.yaml 的 server.port / 设置 EASYBOT_PORT，\
+                     或用 `ss -ltnp | grep {port}` 找到占用进程）",
+                    port = self.config.port
+                )
+            } else if e.kind() == std::io::ErrorKind::PermissionDenied {
+                format!("（无权限绑定 {addr}：1024 以下端口需要特权，或改用非特权端口）")
+            } else {
+                String::new()
+            };
+            std::io::Error::new(e.kind(), format!("无法在 {addr} 监听{hint}: {e}"))
+        })?;
         let router = self.build_router();
 
         info!("API server listening on http://{}", addr);

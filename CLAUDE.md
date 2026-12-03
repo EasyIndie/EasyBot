@@ -49,7 +49,10 @@ Plugins (easybot-plugin-sdk)  进程外适配器插件（独立可执行文件 �
 ### 管理后台前端迭代（改完立刻看，不要等部署）
 
 ```bash
-make ui          # 或 bash scripts/dev-ui.sh —— http://127.0.0.1:8080/admin (密码 devpass)
+make ui          # 或 bash scripts/dev-ui.sh —— 默认 8080，被占用会自动顺延并打印实际端口
+                 # EASYBOT_DEV_PORT=9090 make ui（指定端口）
+                 # EASYBOT_DEV_STRICT_PORT=1 占用即报错
+                 # 开发数据目录在 ~/.cache/easybot-dev-ui（Linux 侧，保证 bots.yaml 能 chmod 600）
 make ui-smoke    # 端到端冒烟：0 bot 建 bot / 下拉数据源 / 热模板生效
 ```
 
