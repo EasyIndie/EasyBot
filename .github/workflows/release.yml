@@ -209,6 +209,19 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --features "default,plugin-system" --all-targets --locked -- -D warnings
 
+      # Windows 平台条件编译此前只在 build-binaries 里暴露（v0.0.48 首发即踩到
+      # bin/src/doctor.rs 中 `#[cfg(not(unix))]` 下的未用变量）→ 提前到最便宜的作业。
+      # 用 gnu target：check 不做链接，但 ring/aws-lc-sys 的 build script 需要 C 编译器，
+      # msvc target 在 Linux 上没有可用的 C 工具链，mingw 可以。
+      - name: Cross-check Windows target (cfg-gated code, -D warnings)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          RUSTFLAGS="-D warnings" cargo check --locked \
+            --target x86_64-pc-windows-gnu \
+            --features "default,plugin-system"
+
       - name: Build
         run: cargo build --workspace --features "default,plugin-system" --locked
 

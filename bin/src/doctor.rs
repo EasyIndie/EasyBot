@@ -334,6 +334,9 @@ fn check_nofile(bot_count: usize) -> Check {
             };
         }
     }
+    // Windows 没有 /proc/self/limits（句柄上限由 CRT/系统管理）
+    #[cfg(not(unix))]
+    let _ = bot_count;
     Check::ok("nofile", "skip")
 }
 
