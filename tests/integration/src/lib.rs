@@ -67,7 +67,12 @@ command: "{bin_name}"
             .expect("failed to write plugin.yaml");
 
         let dest = plugin_dir.join(bin_name);
+        // 显式 copy + sync：WSL/9p 上 `fs::copy` 返回后写句柄可能仍有延迟，
+        // 紧接着 spawn 会偶发 ETXTBSY（见 ipc.rs::spawn_with_text_busy_retry）。
         std::fs::copy(plugin_path, &dest).expect("failed to copy plugin binary");
+        if let Ok(file) = std::fs::File::open(&dest) {
+            let _ = file.sync_all();
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

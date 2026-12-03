@@ -317,12 +317,13 @@ impl IpcPluginAdapter {
         self.reported_health
             .store(HEALTH_UNREPORTED, Ordering::SeqCst);
 
-        let mut child = command.spawn().map_err(|e| {
-            GatewayError::Internal(format!(
-                "failed to spawn plugin '{}': {e}",
-                self.plugin_path.display()
-            ))
-        })?;
+        let mut child =
+            spawn_with_text_busy_retry(&mut command, &self.plugin_path).map_err(|e| {
+                GatewayError::Internal(format!(
+                    "failed to spawn plugin '{}': {e}",
+                    self.plugin_path.display()
+                ))
+            })?;
 
         let stdin = child
             .stdin
@@ -909,6 +910,47 @@ fn apply_memory_limit(command: &mut Command) {
 
 #[cfg(not(unix))]
 fn apply_memory_limit(_command: &mut Command) {}
+
+/// spawn 插件子进程，对 `ETXTBSY` / `Text file busy` 做短暂重试。
+///
+/// 触发场景：插件二进制刚刚被写入（安装时原子 rename、测试里 `fs::copy`、
+/// 或 Docker/WSL 的 9p·overlay 文件系统上的延迟写句柄释放）——内核此时会拒绝执行
+/// （`execve` 返回 `ETXTBSY`）。生产环境里这是“刚装完就启动”的正常竞态，不应归为插件的错。
+fn spawn_with_text_busy_retry(command: &mut Command, plugin_path: &Path) -> std::io::Result<Child> {
+    const MAX_ATTEMPTS: u32 = 5;
+    const DELAY: Duration = Duration::from_millis(100);
+
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(e) if is_text_busy(&e) && attempt < MAX_ATTEMPTS => {
+                tracing::warn!(
+                    "plugin binary busy ({}), retry {}/{MAX_ATTEMPTS}: {}",
+                    plugin_path.display(),
+                    attempt,
+                    e
+                );
+                std::thread::sleep(DELAY);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// 判定是否为「文本文件忙」（跨平台：Unix `ETXTBSY`、Windows `ERROR_SHARING_VIOLATION`）。
+fn is_text_busy(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::ExecutableFileBusy {
+        return true;
+    }
+    // Windows: 32 = ERROR_SHARING_VIOLATION（文件正被另一个进程占用）
+    #[cfg(windows)]
+    if error.raw_os_error() == Some(32) {
+        return true;
+    }
+    error.to_string().contains("Text file busy")
+}
 
 #[cfg(test)]
 mod heartbeat_tests {
