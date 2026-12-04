@@ -13,18 +13,58 @@
 
 ## 1. 推荐方式：`tokenFile`（首选）
 
-```bash
-# 1) 交互录入（不回显、不进 shell 历史）：每个 bot 一个 0600 文件
-bash scripts/setup-test-secrets.sh --id telegram-work --platform telegram
-bash scripts/setup-test-secrets.sh --id telegram-sales --platform telegram
-bash scripts/setup-test-secrets.sh --id feishu-test    --platform feishu
-bash scripts/setup-test-secrets.sh --id qq-test        --platform qq
+> **必须在 WSL 里执行**（不是 Git Bash / PowerShell）：凭据要落在网关进程能读到的
+> `$HOME` 下，且需要真实的 0600 权限；`/mnt/e`（9p）上 chmod 不持久。
+>
+> ```bash
+> wsl            # 从 Windows 进入 WSL
+> cd /mnt/e/dev/EasyBot
+> ```
 
-# 2) 核对权限（输出只有文件名/大小，可安全贴给协作者或 AI）
+### 逐个 bot 录入（回车不回显、不进 shell 历史）
+
+```bash
+bash scripts/setup-test-secrets.sh --id telegram-work  --platform telegram
+#   Telegram bot token（BotFather 给的 123456:AA...）：  ← 粘贴后回车，屏幕不显示
+#   ✓ telegram-work.token（46 B, 0600）
+
+bash scripts/setup-test-secrets.sh --id telegram-sales --platform telegram   # 同平台第二实例
+bash scripts/setup-test-secrets.sh --id discord-test   --platform discord
+bash scripts/setup-test-secrets.sh --id feishu-test    --platform feishu
+#   飞书 app_id（cli_ 开头）：      ← 标识符，会写进 bots.yaml 的 extra.app_id
+#   飞书 app_secret：               ← 密钥，只进 tokenFile
+bash scripts/setup-test-secrets.sh --id qq-test        --platform qq
+#   QQ 机器人 AppID：
+#   QQ AppSecret（client_secret）：
+```
+
+不带 `--id/--platform` 也可以，脚本会先问这两项。任何一项直接回车 = 跳过。
+
+> **id 请用 `<platform>-<后缀>` 命名**（`telegram-work` / `feishu-test`）：
+> `--print-bots-yaml` 靠前缀推断 `platform`，否则生成的模板里 platform 需要手改。
+
+### 批量/脚本化（凭据已在环境变量或密码管理器里时）
+
+```bash
+# 从环境变量导入：值同样不回显、不落 shell 历史
+TELEGRAM_WORK_TOKEN=... bash scripts/setup-test-secrets.sh --from-env telegram-work=TELEGRAM_WORK_TOKEN
+
+# 1Password：让值只存在于子进程环境
+op run --env-file=.env.op -- bash scripts/setup-test-secrets.sh --from-env telegram-work=TELEGRAM_WORK_TOKEN
+```
+
+### 核对与生成配置
+
+```bash
+# 1) 核对权限（输出只有文件名/大小/权限，可安全贴给协作者或 AI）
 bash scripts/setup-test-secrets.sh --verify
 
-# 3) 生成 bots.yaml 模板（不含密钥，只有路径 + app_id 标识符）
+# 2) 生成 bots.yaml 模板（不含任何密钥，只有 tokenFile 路径 + app_id 标识符）
 bash scripts/setup-test-secrets.sh --print-bots-yaml > /tmp/bots.yaml
+install -m 600 /tmp/bots.yaml ~/.easybot-test/bots.yaml
+
+# 3) 体检（校验 tokenFile 权限 / schema / 平台是否注册 / 端口）
+easybot --dir ~/.easybot-test doctor
 ```
 
 默认目录 `~/.easybot-test/secrets/`（0700），文件 0600：

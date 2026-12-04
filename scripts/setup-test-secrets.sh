@@ -60,10 +60,14 @@ write_secret() {
 
 read_secret() {
   local prompt=$1 out
-  # -r: 不解释反斜杠；-s: 不回显；不写入历史（read 不参与历史）
+  # -r: 不解释反斜杠；-s: 不回显（仅终端）；read 不写入 shell 历史
   printf '%s' "$prompt" >&2
-  read -rs out
-  printf '\n' >&2
+  if [ -t 0 ]; then
+    read -rs out
+    printf '\n' >&2
+  else
+    read -r out || true
+  fi
   printf '%s' "$out"
 }
 
@@ -147,22 +151,23 @@ interactive() {
   ensure_dir
   echo "录入 $id（$platform）。直接回车可跳过某一项；输入不会回显、不入 shell 历史。" >&2
 
+  # 先把「要录哪些项」取成数组：若用 `while ... done < <(...)`，循环体内
+  # 的 read 会从那个管道读而不是终端，导致永远读不到输入（v0.0.48 初版 bug）。
   local spec kind label value
-  while IFS=: read -r kind label; do
-    [ -n "${kind:-}" ] || continue
+  local specs=()
+  mapfile -t specs < <(platform_secrets "$platform")
+  for spec in "${specs[@]}"; do
+    [ -n "$spec" ] || continue
+    kind=${spec%%:*}
+    label=${spec#*:}
     value=$(read_secret "  $label：")
     if [ -z "$value" ]; then
       echo "  ↷ 跳过 $kind" >&2
       continue
     fi
-    if [ "$kind" = "token" ]; then
-      write_secret "$SECRETS_DIR/$id.token" "$value"
-      echo "  ✓ $id.token（$(printf '%s' "$value" | wc -c | tr -d ' ') B, 0600）" >&2
-    else
-      write_secret "$SECRETS_DIR/$id.$kind" "$value"
-      echo "  ✓ $id.$kind（$(printf '%s' "$value" | wc -c | tr -d ' ') B, 0600）" >&2
-    fi
-  done < <(platform_secrets "$platform")
+    write_secret "$SECRETS_DIR/$id.$kind" "$value"
+    echo "  ✓ $id.$kind（$(printf '%s' "$value" | wc -c | tr -d ' ') B, 0600）" >&2
+  done
 
   echo "" >&2
   echo "下一步：把下面这段加到 {EASYBOT_HOME}/bots.yaml（或运行 --print-bots-yaml 生成全部）" >&2
