@@ -189,6 +189,19 @@ impl MemberDetailCache {
     }
 }
 
+/// 从 `extra` 取一个**标识符**字段并转成字符串。
+///
+/// `bots.yaml` 里的 `extra.app_id` 经常被写成裸数字（QQ 的 AppID 就是纯数字），
+/// YAML 会把它解析成 number —— 此前 `as_str()` 会判为「未配置」，报错信息还误导
+/// （"需要配置 extra.app_id"，明明配了）。这里同时接受 String 与 Number。
+fn extra_identifier(extra: &serde_json::Value, key: &str) -> Option<String> {
+    match extra.get(key)? {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
 impl QqAdapter {
     pub fn new() -> Self {
         Self {
@@ -875,11 +888,7 @@ impl PlatformAdapter for QqAdapter {
     }
 
     async fn init(&mut self, config: AdapterConfig) -> Result<InitResult, GatewayError> {
-        let has_app_id = config
-            .extra
-            .get("app_id")
-            .and_then(|v| v.as_str())
-            .is_some();
+        let has_app_id = extra_identifier(&config.extra, "app_id").is_some();
         let has_token = config.token.is_some();
 
         if !has_app_id || !has_token {
@@ -902,13 +911,9 @@ impl PlatformAdapter for QqAdapter {
             .config
             .as_ref()
             .ok_or_else(|| GatewayError::ConfigError("Adapter not initialized".to_string()))?;
-        let app_id = config
-            .extra
-            .get("app_id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                GatewayError::ConfigError("Missing 'app_id' in qq config.extra".to_string())
-            })?;
+        let app_id = extra_identifier(&config.extra, "app_id").ok_or_else(|| {
+            GatewayError::ConfigError("Missing 'app_id' in qq config.extra".to_string())
+        })?;
         let client_secret = config.token.as_deref().ok_or_else(|| {
             GatewayError::ConfigError("Missing 'token' (client_secret) for qq".to_string())
         })?;
@@ -1665,6 +1670,23 @@ mod tests {
             ),
         )
         .await;
+    }
+
+    /// 回归：`bots.yaml` 里 `extra.app_id` 写成**裸数字**（QQ AppID 就是纯数字，
+    /// YAML 会解析成 number）时，init 不能判为"未配置"。
+    #[tokio::test]
+    async fn numeric_app_id_in_extra_is_accepted() {
+        let mut adapter = QqAdapter::new();
+        let mut config = easybot_adapter_kit::conformance::sample_config_with_extra(
+            serde_json::json!({"app_id": 102000000_u64}),
+        );
+        config.token = Some("dummy-client-secret".into());
+        let result = adapter.init(config).await.expect("init should not error");
+        assert!(
+            result.ok,
+            "numeric app_id must be accepted: {:?}",
+            result.error
+        );
     }
 
     #[test]

@@ -131,7 +131,8 @@ print_bots_yaml() {
     appid="$SECRETS_DIR/$base.app_id"
     if [ -f "$appid" ]; then
       echo "    extra:"
-      echo "      app_id: $(cat "$appid")"
+      # 必须加引号：QQ 的 AppID 是纯数字，裸写会被 YAML 解析成 number
+      echo "      app_id: \"$(cat "$appid")\" "
     fi
   done
 }

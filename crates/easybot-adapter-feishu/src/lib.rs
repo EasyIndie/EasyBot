@@ -214,6 +214,18 @@ pub struct FeishuAdapter {
     user_name_cache: Mutex<BoundedCache<String, Option<String>>>,
 }
 
+/// 从 `extra` 取一个**标识符**字段并转成字符串。
+///
+/// `bots.yaml` 里的 `extra.app_id` 经常被写成裸数字（QQ 的 AppID 就是纯数字），
+/// YAML 会把它解析成 number —— 只认 `as_str()` 会误判为「未配置」。
+fn extra_identifier(extra: &serde_json::Value, key: &str) -> Option<String> {
+    match extra.get(key)? {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
 impl FeishuAdapter {
     pub fn new() -> Self {
         Self {
@@ -475,7 +487,7 @@ impl PlatformAdapter for FeishuAdapter {
 
     async fn init(&mut self, config: AdapterConfig) -> Result<InitResult, GatewayError> {
         let extra = &config.extra;
-        let app_id = extra.get("app_id").and_then(|v| v.as_str());
+        let app_id = extra_identifier(extra, "app_id");
         let app_secret = config.token.as_deref();
 
         if app_id.is_none() || app_secret.is_none() {
@@ -499,20 +511,16 @@ impl PlatformAdapter for FeishuAdapter {
         let config = self.config.as_ref().ok_or_else(|| {
             GatewayError::Internal("connect() called before init() — config not set".into())
         })?;
-        let app_id = config
-            .extra
-            .get("app_id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                GatewayError::ConfigError("Missing 'app_id' in feishu config.extra".to_string())
-            })?;
+        let app_id = extra_identifier(&config.extra, "app_id").ok_or_else(|| {
+            GatewayError::ConfigError("Missing 'app_id' in feishu config.extra".to_string())
+        })?;
         let app_secret = config.token.as_deref().ok_or_else(|| {
             GatewayError::ConfigError("Missing 'token' (app_secret) for feishu".to_string())
         })?;
         let base_url = self.api_base_url();
 
         let client = self.client().clone();
-        let app_id_owned = app_id.to_string();
+        let app_id_owned = app_id.clone();
         let app_secret_owned = app_secret.to_string();
         let base_url_owned = base_url.to_string();
         let fetch: TokenFetcher = Box::new(move || {
@@ -1028,8 +1036,8 @@ impl FeishuAdapter {
                 return;
             }
         };
-        let app_id_owned = match config.extra.get("app_id").and_then(|v| v.as_str()) {
-            Some(id) => id.to_string(),
+        let app_id_owned = match extra_identifier(&config.extra, "app_id") {
+            Some(id) => id,
             None => {
                 tracing::error!("飞书 cancel_and_respawn_ws: app_id not in config");
                 return;
@@ -1579,6 +1587,23 @@ mod tests {
             ),
         )
         .await;
+    }
+
+    /// 回归：`extra.app_id` 为数字时也应被接受（同 QQ；避免 YAML 标量类型差异导致
+    /// "需要配置 extra.app_id" 的误导报错）。
+    #[tokio::test]
+    async fn numeric_app_id_in_extra_is_accepted() {
+        let mut adapter = FeishuAdapter::new();
+        let mut config = easybot_adapter_kit::conformance::sample_config_with_extra(
+            serde_json::json!({"app_id": 102000000_u64}),
+        );
+        config.token = Some("dummy-app-secret".into());
+        let result = adapter.init(config).await.expect("init should not error");
+        assert!(
+            result.ok,
+            "numeric app_id must be accepted: {:?}",
+            result.error
+        );
     }
 
     #[test]
