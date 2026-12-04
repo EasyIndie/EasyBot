@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+### Fixed
+
+- **公域 QQ 机器人无法连接（invalid session 死循环 + 被自身限流）**：QQ 对
+  `GET /gateway/bot` 有频率限制（超限返回 `100017 接口调用超过频率限制`），
+  而旧实现每次重连都重新获取 URL；一旦进入 `op 9 invalid session` 循环，
+  就会在几秒内把自己限流锁死，公域机器人永远到不了 READY。
+  现在：
+  - 缓存 Gateway URL（仅首次/鉴权失败/刷新 token 后重新获取）；
+  - `invalid session` 按指数退避重连（此前是立即重连），并在 READY 时才重置退避
+    （此前在 WS 连上 HELLO 时就重置，退避永远回到 2s）;
+  - **从未 READY 就 invalid session 时自动翻转频道 intent 位重试一次**
+    （公域机器人需 `PUBLIC_GUILD_MESSAGES | GROUP_AND_C2C_EVENT`，私域 intent
+    会被直接判 invalid session，而不是 close 4013/4014）；
+  - Gateway 日志加 `bot_id` 前缀（多实例下才能区分是哪个 bot 在重连）。
+  实测：2 个 QQ 实例（公域 + 私域）均稳定 READY，180 秒内 0 ERROR / 0 断连。
+
 ### Added
 
 - **安全地用真实凭据做本机多平台多 bot 测试**（`docs/other/local-multi-bot-testing.md`）：

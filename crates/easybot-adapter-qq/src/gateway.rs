@@ -49,6 +49,12 @@ impl crate::QqAdapter {
         let mut reconnect_attempts: u32 = 0;
         let mut seq: u64 = 0;
         let mut session_id: Option<String> = None;
+        // QQ 对 `GET /gateway/bot` 有严格频率限制（超限返回 100017
+        // 「接口调用超过频率限制」）。旧实现每次重连都重新获取 URL，
+        // 一旦进入 `invalid session` 循环就会把自己限流锁死。这里缓存 URL，
+        // 仅在首次连接 / 鉴权失败 / 连续连接失败时才重新获取。
+        let mut cached_gw_url: Option<String> = None;
+        let mut failed_connects: u32 = 0;
         // 默认订阅保守集（群/C2C + 私域频道消息）；公域机器人可通过
         // config.extra["intents"] 覆盖为 PUBLIC_GUILD_MESSAGES | GROUP_AND_C2C_EVENT。
         //
@@ -62,78 +68,86 @@ impl crate::QqAdapter {
             if token_store.needs_refresh()
                 && let Err(e) = token_store.refresh().await
             {
-                tracing::warn!("QQ token refresh failed: {}, retry 30s", e);
+                tracing::warn!("QQ[{}] token refresh failed: {}, retry 30s", bot_id, e);
                 heartbeat.beat(); // 告知健康监测器"后台任务仍在运行并重试中"
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 continue;
             }
 
-            // 获取 Gateway URL
-            let gw_url = match Self::fetch_gateway_url(&token_store, &base_url).await {
-                FetchGatewayResult::Success(url) => url,
-                FetchGatewayResult::Transient => {
-                    reconnect_attempts += 1;
-                    let delay = easybot_core::util::backoff_with_jitter(reconnect_attempts);
-                    tracing::warn!(
-                        "QQ Gateway: failed to get gateway URL (attempt {}), retry in {:?}",
-                        reconnect_attempts,
-                        delay
-                    );
-                    heartbeat.beat(); // 告知健康监测器"后台任务仍在运行并重试中"
-                    tokio::time::sleep(delay).await;
-                    continue;
-                }
-                FetchGatewayResult::AuthError(body) => {
-                    // Token 被 QQ 拒绝（可能是提前过期或凭据无效）。
-                    // 先主动刷新一次 token（即使本地 TTL 还没到），再重试。
-                    tracing::warn!(
-                        "QQ Gateway: auth error (11244), attempting token refresh and retry... \
-                         Body: {}",
-                        body,
-                    );
-                    if let Err(e) = token_store.refresh().await {
-                        tracing::error!(
-                            "QQ Gateway: token refresh also failed after auth error: {}. \
-                             Credentials may be invalid. Stopping gateway loop.",
-                            e,
-                        );
-                        return;
+            // 获取 Gateway URL（有缓存则复用，避免触发 QQ 的频率限制）
+            // 获取 Gateway URL（有缓存则复用：QQ 对 /gateway/bot 有严格频率限制，
+            // 每次重连都取会把自己在 invalid-session 循环里限流锁死）
+            let gw_url = match cached_gw_url.clone() {
+                Some(url) => url,
+                None => match Self::fetch_gateway_url(&token_store, &base_url).await {
+                    FetchGatewayResult::Success(url) => {
+                        cached_gw_url = Some(url.clone());
+                        url
                     }
-                    tracing::info!(
-                        "QQ token refreshed after auth error, retrying gateway URL fetch"
-                    );
-                    // 刷新后重试获取 gateway URL
-                    match Self::fetch_gateway_url(&token_store, &base_url).await {
-                        FetchGatewayResult::Success(url) => url,
-                        FetchGatewayResult::Transient => {
-                            reconnect_attempts += 1;
-                            let delay = easybot_core::util::backoff_with_jitter(reconnect_attempts);
-                            tracing::warn!(
-                                "QQ Gateway: failed to get gateway URL after token refresh \
-                                 (attempt {}), retry in {:?}",
-                                reconnect_attempts,
-                                delay
-                            );
-                            tokio::time::sleep(delay).await;
-                            continue;
-                        }
-                        FetchGatewayResult::AuthError(body2) => {
+                    FetchGatewayResult::Transient => {
+                        reconnect_attempts = reconnect_attempts.saturating_add(1);
+                        let delay = easybot_core::util::backoff_with_jitter(reconnect_attempts);
+                        tracing::warn!(
+                            "QQ Gateway: failed to get gateway URL (attempt {}), retry in {:?}",
+                            reconnect_attempts,
+                            delay
+                        );
+                        heartbeat.beat(); // 告知健康监测器"后台任务仍在运行并重试中"
+                        tokio::time::sleep(delay).await;
+                        continue;
+                    }
+                    FetchGatewayResult::AuthError(body) => {
+                        // Token 被 QQ 拒绝（可能提前过期或凭据无效）：先主动刷新再重试一次。
+                        tracing::warn!(
+                            "QQ Gateway: auth error, attempting token refresh and retry... Body: {}",
+                            body,
+                        );
+                        if let Err(e) = token_store.refresh().await {
                             tracing::error!(
-                                "QQ Gateway: auth error persists after token refresh — \
-                                 credentials (app_id / client_secret) may be invalid. \
-                                 Body: {}. Stopping gateway loop.",
-                                body2,
+                                "QQ Gateway: token refresh also failed after auth error: {}. \
+                                 Credentials may be invalid. Stopping gateway loop.",
+                                e,
                             );
                             return;
                         }
+                        // 旧 URL 与旧 token 绑定，刷新后必须重新获取
+                        cached_gw_url = None;
+                        match Self::fetch_gateway_url(&token_store, &base_url).await {
+                            FetchGatewayResult::Success(url) => {
+                                cached_gw_url = Some(url.clone());
+                                url
+                            }
+                            FetchGatewayResult::Transient => {
+                                reconnect_attempts = reconnect_attempts.saturating_add(1);
+                                let delay =
+                                    easybot_core::util::backoff_with_jitter(reconnect_attempts);
+                                tracing::warn!(
+                                    "QQ Gateway: failed to get gateway URL after token refresh \
+                                     (attempt {}), retry in {:?}",
+                                    reconnect_attempts,
+                                    delay
+                                );
+                                tokio::time::sleep(delay).await;
+                                continue;
+                            }
+                            FetchGatewayResult::AuthError(body2) => {
+                                tracing::error!(
+                                    "QQ Gateway: auth error persists after token refresh — \
+                                     credentials (app_id / client_secret) may be invalid. \
+                                     Body: {}. Stopping gateway loop.",
+                                    body2,
+                                );
+                                return;
+                            }
+                        }
                     }
-                }
+                },
             };
 
-            tracing::info!("QQ Gateway: connecting to {}", gw_url);
+            tracing::info!("QQ[{}] Gateway: connecting to {}", bot_id, gw_url);
 
             let ws_stream = match tokio::select! {
-                _ = cancel_rx.recv() => { tracing::info!("QQ cancelled"); return; }
+                _ = cancel_rx.recv() => { tracing::info!("QQ[{}] cancelled", bot_id); return; }
                 r = Self::connect_gateway(&gw_url) => r,
             } {
                 Ok(ws) => ws,
@@ -179,14 +193,13 @@ impl crate::QqAdapter {
 
             let hb_interval =
                 Duration::from_millis((hello.heartbeat_interval as f64 * 0.75) as u64);
-            reconnect_attempts = 0;
-            tracing::info!("QQ Gateway connected");
+            tracing::info!("QQ[{}] Gateway connected", bot_id);
 
             // 尝试 RESUME（如果有之前的 session_id）或完整 Identify
             let token_str = match token_store.get().await {
                 Ok(t) => t,
                 Err(e) => {
-                    tracing::error!("QQ failed to get token: {}", e);
+                    tracing::error!("QQ[{}] failed to get token: {}", bot_id, e);
                     continue;
                 }
             };
@@ -259,14 +272,14 @@ impl crate::QqAdapter {
                     _ = hb_timer.tick() => {
                         let hb = serde_json::json!({"op": 1, "d": seq});
                         if write.send(Message::Text(hb.to_string().into())).await.is_err() {
-                            tracing::warn!("QQ heartbeat failed");
+                            tracing::warn!("QQ[{}] heartbeat failed", bot_id);
                             break;
                         }
                     }
                     // 定时刷新 token
                     _ = token_refresh_timer.tick() => {
                         if let Err(e) = token_store.refresh().await {
-                            tracing::warn!("QQ token refresh failed: {}", e);
+                            tracing::warn!("QQ[{}] token refresh failed: {}", bot_id, e);
                         }
                     }
                     // 接收消息
@@ -295,13 +308,16 @@ impl crate::QqAdapter {
                                                 {
                                                     session_id = Some(ready.session_id.clone());
                                                 }
-                                                tracing::info!("QQ Gateway ready");
+                                                // 会话真正建立 → 重置退避与失败计数
+                                                reconnect_attempts = 0;
+                                                failed_connects = 0;
+                                                tracing::info!("QQ[{}] Gateway ready", bot_id);
                                                 continue;
                                             }
                                         if payload.t.as_deref() == Some("RESUMED") {
                                             resumed = true;
                                             identified = true;
-                                            tracing::info!("QQ Gateway resumed");
+                                            tracing::info!("QQ[{}] Gateway resumed", bot_id);
                                             continue;
                                         }
                                         if let Some(ref et) = payload.t {
@@ -314,10 +330,44 @@ impl crate::QqAdapter {
                                             tracing::debug!("QQ dispatch with no t field");
                                         }
                                     }
-                                    7 => { tracing::info!("QQ reconnect requested"); break; }
+                                    7 => { tracing::info!("QQ[{}] reconnect requested", bot_id); break; }
                                     9 => {
-                                        tracing::error!("QQ invalid session, clearing for full re-identify");
+                                        // invalid session：QQ 要求重新 identify。
+                                        //
+                                        // 两个不同成因，处理方式不同：
+                                        // a) **从未 READY 就 invalid** → 多半是 intent 集与机器人
+                                        //    类型不符（公域机器人用私域 GUILD_MESSAGES 会被直接判
+                                        //    invalid session，而不是 close 4013/4014）。此时自动
+                                        //    翻转频道 intent 位重试一次（与 close 分支同一策略）。
+                                        // b) 已建立过会话后被踢 → 立即重连只会触发
+                                        //    /gateway/bot 频率限制（100017），按退避等待并复用缓存 URL。
                                         session_id = None;
+                                        if !identified && intent_auto_switch {
+                                            active_intents = flip_guild_intent(active_intents);
+                                            intent_auto_switch = false;
+                                            tracing::warn!(
+                                                "QQ[{}] invalid session before READY — retrying \
+                                                 with guild intent {:#010x}",
+                                                bot_id,
+                                                active_intents,
+                                            );
+                                            break;
+                                        }
+                                        reconnect_attempts = reconnect_attempts.saturating_add(1);
+                                        failed_connects = failed_connects.saturating_add(1);
+                                        let delay = easybot_core::util::backoff_with_jitter(
+                                            reconnect_attempts,
+                                        );
+                                        tracing::warn!(
+                                            "QQ[{}] invalid session — re-identify in {:?} \
+                                             (attempt {}, url cached: {})",
+                                            bot_id,
+                                            delay,
+                                            reconnect_attempts,
+                                            cached_gw_url.is_some(),
+                                        );
+                                        heartbeat.beat(); // 后台任务仍在运行（liveness）
+                                        tokio::time::sleep(delay).await;
                                         break;
                                     }
                                     11 => {
