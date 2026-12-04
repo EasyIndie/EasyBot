@@ -8125,6 +8125,13 @@ expression: "ApiDoc::openapi()"
             ]
           },
           "extra": {},
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只用于「显式拒绝改名」：bot_id 创建后不可修改（会话 key / target 前缀 /\n授权粒度都基于它）。传了且与原值不同 → 400；传了相同的值则忽略。"
+          },
           "platform": {
             "type": [
               "string",

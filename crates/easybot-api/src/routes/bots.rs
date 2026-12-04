@@ -135,6 +135,9 @@ impl CreateBotRequest {
 /// 更新 bot 请求（未提供的字段保持不变）
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateBotRequest {
+    /// 只用于「显式拒绝改名」：bot_id 创建后不可修改（会话 key / target 前缀 /
+    /// 授权粒度都基于它）。传了且与原值不同 → 400；传了相同的值则忽略。
+    pub id: Option<String>,
     pub platform: Option<String>,
     pub enabled: Option<bool>,
     /// 新的主凭据；不传 = 保持原值
@@ -281,6 +284,15 @@ pub async fn update_bot(
     Path(id): Path<String>,
     Json(req): Json<UpdateBotRequest>,
 ) -> Result<Json<BotItem>, ApiError> {
+    // bot_id 不可变：显式报错，而不是让客户端以为改成功了
+    if let Some(requested) = req.id.as_deref()
+        && !requested.eq_ignore_ascii_case(&id)
+    {
+        return Err(ApiError(GatewayError::InvalidRequest(format!(
+            "bot id is immutable ('{id}'): delete and recreate the bot instead \
+             (session keys and target prefixes are derived from it)"
+        ))));
+    }
     let updated = state
         .bot_admin
         .update(&id, req.into_patch())

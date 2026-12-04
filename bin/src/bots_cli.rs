@@ -26,7 +26,7 @@ pub enum BotsCmd {
     },
     /// 新建 bot（离线写 bots.yaml；--hot 走管理 API 立即生效）
     Add {
-        /// 路由身份（`[A-Za-z0-9_-]{1,32}`，全局唯一）
+        /// 路由身份（小写 `[a-z0-9_-]{1,32}`，全局唯一、创建后不可修改）
         #[arg(long)]
         id: String,
         /// transport 类型（telegram/discord/feishu/qq/wechat/插件名）

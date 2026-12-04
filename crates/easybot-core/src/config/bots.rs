@@ -322,17 +322,32 @@ impl BotsFile {
             ));
         }
 
-        let mut seen_ids: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        // 唯一性按**大小写不敏感**判定：避免 `Telegram` / `telegram` 两个实例
+        // 在会话 key、target 前缀、授权粒度上造成难以排查的混淆。
+        let mut seen_ids: std::collections::HashMap<String, &str> =
+            std::collections::HashMap::new();
         let mut seen_credentials: std::collections::HashMap<(&str, &str), &str> =
             std::collections::HashMap::new();
 
         for bot in &self.bots {
-            if let Some(previous) = seen_ids.insert(bot.id.as_str(), 1) {
-                let _ = previous;
-                errors.push(format!("duplicate bot id '{}'", bot.id));
+            let canonical = bot.id.to_ascii_lowercase();
+            if let Some(previous) = seen_ids.insert(canonical, bot.id.as_str()) {
+                errors.push(format!(
+                    "duplicate bot id '{}' (already used as '{}': ids are case-insensitive)",
+                    bot.id, previous
+                ));
             }
             if let Err(message) = validate_identifier("id", &bot.id, MAX_BOT_ID_LEN) {
                 errors.push(message);
+            }
+            // 小写强制：bot_id 参与会话 key / target 前缀 / 指标 label / 授权粒度，
+            // 大小写混用会让人以为「同一个 bot」却路由到不同实例。
+            if bot.id.chars().any(|c| c.is_ascii_uppercase()) {
+                errors.push(format!(
+                    "bot id '{}' must be lowercase (only [a-z0-9_-]); \
+                     it is used as session key prefix and target prefix",
+                    bot.id
+                ));
             }
             if let Err(message) = validate_identifier("platform", &bot.platform, MAX_BOT_ID_LEN) {
                 errors.push(message);
@@ -669,6 +684,37 @@ mod tests {
         let long_id = "a".repeat(MAX_BOT_ID_LEN + 1);
         let file = BotsFile::new(vec![bot(&long_id, "telegram", None)]);
         assert!(file.validate().unwrap_err().to_string().contains("exceeds"));
+    }
+
+    #[test]
+    fn rejects_uppercase_ids() {
+        let yaml = r#"
+version: 1
+bots:
+  - id: Telegram-Work
+    platform: telegram
+    token: abc
+"#;
+        let file: BotsFile = serde_yaml::from_str(yaml).unwrap();
+        let error = file.validate().unwrap_err().to_string();
+        assert!(error.contains("must be lowercase"), "got {error}");
+    }
+
+    #[test]
+    fn duplicate_ids_are_case_insensitive() {
+        let yaml = r#"
+version: 1
+bots:
+  - id: telegram
+    platform: telegram
+    token: aaa
+  - id: TELEGRAM
+    platform: telegram
+    token: bbb
+"#;
+        let file: BotsFile = serde_yaml::from_str(yaml).unwrap();
+        let error = file.validate().unwrap_err().to_string();
+        assert!(error.contains("case-insensitive"), "got {error}");
     }
 
     #[test]

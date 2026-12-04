@@ -1113,6 +1113,16 @@ async fn bot_admin_create_list_update_delete() {
         crate::adapter::BotAdminError::Conflict(_)
     ));
 
+    // 大写 id 与已存在的小写 id 视为冲突（大小写不敏感）
+    let conflict = admin
+        .create(bot_config("MOCK-A", "test-mock", false))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(conflict, crate::adapter::BotAdminError::Conflict(_)),
+        "uppercase duplicate must be rejected"
+    );
+
     // 更新：改名不可，但改 enabled/token 可
     let updated = admin
         .update(

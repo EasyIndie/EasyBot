@@ -155,7 +155,7 @@ Config supports `${VAR_NAME}` substitution; `.local.yaml` merges on top. Env pri
 
 **运维 CLI**：`easybot doctor [--json]`（离线体检）、`easybot status --api-key …`（运行态）、`easybot bots add|set|rm|list|import|path`（离线管 `bots.yaml`，`--hot` 走 API 热生效）、`easybot api-key create`（离线建 key，明文只打印一次）。容器内可 `docker exec <ctr> easybot bots add …`（对文件生效，重启或 `--hot` 生效）。
 
-**Bot 定义（RFC-0002）**：bot 的唯一真值是 `bots.yaml`（`platform` = transport 类型，`bot_id` = 路由身份，默认 bot 的 `bot_id == platform`）。**没有**运行期凭据环境变量自动检测；首启缺少 `bots.yaml` 时会根据已设凭据做**一次性** bootstrap（`EASYBOT_BOOTSTRAP_BOTS=0` 关）；`gateway.yaml` 出现 `adapters:` 会**拒绝启动**。升级迁移：`easybot bots import`。日常增删改走 Admin「Bots」页 / `POST /api/v1/bots`（热生效）。凭据可用 `${VAR}` 或 `tokenFile:`（Docker secrets，0600）。
+**Bot 定义（RFC-0002）**：bot 的唯一真值是 `bots.yaml`（`platform` = transport 类型，`bot_id` = 路由身份，默认 bot 的 `bot_id == platform`）。**没有**运行期凭据环境变量自动检测；首启缺少 `bots.yaml` 时会根据已设凭据做**一次性** bootstrap（`EASYBOT_BOOTSTRAP_BOTS=0` 关）；`gateway.yaml` 出现 `adapters:` 会**拒绝启动**。升级迁移：`easybot bots import`。日常增删改走 Admin「Bots」页 / `POST /api/v1/bots`（热生效）。**`bot_id` 必须小写 `[a-z0-9_-]{1,32}`、大小写不敏感查重、创建后不可修改**（会话 key / target 前缀 / 授权粒度都派生自它；`PATCH` 带 `id` 会 400）。凭据可用 `${VAR}` 或 `tokenFile:`（Docker secrets，0600）。
 
 ### Adapter Lifecycle
 

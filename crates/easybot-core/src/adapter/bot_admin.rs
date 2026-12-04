@@ -186,10 +186,15 @@ impl BotAdmin {
         let _guard = self.lock.lock().await;
         let mut model = self.load_model().await?;
 
-        if model.get(&bot.id).is_some() {
+        // 大小写不敏感查重：`Telegram` 与 `telegram` 视为同一个 id（见 BotsFile::validate）
+        if let Some(existing) = model
+            .bots
+            .iter()
+            .find(|b| b.id.eq_ignore_ascii_case(&bot.id))
+        {
             return Err(BotAdminError::Conflict(format!(
-                "bot '{}' already exists",
-                bot.id
+                "bot '{}' already exists as '{}' (ids are case-insensitive)",
+                bot.id, existing.id
             )));
         }
         if !self.manager.registry().has_platform(&bot.platform).await {
