@@ -9,6 +9,7 @@
 #   bash scripts/setup-test-secrets.sh                 # 交互：逐个录入
 #   bash scripts/setup-test-secrets.sh --id tg-work --platform telegram
 #   bash scripts/setup-test-secrets.sh --from-env tg-work=TELEGRAM_WORK_TOKEN
+#   bash scripts/setup-test-secrets.sh --dir <path>    # 指定凭据目录（默认 ~/.easybot-test/secrets）
 #   bash scripts/setup-test-secrets.sh --verify        # 只检查权限/完整性（可安全贴输出）
 #   bash scripts/setup-test-secrets.sh --print-bots-yaml   # 打印 bots.yaml 模板（不含密钥）
 #
@@ -27,6 +28,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --verify) MODE=verify ;;
     --print-bots-yaml) MODE=print ;;
+    --dir) SECRETS_DIR=${2:?}; shift ;;
     --id) ARG_ID=${2:?}; shift ;;
     --platform) ARG_PLATFORM=${2:?}; shift ;;
     --from-env) FROM_ENV=${2:?}; shift ;;

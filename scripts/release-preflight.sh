@@ -59,6 +59,8 @@ bash -n scripts/check-dependency-duplicates.sh
 bash -n scripts/generate-version-manifest.sh scripts/test-version-manifest.sh
 bash -n scripts/dev-ui.sh scripts/test-admin-ui.sh
 bash -n scripts/check-secrets.sh scripts/setup-test-secrets.sh scripts/test-tokenfile-secrets.sh
+bash -n scripts/testenv.sh
+python3 -m py_compile scripts/testenv/*.py
 bash scripts/test-backup.sh >/dev/null
 bash scripts/test-release-assets.sh >/dev/null
 bash scripts/test-commercial-launch-gate.sh >/dev/null

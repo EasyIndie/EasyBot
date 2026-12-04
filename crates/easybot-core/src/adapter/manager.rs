@@ -250,7 +250,8 @@ impl AdapterManager {
         // 初始化（同步、快速）
         let init_result = adapter.init(config.clone()).await?;
         if !init_result.ok {
-            let error_msg = init_result.error.clone().unwrap_or_default();
+            let error_msg =
+                crate::util::redact_secrets(&init_result.error.clone().unwrap_or_default());
             self.publish_adapter_error(&bot_key, &error_msg).await;
             // 更新状态为 Failed，使前端 /api/v1/adapters 能第一时间看到失败
             {
@@ -391,13 +392,13 @@ impl AdapterManager {
                     info!("Adapter '{}' connected", pname);
                 }
                 _ => {
-                    let error_msg = match &connect_result {
+                    let error_msg = crate::util::redact_secrets(&match &connect_result {
                         Ok(cr) => cr
                             .error
                             .clone()
                             .unwrap_or_else(|| "Unknown error".to_string()),
                         Err(e) => e.to_string(),
-                    };
+                    });
 
                     // 记录失败分类（先写 kind 再写 status，保证 reconnect_adapter 能读到）：
                     // - Ok(cr)：适配器显式标记（Transient/Permanent）或 None（回退启发式）。
@@ -1371,6 +1372,8 @@ impl AdapterManager {
     /// and uptime from the existing cache entry.  If no entry exists, a
     /// new one is created with default (zero) counters.
     async fn set_status_failed(&self, platform: &str, error_msg: &str) {
+        let error_msg = crate::util::redact_secrets(error_msg);
+        let error_msg = error_msg.as_str();
         let mut statuses = self.statuses.write().await;
         if let Some(status) = statuses.get_mut(platform) {
             // In-place mutation preserves messages_in, messages_out,
@@ -1451,6 +1454,10 @@ impl AdapterManager {
     }
 
     async fn publish_adapter_error(&self, bot_id: &str, error: &str) {
+        // SECURITY: 适配器错误里可能带完整 URL（Telegram 的 bot token 在路径里），
+        // 统一脱敏后再进日志 / 事件 / 状态缓存。
+        let error = crate::util::redact_secrets(error);
+        let error = error.as_str();
         error!("Adapter '{}' error: {}", bot_id, error);
         let (platform_ty, bot_id_v) = self.identity_fields(bot_id).await;
         self.publish_event(

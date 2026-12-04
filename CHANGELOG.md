@@ -1,6 +1,25 @@
 ## [Unreleased]
 
+### Added
+
+- **测试环境凭据配置与验收 SOP（`bash scripts/testenv.sh`）**：把「配凭据 → 起测试实例 →
+  多平台多 bot 隔离验收 → 泄漏自检」收敛成 3 条命令，便于每次迭代快速复跑：
+  - `secrets`（录入，不回显）/ `init`（生成 gateway.yaml+bots.yaml）/
+    `check` / `start` / `stop` / `status` / `verify` / `clean`
+  - `init` 做**凭据占用检测**：被本机其它实例（如生产容器）持有的凭据自动写成
+    `enabled: false`，避免与生产抢同一 bot 会话；`check` 会指出占用者
+  - `verify` 串起状态表 + 隔离矩阵（多实例/授权/metrics/生命周期）+ 泄漏审计，失败退出码非 0
+  - 文档：`docs/other/test-env-sop.md`；`make testenv` / `testenv-verify` / `testenv-stop`
+  - 脚本内置脱敏，所有输出（含 `--verify`）只含文件名/权限/状态，可直接分享
+
 ### Fixed
+
+- **凭据经错误日志泄漏（SECURITY）**：`reqwest` 的错误文本带完整 URL，Telegram 的 bot token
+  就在路径里（`https://api.telegram.org/bot<token>/getMe`），因此网络抖动时 token 会进入
+  `server.log`、`/api/v1/logs` 环形缓冲、`AdapterStatus.last_error` 与 `/adapters` 响应。
+  新增 `easybot_core::util::redact_secrets()`（Telegram/Discord token、`QQBot`/`Bearer` 头、
+  `token=`/`access_token=`/`secret=` 字段），并在适配器错误进入日志/事件/状态前统一脱敏；
+  `testenv verify` 的泄漏审计会把这条当失败处理（本次即由它发现）。
 
 - **公域 QQ 机器人无法连接（invalid session 死循环 + 被自身限流）**：QQ 对
   `GET /gateway/bot` 有频率限制（超限返回 `100017 接口调用超过频率限制`），

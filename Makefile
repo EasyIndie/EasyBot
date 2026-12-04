@@ -76,6 +76,15 @@ ui:  ## 管理后台开发服务器（EASYBOT_DEV_ASSETS=1：改 JS/CSS 刷新�
 ui-smoke:  ## 管理后台端到端冒烟（0 bot 建 bot、下拉数据源、热模板）
 	bash scripts/test-admin-ui.sh
 
+testenv:  ## 测试环境一步到位：凭据权限 + 占用 + doctor（见 docs/other/test-env-sop.md）
+	bash scripts/testenv.sh check
+
+testenv-verify:  ## 起测试实例并跑隔离矩阵 + 泄漏审计
+	bash scripts/testenv.sh verify
+
+testenv-stop:  ## 停止测试实例（恢复生产容器前必须先执行）
+	bash scripts/testenv.sh stop
+
 disk:  ## 显示可回收空间与安全清理选项（不删除）
 	bash scripts/dev-disk.sh
 

@@ -244,6 +244,7 @@ init(config) → connect() → send()/... → disconnect()
 | 已完成的过程文档进归档，不进 `docs/other/` 根 | `docs/other/archive/`（含 `README.md` 索引）；移动时 `rg 'docs/other/<name>'` 更新引用路径，并给文件加 `> 归档：` 提示头 |
 | 死代码靠 `-D warnings` 拦截，不要用 `#[allow(dead_code)]` 掩盖 | `#[allow]` 只用于：平台条件编译（`cfg_attr`）、宏展开误报（附注释说明原因）、测试专用项（`#[cfg(test)]`） |
 | **真实凭据只走仓库外 0600 文件**（`tokenFile`） | `bash scripts/setup-test-secrets.sh`；推送/发版前的 `scripts/check-secrets.sh` 会拒绝任何 token 形态的提交；详见 `docs/other/local-multi-bot-testing.md` |
+| 测试凭据 + 多 bot 验收有 SOP | `bash scripts/testenv.sh secrets/init/verify`（详见 `docs/other/test-env-sop.md`）；会做占用检测、隔离矩阵与泄漏审计 |
 
 ### 不可退让的设计约束
 
