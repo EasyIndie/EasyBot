@@ -19,6 +19,16 @@ Thumbs.db
 
 # EasyBot
 gateway.local.yaml
+# Bot 定义（含凭据引用；真实文件在 {EASYBOT_HOME}/bots.yaml，仓库内一份都不该有）
+bots.yaml
+bots.local.yaml
+# 测试凭据目录（scripts/setup-test-secrets.sh 默认写到仓库外，这里兜底）
+**/secrets/
+.easybot-test/
+*.token
+*.secret
+*.pem
+*.key
 .env
 /data/
 /logs/

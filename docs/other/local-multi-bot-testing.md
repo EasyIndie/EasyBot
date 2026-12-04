@@ -1,0 +1,153 @@
+# 用真实凭据做本机多平台多 bot 测试（凭据不落地仓库、不进聊天）
+
+> 目标：把真实机器人凭据交给**本机网关进程**做联调，同时保证
+> ① 密钥不进 git / 不进聊天记录 / 不进 shell 历史；② 能覆盖多平台、同平台多实例；
+> ③ 测试结束可一键核对「没有泄漏」。
+
+## 0. 三条铁律
+
+1. **不要**把 token 粘贴到聊天、issue、PR、commit message、截图里。
+   已经贴过的 → 立刻在平台上 revoke 并重新签发。
+2. 密钥只存在于**仓库之外**的 0600 文件（见下），仓库里只出现**路径引用**。
+3. 测试用**专用 bot**（新建的 token），不要用生产 bot；权限与可见范围按测试需要最小化。
+
+## 1. 推荐方式：`tokenFile`（首选）
+
+```bash
+# 1) 交互录入（不回显、不进 shell 历史）：每个 bot 一个 0600 文件
+bash scripts/setup-test-secrets.sh --id telegram-work --platform telegram
+bash scripts/setup-test-secrets.sh --id telegram-sales --platform telegram
+bash scripts/setup-test-secrets.sh --id feishu-test    --platform feishu
+bash scripts/setup-test-secrets.sh --id qq-test        --platform qq
+
+# 2) 核对权限（输出只有文件名/大小，可安全贴给协作者或 AI）
+bash scripts/setup-test-secrets.sh --verify
+
+# 3) 生成 bots.yaml 模板（不含密钥，只有路径 + app_id 标识符）
+bash scripts/setup-test-secrets.sh --print-bots-yaml > /tmp/bots.yaml
+```
+
+默认目录 `~/.easybot-test/secrets/`（0700），文件 0600：
+
+```
+~/.easybot-test/secrets/
+├── telegram-work.token     # BotFather token
+├── telegram-sales.token
+├── feishu-test.app_id      # 标识符（非密钥）
+├── feishu-test.token       # app_secret
+├── qq-test.app_id
+└── qq-test.token           # AppSecret / client_secret
+```
+
+`bots.yaml` 只写引用：
+
+```yaml
+version: 1
+bots:
+  - id: telegram-work
+    platform: telegram
+    enabled: true
+    tokenFile: /home/me/.easybot-test/secrets/telegram-work.token
+    dataDir: bots/telegram-work
+
+  - id: telegram-sales            # 同平台第二个实例（必须各自独立 token）
+    platform: telegram
+    tokenFile: /home/me/.easybot-test/secrets/telegram-sales.token
+    dataDir: bots/telegram-sales
+
+  - id: feishu-test
+    platform: feishu
+    tokenFile: /home/me/.easybot-test/secrets/feishu-test.token
+    extra:
+      app_id: cli_xxxxxxxxxxxxxxxx      # app_id 是标识符，可以出现在配置里
+```
+
+校验规则（不满足直接拒绝启动）：
+
+| 项 | 要求 |
+|---|---|
+| 文件类型 | 普通文件（**符号链接拒绝**） |
+| 权限 | `0600`（group/other 任何权限都拒绝） |
+| 大小 | 非空，≤ 64 KiB |
+| 路径 | `bots.yaml` 里不能含 `..` |
+
+> 为什么 `tokenFile` 比 `.env` 好：`.env` 会被任何子进程/工具链继承，
+> 而 tokenFile 只被网关在读配置时打开一次；两者都不进 git。
+
+## 2. 备选方式
+
+| 方式 | 适用 | 注意 |
+|---|---|---|
+| `.env` + `${VAR}` | 变量很多、想让 `bots.yaml` 更短 | `.env` 必须在 `{EASYBOT_HOME}` 下、0600；**不要** `export` 到全局 shell（会被子进程继承） |
+| 1Password / `pass` CLI | 已有密钥管理工具 | `op run --env-file=.env.op -- easybot …`：值只存在于子进程环境，连操作者/AI 都看不到明文 |
+| Docker secrets | 容器部署 | `tokenFile: /run/secrets/telegram-token`，行为同上 |
+
+## 3. 测试怎么跑（不需要 AI 知道密钥）
+
+```bash
+# 准备一个仓库外的测试 home
+export EASYBOT_HOME=~/.easybot-test
+mkdir -p "$EASYBOT_HOME" && chmod 700 "$EASYBOT_HOME"
+
+# 把第 1 步生成的 bots.yaml 放进去（0600）
+install -m 600 /tmp/bots.yaml "$EASYBOT_HOME/bots.yaml"
+
+# 体检（会校验 tokenFile 权限/schema/端口/凭据存在性；输出不含密钥）
+easybot doctor
+
+# 启动（管理员密码用环境变量，别写进文件）
+EASYBOT_ADMIN_PASSWORD=... EASYBOT_ALLOW_PLAINTEXT=true easybot --dir "$EASYBOT_HOME" --debug
+```
+
+AI/协作者只需要你给：**`EASYBOT_HOME` 路径 + `swift` 待测场景**，不需要任何 token 值。
+它可以自行执行 `doctor`、`bots list`、API 调用来验证；这些命令的输出都经过脱敏
+（见下方"泄漏防线"）。
+
+## 4. 多平台 / 多实例要验什么
+
+| 检查点 | 命令 / 方式 | 期望 |
+|---|---|---|
+| 每个 bot 独立连接 | `GET /api/v1/bots` | `state` 各自 `Connected`；`connected=true` |
+| 同平台不串扰 | 给 A、B 两个 Telegram bot 各发一条消息 | 会话 key 分别为 `A:chat` / `B:chat`；`GET /api/v1/sessions` 两条独立 |
+| 出站路由 | `POST /messages/send {"target":"<bot_id>:<chat>"}` | 只有该 bot 发出；另一个 bot 无动作 |
+| 指标隔离 | `GET /api/v1/metrics` | `...{platform="telegram",bot="A"}` 与 `bot="B"` 分别计数 |
+| 凭据隔离 | `bots list` | 每个 bot 的 CREDENTIAL 是各自的 `file:` 路径 |
+| 授权粒度 | 用只授权 `A` 的 API Key 给 `B` 发消息 | `403` |
+| 故障隔离 | 停掉 A（`POST /bots/A/stop`） | B 不受影响，A 的会话/消息保留 |
+
+## 5. 泄漏防线（本仓库已有的门禁）
+
+| 防线 | 位置 | 作用 |
+|---|---|---|
+| `scripts/check-secrets.sh` | `verify-push.sh`、`release-preflight.sh` | 扫描已跟踪/暂存/未跟踪文件里的 token 形态（Telegram/Discord/Slack/GitHub/AWS/JWT/私钥），命中即拒绝推送与发版；**只输出文件:行号，不输出内容** |
+| `.gitignore` | 仓库根 | `bots.yaml`、`secrets/`、`*.token`、`*.secret`、`*.pem`、`*.key`、`.easybot-test/` |
+| `tokenFile` 校验 | `config/bots.rs` | 拒绝符号链接 / 非 0600 / 空文件 |
+| 输出脱敏 | `bots list`、`GET /api/v1/bots`、`BotConfig::redacted()` | 只显示 `file:<path>` 或 `***`；`token_configured: bool` |
+| 日志 | 全链路 | 不打印 token；授权头在 TraceLayer 里脱敏 |
+| 测试 | `scripts/test-tokenfile-secrets.sh` | 端到端断言：启动成功、`bots list`/API/日志/错误信息都不含密钥、0644 与符号链接被拒 |
+
+发版/推送前会自动跑；也可以手动：
+
+```bash
+bash scripts/check-secrets.sh --all        # 全仓
+bash scripts/check-secrets.sh --staged     # 只看暂存区
+bash scripts/test-tokenfile-secrets.sh     # 凭据链端到端（假凭据，可随时跑）
+```
+
+## 6. 收尾
+
+```bash
+# 停服务后，删除本地测试凭据（或保留以便下次联调）
+rm -rf ~/.easybot-test/secrets
+
+# 不再需要的测试 bot：到平台侧 revoke token（这样即便文件残留也失效）
+```
+
+## 7. 常见问题
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| `bots.yaml must not grant group or other permissions (chmod 600)` | 文件权限不对：`chmod 600`；WSL 下不要放在 `/mnt/*`（9p 不持久），用 `~` 下的目录 |
+| `tokenFile` 指向的文件被拒 | 是符号链接，或权限不是 600，或空文件 |
+| `doctor` 说 `platform` 未注册 | 该平台适配器没编进二进制（`--features default`）或插件没加载 |
+| 两个 bot 用同一 token | 启动直接报错（同平台 token 去重）：Telegram 会 409、Discord 会双 identify |

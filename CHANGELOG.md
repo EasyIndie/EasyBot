@@ -2,6 +2,18 @@
 
 ### Added
 
+- **安全地用真实凭据做本机多平台多 bot 测试**（`docs/other/local-multi-bot-testing.md`）：
+  - `scripts/setup-test-secrets.sh`：不回显、不进 shell 历史地录入凭据，写到仓库外
+    `~/.easybot-test/secrets/`（目录 0700、文件 0600）；`--verify` 只打印文件名/大小/权限，
+    `--print-bots-yaml` 生成只含 `tokenFile:` 引用的配置模板
+  - `scripts/check-secrets.sh`：扫描已跟踪 / 暂存 / 未跟踪文件中的 token 形态
+    （Telegram / Discord / Slack / GitHub / AWS / JWT / 私钥），命中即失败；
+    只输出 `文件:行号`，**从不输出匹配内容**。已接入 `verify-push.sh` 与
+    `release-preflight.sh`（推送与发版前自动运行）
+  - `scripts/test-tokenfile-secrets.sh`：端到端断言 `tokenFile` 链路可用且不泄漏
+    （`bots list` / `GET /bots` / 日志 / 报错都不含密钥；0644 与符号链接被拒）
+  - `.gitignore`：`bots.yaml`、`**/secrets/`、`.easybot-test/`、`*.token`、`*.secret`、
+    `*.pem`、`*.key`
 - **管理后台本地开发循环**（`make ui` / `make ui-smoke`）：debug 构建下设置
   `EASYBOT_DEV_ASSETS=1` 后，`GET /admin` 每次请求从 `templates/` 重新拼装，
   改 `js/*.js`、`css/*.css`、`admin_layout.html` **保存即生效**（页面轮询

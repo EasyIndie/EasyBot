@@ -291,7 +291,11 @@ fn list(paths: &EasyBotPaths) -> anyhow::Result<()> {
             bot.id,
             bot.platform,
             if bot.enabled { "yes" } else { "no" },
-            truncate(&credential, 30),
+            match credential.strip_prefix("file:") {
+                // 保留 `file:` 语义 + 尾部文件名（路径本身很长时截头）
+                Some(path) => format!("file:{}", truncate_tail(path, 24)),
+                None => truncate(&credential, 30),
+            },
             bot.data_dir.as_deref().unwrap_or("(default)"),
         );
     }
@@ -299,6 +303,17 @@ fn list(paths: &EasyBotPaths) -> anyhow::Result<()> {
 }
 
 /// 列宽截断（仅用于表格输出）
+/// 截断并**保留尾部**（路径场景：`…/telegram-work.token` 比 `file:/tmp/tmp.X…` 有用）
+pub(crate) fn truncate_tail(value: &str, max: usize) -> String {
+    let len = value.chars().count();
+    if len <= max {
+        value.to_string()
+    } else {
+        let skip = len.saturating_sub(max.saturating_sub(1));
+        format!("…{}", value.chars().skip(skip).collect::<String>())
+    }
+}
+
 pub(crate) fn truncate(value: &str, max: usize) -> String {
     if value.chars().count() <= max {
         value.to_string()

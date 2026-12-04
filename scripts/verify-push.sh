@@ -37,6 +37,9 @@ run_step() {
     "$@"
 }
 
+run_step "credential scan (staged + worktree)" \
+    bash scripts/check-secrets.sh
+
 run_step "cargo fmt --check" \
     $CARGO fmt --all --check
 
