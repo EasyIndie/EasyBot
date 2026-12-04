@@ -49,6 +49,10 @@ manage-service.ps1
 .env
 *.env.local
 
+# Python 字节码（scripts/testenv/*.py）
+__pycache__/
+*.pyc
+
 # Build.rs 生成的模板产物（统一输出至此目录，未来新增无需改 .gitignore）
 crates/easybot-api/templates/gen/
 
