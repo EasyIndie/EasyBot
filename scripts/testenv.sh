@@ -7,6 +7,7 @@
 #   bash scripts/testenv.sh start|stop|status
 #   bash scripts/testenv.sh verify              # 启动 → 隔离矩阵 → 泄漏审计
 #   bash scripts/testenv.sh e2e [--timeout 180] # 双向回环：你发一条 → 自动回复 → 校验
+#   bash scripts/testenv.sh web                 # 页面/DOM 契约/OpenAPI 审计 + 写操作全流程
 #   bash scripts/testenv.sh clean --yes         # 删除测试 home（含凭据）
 #
 # 约定：
@@ -184,6 +185,19 @@ cmd_e2e() {
   python3 scripts/testenv/e2e.py "$url" "$PASSWORD" "$@"
 }
 
+cmd_web() {
+  need_bin
+  cmd_start
+  local url; url=$(base_url)
+  local rc=0
+  echo "» 页面 / DOM 契约 / API / OpenAPI 审计"
+  python3 scripts/testenv/web_audit.py "$url" "$PASSWORD" "$ROOT" || rc=1
+  echo
+  echo "» 写操作全流程（bot/session/api-key/config）"
+  python3 scripts/testenv/ui_flows.py "$url" "$PASSWORD" || rc=1
+  return "$rc"
+}
+
 cmd_clean() {
   [ "${1:-}" = "--yes" ] || die "会删除 $HOME_DIR（含凭据），确认请加 --yes"
   cmd_stop
@@ -200,6 +214,7 @@ case "${1:-help}" in
   status) shift; cmd_status "$@" ;;
   verify) shift; cmd_verify "$@" ;;
   e2e) shift; cmd_e2e "$@" ;;
+  web) shift; cmd_web "$@" ;;
   clean) shift; cmd_clean "$@" ;;
   help|--help|-h)
     sed -n '2,20p' "$0"

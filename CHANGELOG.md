@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Added
+
+- **Bots 表单「建议 id」**：新建时按平台自动生成未占用 id（`telegram` → `telegram-2` → …，
+  大小写不敏感跳过已占用），用户不用自己猜名字；切换平台且 id 为空时自动刷新。
+- **`GET /api/v1/bots/{id}`**：补齐单实例读取（此前只有 PATCH/DELETE），返回脱敏视图，
+  与其它资源对称；OpenAPI 同步。
+- **管理后台全功能验收**（`make testenv-web` / `bash scripts/testenv.sh web`）：
+  - `web_audit.py`：5 个页面 200、JS 里 129 个 `getElementById` 与 admin.html 的 DOM 契约、
+    UI 调用的 25 个端点无 5xx、**`server.rs` 路由 ↔ OpenAPI 双向比对**（0 缺 / 0 悬空）、
+    每个 operation 必须有 tag/summary/成功码
+  - `ui_flows.py`：bot 增/改/停/删、会话改名与回退、API Key 创建/轮换/吊销/清除、
+    plugins/logs/metrics/system/config 读取、`PUT /config` 必须 409（25 项断言）
+  - 期间补齐 9 个 operation 的 `summary`，`/ws` 的 101 与 `PUT /config` 的 409 纳入判定
+
 ### Changed
 
 - **`bot_id` 规范化**（安全/一致性）：

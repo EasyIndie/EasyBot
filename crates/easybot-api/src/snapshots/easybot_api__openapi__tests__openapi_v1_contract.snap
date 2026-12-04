@@ -1,6 +1,6 @@
 ---
 source: crates/easybot-api/src/openapi.rs
-assertion_line: 416
+assertion_line: 417
 expression: "ApiDoc::openapi()"
 ---
 {
@@ -715,6 +715,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "API Keys"
         ],
+        "summary": "List API-key rotation transitions",
         "operationId": "list_rotation_transitions",
         "responses": {
           "200": {
@@ -787,6 +788,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "API Keys"
         ],
+        "summary": "Reconcile a rotation transition (evidence + audit)",
         "operationId": "reconcile_rotation_transition",
         "parameters": [
           {
@@ -1316,6 +1318,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Billing"
         ],
+        "summary": "Query billing events",
         "operationId": "list_billing_events",
         "parameters": [
           {
@@ -1445,6 +1448,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Billing"
         ],
+        "summary": "Record a normalized billing event",
         "operationId": "create_billing_event",
         "requestBody": {
           "content": {
@@ -1711,6 +1715,96 @@ expression: "ApiDoc::openapi()"
       }
     },
     "/api/v1/bots/{id}": {
+      "get": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "读取单个 bot（脱敏）",
+        "operationId": "get_bot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "bot id（路由身份）",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bot instance (credentials redacted)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bot not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "Bots"
@@ -2819,6 +2913,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Messages"
         ],
+        "summary": "List actor-scoped outbound delivery journal",
         "operationId": "list_deliveries",
         "parameters": [
           {
@@ -2894,6 +2989,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Messages"
         ],
+        "summary": "Reconcile a stuck outbound delivery",
         "operationId": "reconcile_delivery",
         "parameters": [
           {
@@ -4222,6 +4318,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Target Grants"
         ],
+        "summary": "List target grants of a subject",
         "operationId": "list_target_grants",
         "parameters": [
           {
@@ -4302,6 +4399,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Target Grants"
         ],
+        "summary": "Grant a subject access to bot:chat with actions",
         "operationId": "create_target_grant",
         "parameters": [
           {
@@ -4391,6 +4489,7 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Target Grants"
         ],
+        "summary": "Revoke a target grant",
         "operationId": "delete_target_grant",
         "parameters": [
           {

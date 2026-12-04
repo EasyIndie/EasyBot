@@ -68,10 +68,12 @@ bash scripts/testenv.sh verify
 | 状态表 | 每个 bot 的 `STATE / HEALTH / CONNECTED / LAST ERROR`（错误已脱敏） |
 | 隔离矩阵 | enabled 全连接 / dataDir 互不相同 / 同平台多实例 `/adapters` 计数 / metrics `bot` 标签 / 未授权目标 403 / 停一个实例不影响其它 |
 | 泄漏审计 | `server.log`、`/api/v1/bots`、`/api/v1/config`、`/api/v1/logs`、`bots list` 五处断言无凭据值、无 token 形态 |
+| 页面全功能（`testenv.sh web`） | 5 个页面 200、JS 引用的 DOM id 全部存在、UI 调用的 25 个端点无 5xx、`server.rs` 路由 ↔ OpenAPI 双向 0 差异、每个 operation 有 tag/summary；再跑 bot/session/api-key/config 的写操作流程 |
 
 单条命令：
 
 ```bash
+bash scripts/testenv.sh web           # 页面/DOM 契约/OpenAPI 审计 + 写操作全流程
 bash scripts/testenv.sh status        # 状态表
 bash scripts/testenv.sh check         # 权限 + 占用 + doctor（不起服务）
 bash scripts/testenv.sh stop

@@ -275,6 +275,7 @@ pub struct DeleteTargetGrantResponse {
     get,
     path = "/api/v1/subjects/{subject_id}/target-grants",
     tag = "Target Grants",
+    summary = "List target grants of a subject",
     params(("subject_id" = String, Path)),
     responses((status = 200, body = [easybot_core::auth::TargetGrant]))
 )]
@@ -294,6 +295,7 @@ pub async fn list_target_grants(
     post,
     path = "/api/v1/subjects/{subject_id}/target-grants",
     tag = "Target Grants",
+    summary = "Grant a subject access to bot:chat with actions",
     params(("subject_id" = String, Path)),
     request_body = CreateTargetGrantRequest,
     responses((status = 200, body = easybot_core::auth::TargetGrant))
@@ -346,6 +348,7 @@ pub async fn create_target_grant(
     delete,
     path = "/api/v1/subjects/{subject_id}/target-grants/{grant_id}",
     tag = "Target Grants",
+    summary = "Revoke a target grant",
     params(("subject_id" = String, Path), ("grant_id" = String, Path)),
     responses((status = 200, body = DeleteTargetGrantResponse))
 )]
@@ -927,6 +930,7 @@ pub async fn rotate_api_key(
     get,
     path = "/api/v1/api-keys/rotations",
     tag = "API Keys",
+    summary = "List API-key rotation transitions",
     responses((status = 200, body = [easybot_core::auth::ApiKeyRotationTransition]))
 )]
 pub async fn list_rotation_transitions(
@@ -945,6 +949,7 @@ pub async fn list_rotation_transitions(
     post,
     path = "/api/v1/api-keys/rotations/{source_id}/{replacement_id}/reconcile",
     tag = "API Keys",
+    summary = "Reconcile a rotation transition (evidence + audit)",
     params(("source_id" = String, Path), ("replacement_id" = String, Path)),
     request_body = ReconcileRotationRequest,
     responses(

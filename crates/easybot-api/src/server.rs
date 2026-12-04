@@ -486,7 +486,8 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/bots/{id}",
-            axum::routing::patch(routes::bots::update_bot)
+            get(routes::bots::get_bot)
+                .patch(routes::bots::update_bot)
                 .delete(routes::bots::delete_bot)
                 .layer(RequestBodyLimitLayer::new(16 * 1024)),
         )

@@ -145,6 +145,7 @@ macro_rules! openapi_attrs {
                 routes::adapters::adapter_status,
                 routes::bots::list_bots,
                 routes::bots::create_bot,
+                routes::bots::get_bot,
                 routes::bots::update_bot,
                 routes::bots::delete_bot,
                 routes::bots::start_bot,

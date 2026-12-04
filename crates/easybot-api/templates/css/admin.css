@@ -93,6 +93,11 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); outline
 input[type="checkbox"], input[type="radio"] { width: auto; flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
 input[type="checkbox"] { inline-size: 16px; block-size: 16px; }
 /* 单行复选框（如「启用」「清空凭据」）：左侧方框 + 右侧文字，整体左对齐 */
+/* 输入框 + 右侧小按钮（如 Bot ID 的「建议」） */
+.input-with-action { display: flex; gap: 8px; align-items: center; }
+.input-with-action > input { flex: 1 1 auto; min-width: 0; }
+.input-with-action > .btn { flex: 0 0 auto; white-space: nowrap; }
+
 .checkbox-row { display: flex; align-items: center; gap: 8px; }
 .checkbox-row > label { margin: 0; font-size: 13px; font-weight: 400; color: var(--text-secondary); cursor: pointer; }
 textarea { font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace; font-size: 13px; resize: vertical; min-height: 100px; }

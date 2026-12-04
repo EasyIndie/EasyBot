@@ -60,6 +60,37 @@ pub struct BotItem {
     pub next_retry_in_ms: Option<u64>,
 }
 
+/// 读取单个 bot（脱敏）
+#[utoipa::path(
+    get,
+    path = "/api/v1/bots/{id}",
+    tag = "Bots",
+    params(("id" = String, Path, description = "bot id（路由身份）")),
+    responses(
+        (status = 200, description = "Bot instance (credentials redacted)", body = BotItem),
+        (status = 404, description = "Bot not found", body = easybot_core::types::error::ApiErrorResponse),
+    )
+)]
+pub async fn get_bot(
+    State(state): State<AppState>,
+    Extension(actor): Extension<easybot_core::auth::AuthInfo>,
+    Path(id): Path<String>,
+) -> Result<Json<BotItem>, ApiError> {
+    // 权限在路由层（AdaptersRead）已校验；这里只做存在性判断
+    let _ = &actor;
+    let view = state
+        .bot_admin
+        .get(&id)
+        .await
+        .map_err(|error| match error {
+            easybot_core::adapter::BotAdminError::NotFound(_) => {
+                ApiError(GatewayError::PlatformNotFound(id.clone()))
+            }
+            other => ApiError(GatewayError::Internal(other.to_string())),
+        })?;
+    Ok(Json(BotItem::from(view)))
+}
+
 impl From<BotView> for BotItem {
     fn from(view: BotView) -> Self {
         Self {

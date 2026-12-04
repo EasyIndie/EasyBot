@@ -222,7 +222,10 @@
       </div>
       <div class="form-group">
         <label>Bot ID（路由身份；会话 key 与 target 前缀）</label>
-        <input type="text" id="bot-form-id" placeholder="例如 telegram-work" autocomplete="off">
+        <div class="input-with-action">
+          <input type="text" id="bot-form-id" placeholder="例如 telegram-work" autocomplete="off">
+          <button type="button" class="btn btn-sm" id="bot-form-id-suggest" title="按平台生成一个未占用的 id">建议</button>
+        </div>
         <div style="font-size:11px;color:var(--text-muted);margin-top:4px">仅允许 <code>[a-z0-9_-]</code>（必须小写，大小写不敏感查重），最长 32；<strong>创建后不可修改</strong>（会话 key / target 前缀都基于它）。</div>
       </div>
       <div class="form-group">

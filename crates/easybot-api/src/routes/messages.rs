@@ -130,6 +130,7 @@ pub struct ReconcileDeliveryRequest {
     get,
     path = "/api/v1/messages/deliveries",
     tag = "Messages",
+    summary = "List actor-scoped outbound delivery journal",
     params(DeliveryListParams),
     responses((status = 200, description = "Actor-scoped outbound delivery journal"))
 )]
@@ -156,6 +157,7 @@ pub async fn list_deliveries(
     post,
     path = "/api/v1/messages/deliveries/{delivery_id}/reconcile",
     tag = "Messages",
+    summary = "Reconcile a stuck outbound delivery",
     params(("delivery_id" = String, Path, description = "Stable delivery ID")),
     request_body = ReconcileDeliveryRequest,
     responses(

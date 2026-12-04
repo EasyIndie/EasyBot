@@ -256,7 +256,7 @@ function showRotateKeyDialog(key) {
       <div style="padding:16px">
         <p>将轮换 <strong>${escapeHtml(key.name)}</strong>（${escapeHtml(key.prefix || '')}****）。新 Key 继承相同 Subject、接口权限、配额和 Target 授权。</p>
         <label for="rotate-key-expiry">新 Key 过期时间</label>
-        <input id="rotate-key-expiry" type="datetime-local" value="${defaultExpiry.toISOString().slice(0, 16)}" style="width:100%;margin:6px 0 12px">
+        <input id="rotate-key-expiry" type="datetime-local" value="${defaultExpiry.toISOString().slice(0, 16)}" min="${new Date(Date.now() + 5*60*1000).toISOString().slice(0, 16)}" max="${new Date(Date.now() + 366*24*3600*1000).toISOString().slice(0, 16)}" style="width:100%;margin:6px 0 12px">
         <button class="btn btn-primary" id="rotate-key-submit">确认轮换</button>
         <div id="rotate-key-result" style="margin-top:12px"></div>
       </div>

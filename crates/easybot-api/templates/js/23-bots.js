@@ -243,6 +243,39 @@ async function botAction(id, action, button) {
   }
 }
 
+// 生成一个未被占用的 bot id（大小写不敏感查重，与后端一致）。
+// 规则：<platform> → <platform>-2 → <platform>-3 …（跳过已占用的）
+function suggestBotId(platform, existingIds) {
+  if (!platform) return '';
+  const used = new Set((existingIds || []).map(id => id.toLowerCase()));
+  if (!used.has(platform.toLowerCase())) return platform;
+  for (let n = 2; n < 1000; n++) {
+    const candidate = `${platform}-${n}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${platform}-${Date.now().toString(36)}`;
+}
+
+// 拉取全部 bot id（建议功能需要跨页的完整列表；失败则退回当前页缓存）
+async function fetchAllBotIds() {
+  try {
+    const data = await api('/api/v1/bots?limit=500');
+    return (data.bots || []).map(b => b.id);
+  } catch {
+    return botsCache.map(b => b.id);
+  }
+}
+
+async function applySuggestedBotId() {
+  const select = document.getElementById('bot-form-platform');
+  const input = document.getElementById('bot-form-id');
+  if (!select || !input || input.disabled) return;
+  const ids = await fetchAllBotIds();
+  input.value = suggestBotId(select.value, ids);
+  input.focus();
+  input.select();
+}
+
 // 打开新建/编辑弹窗；id 为空 = 新建
 async function openBotModal(id) {
   const modal = document.getElementById('bot-modal');
@@ -259,6 +292,11 @@ async function openBotModal(id) {
     platformSelect.value = bot.platform;
   } else if (platformSelect.options.length > 0) {
     platformSelect.selectedIndex = 0;
+    // 新建时默认给一个不冲突的 id，用户可直接改
+    if (!idInput.value) {
+      const ids = await fetchAllBotIds();
+      idInput.value = suggestBotId(platformSelect.value, ids);
+    }
   }
   document.getElementById('bot-form-token').value = '';
   document.getElementById('bot-form-token').placeholder = bot && bot.token_configured
@@ -334,6 +372,18 @@ async function saveBotModal(button) {
 
 // 事件绑定（本文件在所有 tab 脚本之后、tail 之前执行）
 document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('bot-form-id-suggest')?.addEventListener('click', () => {
+    void applySuggestedBotId();
+  });
+  document.getElementById('bot-form-platform')?.addEventListener('change', async (e) => {
+    const idInput = document.getElementById('bot-form-id');
+    // 只在「新建 + id 为空」时自动填；已填内容（含编辑态）不动
+    if (idInput && !idInput.disabled && !idInput.value.trim()) {
+      const ids = await fetchAllBotIds();
+      idInput.value = suggestBotId(e.target.value, ids);
+    }
+  });
+
   const newBtn = document.getElementById('bots-new-btn');
   if (newBtn) newBtn.addEventListener('click', () => openBotModal(''));
   const refresh = document.getElementById('bots-refresh');

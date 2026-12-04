@@ -69,6 +69,7 @@ fn valid_identifier(value: &str, max: usize) -> bool {
 
 #[utoipa::path(
     post, path = "/api/v1/billing/events", tag = "Billing",
+    summary = "Record a normalized billing event",
     request_body = CreateBillingEventRequest,
     responses((status = 200, body = BillingEventWriteResponse), (status = 409))
 )]
@@ -164,6 +165,7 @@ pub async fn create_billing_event(
 
 #[utoipa::path(
     get, path = "/api/v1/billing/events", tag = "Billing",
+    summary = "Query billing events",
     params(
         ("from"=i64, Query), ("to"=i64, Query),
         ("customer_ref"=Option<String>, Query),

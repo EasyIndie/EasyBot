@@ -85,6 +85,9 @@ testenv-verify:  ## 起测试实例并跑隔离矩阵 + 泄漏审计
 testenv-stop:  ## 停止测试实例（恢复生产容器前必须先执行）
 	bash scripts/testenv.sh stop
 
+testenv-web:  ## 管理后台全功能验收（页面/DOM/OpenAPI + 写操作流程）
+	bash scripts/testenv.sh web
+
 disk:  ## 显示可回收空间与安全清理选项（不删除）
 	bash scripts/dev-disk.sh
 
