@@ -6,6 +6,7 @@
 #   bash scripts/testenv.sh check               # 权限 + 本机占用 + doctor
 #   bash scripts/testenv.sh start|stop|status
 #   bash scripts/testenv.sh verify              # 启动 → 隔离矩阵 → 泄漏审计
+#   bash scripts/testenv.sh e2e [--timeout 180] # 双向回环：你发一条 → 自动回复 → 校验
 #   bash scripts/testenv.sh clean --yes         # 删除测试 home（含凭据）
 #
 # 约定：
@@ -176,6 +177,13 @@ cmd_verify() {
   return "$rc"
 }
 
+cmd_e2e() {
+  need_bin
+  cmd_start
+  local url; url=$(base_url)
+  python3 scripts/testenv/e2e.py "$url" "$PASSWORD" "$@"
+}
+
 cmd_clean() {
   [ "${1:-}" = "--yes" ] || die "会删除 $HOME_DIR（含凭据），确认请加 --yes"
   cmd_stop
@@ -191,6 +199,7 @@ case "${1:-help}" in
   stop) shift; cmd_stop "$@" ;;
   status) shift; cmd_status "$@" ;;
   verify) shift; cmd_verify "$@" ;;
+  e2e) shift; cmd_e2e "$@" ;;
   clean) shift; cmd_clean "$@" ;;
   help|--help|-h)
     sed -n '2,20p' "$0"
