@@ -6001,6 +6001,13 @@ expression: "ApiDoc::openapi()"
             "type": "string",
             "description": "transport 类型（即 `platform`）",
             "example": "telegram"
+          },
+          "plugin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "提供该平台的插件名（内置平台为 `null`）。\n\n管理后台据此解释「为什么这个平台出现在列表里」（装了插件），\n而不是让用户猜。"
           }
         }
       },

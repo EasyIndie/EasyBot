@@ -229,10 +229,14 @@ function renderBotsTable(bots) {
     const enabledBadge = b.enabled
       ? '<span class="badge badge-green">已启用</span>'
       : '<span class="badge badge-gray">已停用</span>';
+    // 微信没有「可填的凭据」：状态由扫码登录决定，不能因为它没 token 就显示「待扫码」。
+    const isWechat = b.platform === 'wechat';
     const tokenBadge = b.token_configured
       ? '<span class="badge badge-blue">凭据已配置</span>'
-      : (b.platform === 'wechat'
-        ? '<span class="badge badge-yellow">待扫码登录</span>'
+      : (isWechat
+        ? (b.connected
+          ? '<span class="badge badge-blue">已扫码登录</span>'
+          : '<span class="badge badge-yellow">待扫码登录</span>')
         : '<span class="badge badge-yellow">缺凭据</span>');
 
     const toggle = b.connected
@@ -272,11 +276,11 @@ function renderBotsTable(bots) {
         <span class="muted-time" title="${b.last_message_at ? new Date(b.last_message_at).toLocaleString() : '从未收发消息'}">${escapeHtml(formatRelativeTime(b.last_message_at))}</span>
       </td>
       <td>${enabledBadge} ${tokenBadge}</td>
-      <td><div class="row-actions">${actions}</div></td>
+      <td class="col-actions"><div class="row-actions">${actions}</div></td>
     </tr>`;
   }).join('');
   return `<div class="table-wrapper"><table>
-    <thead><tr><th>Bot ID</th><th>平台</th><th>状态</th><th>最近消息</th><th>配置</th><th>操作</th></tr></thead>
+    <thead><tr><th>Bot ID</th><th>平台</th><th>状态</th><th>最近消息</th><th>配置</th><th class="col-actions">操作</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
@@ -620,38 +624,76 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 // ── 提示卡：已注册平台没有对应 bot 时引导创建 ─────────────────
+// 「不再提示」记住的平台集合（按用户浏览器；换了插件仍会提示新的平台）
+const BOTS_HINT_DISMISS_KEY = 'easybot_bots_hint_dismissed';
+
+function dismissedHintPlatforms() {
+  try {
+    const raw = localStorage.getItem(BOTS_HINT_DISMISS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function dismissHintPlatforms(platforms) {
+  try {
+    const all = dismissedHintPlatforms();
+    platforms.forEach(p => all.add(p));
+    localStorage.setItem(BOTS_HINT_DISMISS_KEY, JSON.stringify([...all]));
+  } catch { /* 隐私模式/禁用 localStorage：本次隐藏即可 */ }
+}
+
 async function renderBotHints(bots) {
   const hint = document.getElementById('bots-hint');
   if (!hint) return;
   try {
     const typesData = await api('/api/v1/bots/platforms');
-    const registered = (typesData.types || []).map(t => t.platform);
+    const types = typesData.types || [];
     const configured = new Set(bots.map(b => b.platform));
-    const missing = registered.filter(p => !configured.has(p));
+    const dismissed = dismissedHintPlatforms();
+    const missing = types
+      .filter(t => !configured.has(t.platform) && !dismissed.has(t.platform))
+      .map(t => ({ platform: t.platform, plugin: t.plugin || null }));
     if (missing.length === 0) {
       hint.style.display = 'none';
       return;
     }
+
     hint.style.display = 'block';
-    const chips = missing.map(p => uiButton({
-      label: botPlatformLabel(p),
+    const chips = missing.map(item => uiButton({
+      label: botPlatformLabel(item.platform),
       icon: 'plus',
       size: 'sm',
       variant: 'ghost',
       className: 'bot-quick-create',
-      dataset: { platform: p },
+      dataset: { platform: item.platform },
+      title: item.plugin ? `由插件 ${item.plugin} 提供` : '内置平台',
     })).join('');
+
+    // 说清「为什么这个平台会出现在这里」：内置 vs 插件
+    const describes = missing.map(item => item.plugin
+      ? `<code>${escapeHtml(item.platform)}</code>（插件 <b>${escapeHtml(item.plugin)}</b>）`
+      : `<code>${escapeHtml(item.platform)}</code>`).join('、');
+
     hint.innerHTML = uiNote({
-      tone: 'warning',
+      tone: 'info',
       iconName: 'info',
       className: 'bots-hint-note',
-      html: `<div>检测到 <b>${missing.length}</b> 个平台已注册但还没有实例：${missing
-        .map(p => `<code>${escapeHtml(p)}</code>`).join('、')}。</div>
-        <div class="hint-sub">点一下平台名即可带着该平台新建；凭据填在弹窗里，不用改配置文件。</div>
-        <div class="hint-actions">${chips}</div>`,
+      html: `<div>这些平台已就绪但还没有 bot 实例：${describes}。</div>
+        <div class="hint-sub">新建一个该平台的 bot 即可使用（插件的凭据要求以插件文档为准）；
+        不需要的话可以忽略或点「不再提示」。</div>
+        <div class="hint-actions">${chips}
+          <button class="btn btn-sm" type="button" id="bots-hint-dismiss">不再提示</button>
+        </div>`,
     });
     hint.querySelectorAll('.bot-quick-create').forEach(btn => {
       btn.addEventListener('click', () => openBotModal('', btn.dataset.platform));
+    });
+    hint.querySelector('#bots-hint-dismiss')?.addEventListener('click', () => {
+      dismissHintPlatforms(missing.map(item => item.platform));
+      hint.style.display = 'none';
     });
   } catch {
     hint.style.display = 'none';

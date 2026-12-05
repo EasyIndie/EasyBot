@@ -166,6 +166,11 @@ pub struct BotPlatformItem {
     pub display_name: String,
     /// 该类型下已配置的 bot 实例数（含未启动）
     pub instances: usize,
+    /// 提供该平台的插件名（内置平台为 `null`）。
+    ///
+    /// 管理后台据此解释「为什么这个平台出现在列表里」（装了插件），
+    /// 而不是让用户猜。
+    pub plugin: Option<String>,
 }
 
 /// 列出已注册的 transport 类型（含每类型已配置实例数）
@@ -190,10 +195,27 @@ pub async fn list_bot_platforms(State(state): State<AppState>) -> Json<BotPlatfo
         *counts.entry(bot.platform).or_default() += 1;
     }
 
+    // 插件名 → 平台（装了插件但还没建实例时，提示卡要说清楚来源）
+    #[cfg(feature = "plugin-system")]
+    let plugin_by_platform: std::collections::HashMap<String, String> = match &state.plugin_manager
+    {
+        Some(manager) => manager
+            .list_installed()
+            .await
+            .into_iter()
+            .filter_map(|plugin| plugin.platform.map(|platform| (platform, plugin.name)))
+            .collect(),
+        None => Default::default(),
+    };
+    #[cfg(not(feature = "plugin-system"))]
+    let plugin_by_platform: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+
     let types: Vec<BotPlatformItem> = types
         .into_iter()
         .map(|(platform, display_name)| BotPlatformItem {
             instances: counts.get(&platform).copied().unwrap_or(0),
+            plugin: plugin_by_platform.get(&platform).cloned(),
             platform,
             display_name,
         })

@@ -211,11 +211,22 @@ describe('renderBotsTable', () => {
     expect(html).not.toContain('data-action="stop"');
   });
 
-  it('缺凭据的 bot 提示「缺凭据」，微信提示「待扫码登录」', () => {
+  it('缺凭据的 bot 提示「缺凭据」', () => {
     expect(renderBotsTable([{ ...baseBot, token_configured: false }])).toContain('缺凭据');
-    expect(renderBotsTable([{
-      ...baseBot, platform: 'wechat', token_configured: false, token: null,
-    }])).toContain('待扫码登录');
+  });
+
+  it('微信：未连接提示「待扫码登录」，已连接提示「已扫码登录」', () => {
+    const pending = renderBotsTable([{
+      ...baseBot, platform: 'wechat', token_configured: false, connected: false, state: 'Connecting',
+    }]);
+    expect(pending).toContain('待扫码登录');
+    expect(pending).not.toContain('缺凭据');
+
+    const connected = renderBotsTable([{
+      ...baseBot, platform: 'wechat', token_configured: false,
+    }]);
+    expect(connected).toContain('已扫码登录');
+    expect(connected).not.toContain('待扫码登录');
   });
 
   it('空态给出「新建 / 批量导入」入口', () => {

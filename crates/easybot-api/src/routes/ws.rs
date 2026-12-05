@@ -15,7 +15,7 @@ use easybot_core::auth::target_actions;
 use futures::{SinkExt, StreamExt};
 use std::time::Instant;
 use tokio::sync::OwnedSemaphorePermit;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 const MAX_FRAMES_PER_SEC: u32 = 10;
 
@@ -241,12 +241,24 @@ async fn handle_ws(socket: WebSocket, state: AppState, _permit: OwnedSemaphorePe
             // 心跳定时器：定期发送 Ping，检测客户端存活
             _ = heartbeat_timer.tick() => {
                 if last_pong.elapsed() > pong_timeout {
-                    warn!(
-                        "WebSocket client timed out (no pong for {:?})",
+                    // 浏览器标签页休眠/后台节流时会停止回复应用层 pong —— 属正常生命周期，
+                    // 不是服务端故障，因此记 debug（此前 WARN 会让日志看起来像出错了）。
+                    debug!(
+                        "WebSocket client silent for {:?}, closing (tab may be sleeping)",
                         pong_timeout
                     );
                     break;
                 }
+                // 控制帧 Ping：浏览器网络栈会**自动**回 Pong（不受 JS 定时器节流影响），
+                // 因此后台标签页也不会被误判断线。
+                if sender
+                    .send(Message::Ping(axum::body::Bytes::new()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                // 应用层 ping：给不处理控制帧的客户端（脚本/旧客户端）一条兼容路径
                 if sender.send(Message::Text(r#"{"type":"ping"}"#.into())).await.is_err() {
                     break;
                 }
