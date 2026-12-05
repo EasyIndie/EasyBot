@@ -691,7 +691,12 @@ fn read_secret_file(path: &Path) -> Result<String, String> {
 }
 
 /// 原子写入托管密钥文件：目录 0700、文件 0600、先写 `.tmp` 再 `rename`。
+///
+/// `dir` 只在 Unix 上用来收紧权限；Windows 没有 POSIX 位，靠 ACL 继承，
+/// 因此该参数在 Windows 下是未使用的（不能省掉，两条路径都调用它）。
 fn write_secret_file(dir: &Path, target: &Path, secret: &str) -> Result<(), String> {
+    #[cfg(not(unix))]
+    let _ = dir;
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
