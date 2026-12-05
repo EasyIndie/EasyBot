@@ -124,6 +124,15 @@ docker start orzmc-easybot && docker ps --filter name=orzmc-easybot
 | 想换端口 | `bash scripts/testenv.sh init --force --port 19090` |
 | 想彻底清空 | `bash scripts/testenv.sh clean --yes`，并到平台侧 revoke 测试 bot |
 
+## 5.1 发版前自动验收
+
+`scripts/release-preflight.sh` 会**自动**跑 `testenv.sh web`（页面 / DOM 契约 / API /
+OpenAPI / 写操作流程），条件是本机存在 `~/.easybot-test/{gateway.yaml,bots.yaml}`：
+
+- 有配置 → 启动测试实例 → 跑完整验收 → 只停掉「本次预检启动的」实例
+- CI / 未配凭据 → 打印 `⏭ 跳过管理后台验收`，**不阻断**发版
+- 想临时关掉：`EASYBOT_PREFLIGHT_SKIP_WEB=1 bash scripts/release-preflight.sh`
+
 ## 6. 变更记录
 
 | 日期 | 变更 |

@@ -13,6 +13,8 @@
   - `ui_flows.py`：bot 增/改/停/删、会话改名与回退、API Key 创建/轮换/吊销/清除、
     plugins/logs/metrics/system/config 读取、`PUT /config` 必须 409（25 项断言）
   - 期间补齐 9 个 operation 的 `summary`，`/ws` 的 101 与 `PUT /config` 的 409 纳入判定
+  - **接入发版预检**：`release-preflight.sh` 在有 `~/.easybot-test` 时自动跑 `testenv.sh web`，
+    只停掉本次预检启动的实例；CI 无凭据时打印跳过，不阻断发版（`EASYBOT_PREFLIGHT_SKIP_WEB=1` 可关）
 
 ### Changed
 
