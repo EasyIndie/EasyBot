@@ -179,6 +179,33 @@ pub trait MessageStore: Send + Sync {
     async fn list_messages(&self, filter: &MessageFilter)
     -> Result<Vec<StoredMessage>, StoreError>;
 
+    /// 每个 bot 最近一条消息的时间戳（毫秒）。
+    ///
+    /// 管理后台用它展示「最近消息 3 分钟前」——空闲（长时间无消息）是 bot 的常态，
+    /// 需要有别于健康状态的独立展示。默认实现遍历最近消息（无 SQL 的游戏规则，
+    /// 只为非 SQL 存储兜底）。
+    async fn last_message_at_by_bot(
+        &self,
+    ) -> Result<std::collections::HashMap<String, i64>, StoreError> {
+        let mut out = std::collections::HashMap::new();
+        let recent = self
+            .list_messages(&MessageFilter {
+                limit: Some(1000),
+                ..MessageFilter::default()
+            })
+            .await?;
+        for msg in recent {
+            // bot_id 是 String（历史行已回填为 platform），空串表示无归属
+            let ts = msg.created_at;
+            if !msg.bot_id.is_empty() {
+                out.entry(msg.bot_id.clone())
+                    .and_modify(|cur: &mut i64| *cur = (*cur).max(ts))
+                    .or_insert(ts);
+            }
+        }
+        Ok(out)
+    }
+
     /// 删除单条消息
     async fn delete_message(&self, id: &str) -> Result<bool, StoreError>;
 

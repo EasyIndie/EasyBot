@@ -58,6 +58,9 @@ pub struct BotItem {
     pub permanent_failure: bool,
     pub retry_attempt: u32,
     pub next_retry_in_ms: Option<u64>,
+    /// 最近一条消息的时间戳（毫秒，Unix epoch）；`None` = 从未收发过。
+    /// 空闲（长时间无消息）是 bot 的常态，因此单独展示，不参与健康判定。
+    pub last_message_at: Option<i64>,
 }
 
 /// 读取单个 bot（脱敏）
@@ -88,7 +91,9 @@ pub async fn get_bot(
             }
             other => ApiError(GatewayError::Internal(other.to_string())),
         })?;
-    Ok(Json(BotItem::from(view)))
+    let mut items = vec![BotItem::from(view)];
+    fill_last_message_at(&state, &mut items).await;
+    Ok(Json(items.remove(0)))
 }
 
 impl From<BotView> for BotItem {
@@ -107,6 +112,26 @@ impl From<BotView> for BotItem {
             permanent_failure: view.reconnect.permanent_failure,
             retry_attempt: view.reconnect.retry_attempt,
             next_retry_in_ms: view.reconnect.next_retry_in_ms,
+            // 由 handler 用 `last_message_at_by_bot()` 填充（见 list_bots/get_bot）
+            last_message_at: None,
+        }
+    }
+}
+
+/// 给列表/详情填充「最近一条消息时间」（一次聚合查询，避免 N+1）
+async fn fill_last_message_at(state: &AppState, items: &mut [BotItem]) {
+    if items.is_empty() {
+        return;
+    }
+    match state.message_store.last_message_at_by_bot().await {
+        Ok(map) => {
+            for item in items.iter_mut() {
+                item.last_message_at = map.get(&item.id).copied();
+            }
+        }
+        Err(error) => {
+            // 只是展示信息，失败不影响列表
+            tracing::debug!("last_message_at_by_bot failed: {error}");
         }
     }
 }
@@ -253,8 +278,11 @@ pub async fn list_bots(
         .await
         .map_err(backend_error)?;
 
+    let mut items: Vec<BotItem> = bots.into_iter().map(BotItem::from).collect();
+    fill_last_message_at(&state, &mut items).await;
+
     Ok(Json(BotListResponse {
-        bots: bots.into_iter().map(BotItem::from).collect(),
+        bots: items,
         total,
         limit,
         offset,

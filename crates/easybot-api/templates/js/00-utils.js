@@ -71,6 +71,25 @@ function adapterStatusView(state, connected, health, permanentFailure, retryAtte
   return { text: st || '未知', cls: 'badge-gray', title: '' };
 }
 
+// 相对时间：「刚刚 / 3 分钟前 / 2 小时前 / 3 天前」；无效或空 → "-"
+// 用于 Bots 表格的「最近消息」列，让空闲 bot 一眼可辨（空闲不是故障）。
+function formatRelativeTime(tsMs) {
+  if (!tsMs || !Number.isFinite(Number(tsMs))) return '-';
+  const diff = Date.now() - Number(tsMs);
+  if (diff < 0) return '刚刚';
+  const sec = Math.floor(diff / 1000);
+  if (sec < 60) return '刚刚';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} 分钟前`;
+  const hour = Math.floor(min / 60);
+  if (hour < 24) return `${hour} 小时前`;
+  const day = Math.floor(hour / 24);
+  if (day < 30) return `${day} 天前`;
+  const month = Math.floor(day / 30);
+  if (month < 12) return `${month} 个月前`;
+  return `${Math.floor(month / 12)} 年前`;
+}
+
 function statusBadgeClass(status, connected, health, permanent) {
   if (connected) {
     // 适配器已连接但传输层不健康 → 警告色

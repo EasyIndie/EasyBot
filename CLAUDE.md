@@ -246,6 +246,7 @@ init(config) → connect() → send()/... → disconnect()
 | **真实凭据只走仓库外 0600 文件**（`tokenFile`） | `bash scripts/setup-test-secrets.sh`；推送/发版前的 `scripts/check-secrets.sh` 会拒绝任何 token 形态的提交；详见 `docs/other/local-multi-bot-testing.md` |
 | 测试凭据 + 多 bot 验收有 SOP | `bash scripts/testenv.sh secrets/init/verify`（详见 `docs/other/test-env-sop.md`）；会做占用检测、隔离矩阵与泄漏审计 |
 | 发版前管理后台验收 | `release-preflight.sh` 在本机有 `~/.easybot-test` 时自动跑 `testenv.sh web`（页面/DOM/OpenAPI/写操作），无凭据则跳过；`EASYBOT_PREFLIGHT_SKIP_WEB=1` 可关 |
+| 管理后台「最近消息」列 | `GET /api/v1/bots` 的 `last_message_at`（毫秒）由 `MessageStore::last_message_at_by_bot()` 一次 GROUP BY 聚合；前端格式化为「3 分钟前」。**空闲不是故障**：它只做展示，不参与健康判定 |
 
 ### 不可退让的设计约束
 

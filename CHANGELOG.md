@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Added
+
+- **Bots 表格新增「最近消息」列**：显示 `3 分钟前 / 2 小时前 / 3 天前`（悬停看绝对时间，
+  从未收发显示 `-`）。数据来自 `GET /api/v1/bots` 新增的 `last_message_at` 字段
+  （`MessageStore::last_message_at_by_bot()` 一次 `GROUP BY` 聚合，SQLite/PostgreSQL 均有实现），
+  避免按 bot 逐个查询。**空闲不是故障**：它独立于状态列，不参与健康判定。
+
 ### Fixed
 
 - **空闲 bot 被显示成「Degraded / 传输异常」**（状态语义误导）：默认 `health_status()`

@@ -5695,6 +5695,14 @@ expression: "ApiDoc::openapi()"
               "null"
             ]
           },
+          "last_message_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "最近一条消息的时间戳（毫秒，Unix epoch）；`None` = 从未收发过。\n空闲（长时间无消息）是 bot 的常态，因此单独展示，不参与健康判定。"
+          },
           "next_retry_in_ms": {
             "type": [
               "integer",

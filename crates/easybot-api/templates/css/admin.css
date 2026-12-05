@@ -94,6 +94,9 @@ input[type="checkbox"], input[type="radio"] { width: auto; flex: 0 0 auto; margi
 input[type="checkbox"] { inline-size: 16px; block-size: 16px; }
 /* 单行复选框（如「启用」「清空凭据」）：左侧方框 + 右侧文字，整体左对齐 */
 /* 表格操作列：等宽、等间距、垂直居中（避免有无图标导致「按钮大小不齐」） */
+/* 「最近消息」列：弱化展示（空闲是常态，不应看起来像告警） */
+.muted-time { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+
 .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
 .row-actions > .btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 78px; }
 .row-actions > .btn-danger { min-width: 68px; }

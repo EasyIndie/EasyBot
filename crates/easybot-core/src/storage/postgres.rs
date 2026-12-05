@@ -706,6 +706,25 @@ impl MessageStore for PgMessageStore {
         Ok(())
     }
 
+    async fn last_message_at_by_bot(
+        &self,
+    ) -> Result<std::collections::HashMap<String, i64>, StoreError> {
+        let rows: Vec<(Option<String>, Option<i64>)> = sqlx::query_as(
+            "SELECT bot_id, MAX(created_at) FROM messages WHERE bot_id IS NOT NULL GROUP BY bot_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| StoreError::Database(e.to_string()))?;
+
+        let mut out = std::collections::HashMap::new();
+        for (bot_id, last) in rows {
+            if let (Some(bot_id), Some(last)) = (bot_id, last) {
+                out.insert(bot_id, last);
+            }
+        }
+        Ok(out)
+    }
+
     async fn list_messages(
         &self,
         filter: &MessageFilter,

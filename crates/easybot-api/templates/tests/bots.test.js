@@ -19,7 +19,7 @@ beforeAll(() => {
   dom.window.eval(bots);
   for (const name of [
     'escapeHtml', 'statusBadgeClass',
-    'botPlatformLabel', 'renderBotsTable', 'parseBotsYaml', 'adapterStatusView',
+    'botPlatformLabel', 'renderBotsTable', 'parseBotsYaml', 'adapterStatusView', 'formatRelativeTime',
   ]) {
     globalThis[name] = dom.window[name];
   }
@@ -238,5 +238,37 @@ describe('adapterStatusView（空闲不是故障）', () => {
 
   it('Stopped → 已停止（灰色）', () => {
     expect(adapterStatusView('Stopped', false, null, false, 0).cls).toBe('badge-gray');
+  });
+});
+
+describe('formatRelativeTime（最近消息列）', () => {
+  const now = Date.now();
+
+  it('无记录显示 "-"', () => {
+    expect(formatRelativeTime(null)).toBe('-');
+    expect(formatRelativeTime(undefined)).toBe('-');
+    expect(formatRelativeTime(0)).toBe('-');
+  });
+
+  it('分钟 / 小时 / 天', () => {
+    expect(formatRelativeTime(now - 12 * 1000)).toBe('刚刚');
+    expect(formatRelativeTime(now - 3 * 60 * 1000)).toBe('3 分钟前');
+    expect(formatRelativeTime(now - 2 * 3600 * 1000)).toBe('2 小时前');
+    expect(formatRelativeTime(now - 3 * 24 * 3600 * 1000)).toBe('3 天前');
+  });
+
+  it('未来时间（时钟偏差）显示「刚刚」而不是负数', () => {
+    expect(formatRelativeTime(now + 5000)).toBe('刚刚');
+  });
+
+  it('Bots 表格包含「最近消息」列且渲染相对时间', () => {
+    const html = renderBotsTable([{
+      id: 'telegram-work', platform: 'telegram', state: 'Connected', enabled: true,
+      connected: true, health: 'Healthy', token_configured: true,
+      data_dir: '/tmp/telegram-work', tags: [],
+      last_message_at: Date.now() - 3 * 60 * 1000,
+    }]);
+    expect(html).toContain('最近消息');
+    expect(html).toContain('3 分钟前');
   });
 });

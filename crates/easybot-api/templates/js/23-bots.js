@@ -164,6 +164,9 @@ function renderBotsTable(bots) {
       </td>
       <td>${escapeHtml(botPlatformLabel(b.platform))}</td>
       <td><span class="badge ${statusClass}" title="${escapeHtml(view.title)}">${escapeHtml(statusText)}</span>${retry}${errorHtml}</td>
+      <td>
+        <span class="muted-time" title="${b.last_message_at ? new Date(b.last_message_at).toLocaleString() : '从未收发消息'}">${escapeHtml(formatRelativeTime(b.last_message_at))}</span>
+      </td>
       <td>${enabledBadge} ${tokenBadge}</td>
       <td><div class="row-actions">
         <button class="btn btn-sm bot-action" data-bot="${escapeHtml(b.id)}" data-action="start" ${b.connected ? 'disabled' : ''}>启动</button>
@@ -175,7 +178,7 @@ function renderBotsTable(bots) {
     </tr>`;
   }).join('');
   return `<div class="table-wrapper"><table>
-    <thead><tr><th>Bot ID</th><th>平台</th><th>状态</th><th>配置</th><th>操作</th></tr></thead>
+    <thead><tr><th>Bot ID</th><th>平台</th><th>状态</th><th>最近消息</th><th>配置</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
