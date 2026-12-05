@@ -62,7 +62,9 @@ document.getElementById('log-search').addEventListener('input', e => {
 
 document.getElementById('log-pause-btn').addEventListener('click', () => {
   logPaused = !logPaused;
-  document.getElementById('log-pause-btn').textContent = logPaused ? '▶ 继续' : '⏸ 暂停';
+  document.getElementById('log-pause-btn').innerHTML = logPaused
+    ? icon('play') + ' 继续'
+    : icon('pause') + ' 暂停';
 });
 document.getElementById('log-clear-btn').addEventListener('click', () => {
   document.getElementById('log-list').innerHTML = '';

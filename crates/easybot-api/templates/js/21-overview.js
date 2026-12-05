@@ -64,10 +64,10 @@ async function refreshSystemInfo() {
     if (!sys) return;
     const pct = v => renderProgressBar(v);
     document.getElementById('ov-system').innerHTML = `
-      <div class="card"><h3>🖥 OS</h3><p>${sys.os.name} ${sys.os.version}</p><p style="font-size:12px;color:var(--text-muted)">${sys.os.hostname} · ${sys.os.kernel || ''}</p></div>
-      <div class="card"><h3>🧠 CPU</h3><p>${sys.cpu.brand} · ${sys.cpu.cores}核</p><p>使用率 ${pct(sys.cpu.usage)}</p>${sys.cpu.load_avg_1 ? `<p style="font-size:12px;color:var(--text-muted)">负载: ${sys.cpu.load_avg_1.toFixed(2)} / ${sys.cpu.load_avg_5.toFixed(2)} / ${sys.cpu.load_avg_15.toFixed(2)}</p>` : '<p style="font-size:12px;color:var(--text-faint)">负载: N/A (Windows)</p>'}</div>
-      <div class="card"><h3>💾 内存</h3><p>${sys.memory.used_gb.toFixed(1)} GB / ${sys.memory.total_gb.toFixed(1)} GB</p>${pct(sys.memory.percent)}</div>
-      <div class="card"><h3>📀 磁盘</h3><p>${sys.disk.used_gb.toFixed(1)} GB / ${sys.disk.total_gb.toFixed(1)} GB</p>${pct(sys.disk.percent)}</div>
+      <div class="card"><h3>${icon('monitor')} OS</h3><p>${sys.os.name} ${sys.os.version}</p><p style="font-size:12px;color:var(--text-muted)">${sys.os.hostname} · ${sys.os.kernel || ''}</p></div>
+      <div class="card"><h3>${icon('cpu')} CPU</h3><p>${sys.cpu.brand} · ${sys.cpu.cores}核</p><p>使用率 ${pct(sys.cpu.usage)}</p>${sys.cpu.load_avg_1 ? `<p style="font-size:12px;color:var(--text-muted)">负载: ${sys.cpu.load_avg_1.toFixed(2)} / ${sys.cpu.load_avg_5.toFixed(2)} / ${sys.cpu.load_avg_15.toFixed(2)}</p>` : '<p style="font-size:12px;color:var(--text-faint)">负载: N/A (Windows)</p>'}</div>
+      <div class="card"><h3>${icon('memory')} 内存</h3><p>${sys.memory.used_gb.toFixed(1)} GB / ${sys.memory.total_gb.toFixed(1)} GB</p>${pct(sys.memory.percent)}</div>
+      <div class="card"><h3>${icon('disk')} 磁盘</h3><p>${sys.disk.used_gb.toFixed(1)} GB / ${sys.disk.total_gb.toFixed(1)} GB</p>${pct(sys.disk.percent)}</div>
     `;
   } catch (e) { /* 静默忽略 */ }
 }
@@ -133,7 +133,7 @@ function renderMetricsVisual(parsed) {
   const httpEntries = Object.entries(httpByPath).sort((a,b) => b[1].total - a[1].total);
   if (httpEntries.length) {
     const maxHttp = Math.max(...httpEntries.map(e => e[1].total), 1);
-    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">🌐 HTTP 请求明细</h3><div style="font-size:12px">';
+    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('globe') + ' HTTP 请求明细</h3><div style="font-size:12px">';
     for (const [, h] of httpEntries) {
       const w = (h.total/maxHttp*100).toFixed(0);
       const c = h.err>0 && h.err/h.total>0.1 ? 'red' : 'blue';
@@ -150,7 +150,7 @@ function renderMetricsVisual(parsed) {
   const msgEntries = Object.entries(msgByPlatform).sort((a,b) => (b[1].inbound+b[1].outbound)-(a[1].inbound+a[1].outbound));
   if (msgEntries.length) {
     const maxMsg = Math.max(...msgEntries.map(e => e[1].inbound+e[1].outbound), 1);
-    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">💬 消息按平台统计</h3><div style="font-size:12px">';
+    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('chat') + ' 消息按平台统计</h3><div style="font-size:12px">';
     for (const [plat, m] of msgEntries) {
       const t = m.inbound + m.outbound;
       detail += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
@@ -165,9 +165,9 @@ function renderMetricsVisual(parsed) {
 
   // 适配器状态
   if (adapterList.length) {
-    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">🔌 适配器状态</h3><div style="display:flex;gap:8px;flex-wrap:wrap">';
+    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('zap') + ' 适配器状态</h3><div style="display:flex;gap:8px;flex-wrap:wrap">';
     for (const a of adapterList) {
-      detail += `<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:var(--bg-tertiary);border-radius:6px;border:1px solid var(--border-muted);font-size:13px">${a.connected?'🟢':'🔴'} ${escapeHtml(String(a.platform || ''))} <span style="color:var(--text-muted);font-size:11px">${a.connected?'在线':'离线'}</span></span>`;
+      detail += `<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:var(--bg-tertiary);border-radius:6px;border:1px solid var(--border-muted);font-size:13px"><span style="color:${a.connected?'var(--success)':'var(--danger)'}">${icon('dot', { size: 9 })}</span> ${escapeHtml(String(a.platform || ''))} <span style="color:var(--text-muted);font-size:11px">${a.connected?'在线':'离线'}</span></span>`;
     }
     detail += '</div></div>';
   }
@@ -182,7 +182,7 @@ function renderMetricsVisual(parsed) {
     const durEntries = Object.entries(durByPath).filter(e=>e[1].count>0).sort((a,b)=>b[1].sum/b[1].count - a[1].sum/a[1].count);
     if (durEntries.length) {
       const maxAvg = Math.max(...durEntries.map(e=>e[1].sum/e[1].count), 0.001);
-      detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">⏱ 请求平均耗时</h3><div style="font-size:12px">';
+      detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('clock') + ' 请求平均耗时</h3><div style="font-size:12px">';
       for (const [key, d] of durEntries) {
         const avg = d.sum/d.count, p = key.split(' ');
         const c = avg<0.1?'green':avg<0.5?'yellow':'red';
@@ -246,12 +246,12 @@ document.getElementById('metrics-toggle-view').addEventListener('click', () => {
   const pre = document.getElementById('metrics-content');
   if (metricsView === 'visual') {
     metricsView = 'raw';
-    btn.textContent = '📊 可视化';
+    btn.innerHTML = icon('chart') + '可视化';
     visual.style.display = 'none';
     pre.style.display = 'block';
   } else {
     metricsView = 'visual';
-    btn.textContent = '📋 原始数据';
+    btn.innerHTML = icon('code') + '原始数据';
     visual.style.display = 'block';
     pre.style.display = 'none';
   }

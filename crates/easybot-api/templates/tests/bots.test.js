@@ -1,6 +1,6 @@
 // Bots 页渲染纯函数单元测试（RFC-0002 阶段 6）
 //
-// 只加载 00-utils.js（escapeHtml 等）与 23-bots.js 的纯函数部分：
+// 只加载 00-utils.js（escapeHtml 等）、01-icons.js（SVG 图标）与 23-bots.js 的纯函数部分：
 // jsdom 的 window.eval 让 function 声明成为全局，便于断言 HTML 转义与状态映射。
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const utils = readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8');
+const icons = readFileSync(fileURLToPath(new URL('../js/01-icons.js', import.meta.url)), 'utf8');
 const bots = readFileSync(fileURLToPath(new URL('../js/23-bots.js', import.meta.url)), 'utf8');
 
 beforeAll(() => {
@@ -16,23 +17,74 @@ beforeAll(() => {
     runScripts: 'outside-only',
   });
   dom.window.eval(utils);
+  dom.window.eval(icons);
   dom.window.eval(bots);
   for (const name of [
-    'escapeHtml', 'statusBadgeClass',
-    'botPlatformLabel', 'renderBotsTable', 'parseBotsYaml', 'adapterStatusView', 'formatRelativeTime',
+    'escapeHtml', 'statusBadgeClass', 'icon', 'platformHtml', 'botPlatformLabel',
+    'renderBotsTable', 'parseBotsYaml', 'adapterStatusView', 'formatRelativeTime',
+    'botsPagerState', 'suggestBotId',
   ]) {
     globalThis[name] = dom.window[name];
   }
 });
 
 describe('botPlatformLabel', () => {
-  it('已知平台带图标', () => {
-    expect(botPlatformLabel('telegram')).toContain('Telegram');
-    expect(botPlatformLabel('wechat')).toContain('微信');
+  it('已知平台返回展示名（纯文本，供 <option> 用）', () => {
+    expect(botPlatformLabel('telegram')).toBe('Telegram');
+    expect(botPlatformLabel('wechat')).toBe('微信');
   });
 
   it('未知平台（插件）回退为原名', () => {
-    expect(botPlatformLabel('my-adapter')).toContain('my-adapter');
+    expect(botPlatformLabel('my-adapter')).toBe('my-adapter');
+  });
+});
+
+describe('platformHtml（表格里的平台列）', () => {
+  it('已知平台输出内联 SVG + 名称', () => {
+    const html = platformHtml('telegram');
+    expect(html).toContain('<svg');
+    expect(html).toContain('Telegram');
+    expect(html).toContain('platform-cell');
+  });
+
+  it('未知平台用通用图标兜底，且名称被转义', () => {
+    const html = platformHtml('<img src=x>');
+    expect(html).toContain('<svg');
+    expect(html).toContain('&lt;img src=x&gt;');
+    expect(html).not.toContain('<img src=x>');
+  });
+
+  it('不再输出 emoji（跨平台渲染不一致）', () => {
+    for (const p of ['telegram', 'discord', 'feishu', 'qq', 'wechat']) {
+      expect(platformHtml(p)).not.toMatch(/[\u{1F300}-\u{1FAFF}\u2700-\u27BF]/u);
+    }
+  });
+});
+
+describe('botsPagerState（翻页区文案）', () => {
+  it('首页：页码 1 / N，上一页禁用', () => {
+    const st = botsPagerState(8, 0, 50, 8);
+    expect(st.label).toBe('1 / 1');
+    expect(st.range).toBe('第 1–8 条');
+    expect(st.prevDisabled).toBe(true);
+    expect(st.nextDisabled).toBe(true);
+  });
+
+  it('多页：末页禁用下一页', () => {
+    const st = botsPagerState(120, 2, 50, 20);
+    expect(st.pages).toBe(3);
+    expect(st.label).toBe('3 / 3');
+    expect(st.range).toBe('第 101–120 条');
+    expect(st.prevDisabled).toBe(false);
+    expect(st.nextDisabled).toBe(true);
+  });
+
+  it('空列表：显示 1 / 1 与「共 0 个实例」，两个按钮都禁用', () => {
+    const st = botsPagerState(0, 0, 50, 0);
+    expect(st.label).toBe('1 / 1');
+    expect(st.range).toBe('共 0 个实例');
+    expect(st.prevDisabled).toBe(true);
+    expect(st.nextDisabled).toBe(true);
   });
 });
 
@@ -176,6 +228,7 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
     // 最小 api() 桩：23-bots.js 依赖 10-core.js 的 api()
     w.eval('async function api(path, opts){ const r = await fetch(path, opts); const t = await r.text(); const d = t ? JSON.parse(t) : null; if (!r.ok) { const e = new Error((d && d.message) || r.statusText); e.status = r.status; throw e; } return d; }');
     w.eval(readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8'));
+    w.eval(icons);
     w.eval(bots);
 
     await w.ensureBotPlatformOptions();
@@ -200,6 +253,7 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
     // 最小 api() 桩：23-bots.js 依赖 10-core.js 的 api()
     w.eval('async function api(path, opts){ const r = await fetch(path, opts); const t = await r.text(); const d = t ? JSON.parse(t) : null; if (!r.ok) { const e = new Error((d && d.message) || r.statusText); e.status = r.status; throw e; } return d; }');
     w.eval(readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8'));
+    w.eval(icons);
     w.eval(bots);
 
     await w.ensureBotPlatformOptions();

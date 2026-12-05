@@ -33,7 +33,7 @@ function showCreateDialog() {
 
   let templateCards = KEY_TEMPLATES.map((t, i) => `
     <div class="template-card" data-idx="${i}" onclick="selectTemplate(${i})">
-      <div class="tpl-icon">${t.icon}</div>
+      <div class="tpl-icon">${icon(t.icon, { size: 18 })}</div>
       <div class="tpl-name">${t.name}</div>
       <div class="tpl-desc">${t.desc}</div>
     </div>
@@ -42,7 +42,7 @@ function showCreateDialog() {
   overlay.innerHTML = `
     <div class="modal-card" style="max-width:680px;max-height:90vh;overflow-y:auto">
       <div class="modal-header">
-        <h3>🔑 创建 API Key</h3>
+        <h3>${icon('key')} 创建 API Key</h3>
         <button class="modal-close" onclick="closeCreateDialog()">&times;</button>
       </div>
       <div style="padding:20px" id="create-form-area">
@@ -64,29 +64,29 @@ function showCreateDialog() {
           <div id="create-permissions" class="checkbox-grid">${buildPermHtml()}</div>
         </div>
 
-        <button class="btn btn-primary" id="create-key-submit" onclick="submitCreateKey()" style="width:100%;margin-top:4px">✅ 创建 API Key</button>
+        <button class="btn btn-primary" id="create-key-submit" onclick="submitCreateKey()" style="width:100%;margin-top:4px">${icon('check')} 创建 API Key</button>
       </div>
 
       <div id="create-result" style="display:none;padding:20px">
         <div style="text-align:center;padding:8px 0">
-          <p style="font-size:32px;margin-bottom:8px">✅</p>
+          <p style="margin-bottom:8px;color:var(--success)">${icon('checkCircle', { size: 32 })}</p>
           <p style="color:var(--text-muted);font-size:13px">API Key 创建成功！请立即复制并妥善保管。</p>
         </div>
         <div class="key-result-box">
-          <div class="key-warn">⚠️ 密钥只显示一次，关闭后无法再次查看</div>
+          <div class="key-warn">${icon('alert', { size: 13 })} 密钥只显示一次，关闭后无法再次查看</div>
           <div class="key-value" id="create-result-key"></div>
           <div class="key-actions">
-            <button class="btn btn-primary" onclick="copyResultKey()">📋 复制密钥</button>
-            <button class="btn" onclick="openDebugWithNewKey()">🔍 调试验证</button>
+            <button class="btn btn-primary" onclick="copyResultKey()">${icon('copy')} 复制密钥</button>
+            <button class="btn" onclick="openDebugWithNewKey()">${icon('search')} 调试验证</button>
           </div>
         </div>
         <div style="margin-top:12px;padding:12px;border:1px solid var(--border-muted);border-radius:8px;background:var(--bg-subtle)">
           <div style="font-size:13px;font-weight:600;margin-bottom:4px">下一步：配置 Target 授权</div>
           <div style="color:var(--text-muted);font-size:12px;margin-bottom:10px">API Key 只负责身份认证。当前 Subject 尚未授权任何平台或群组，客户端默认无法读取或发送业务数据。</div>
-          <button class="btn btn-primary" onclick="openTargetGrantsForCreatedKey()">🛡️ 配置 Target 授权</button>
+          <button class="btn btn-primary" onclick="openTargetGrantsForCreatedKey()">${icon('shield')} 配置 Target 授权</button>
         </div>
         <div style="display:flex;gap:8px;margin-top:8px">
-          <button class="btn" onclick="resetCreateForm()" style="flex:1">🔄 再创建一个</button>
+          <button class="btn" onclick="resetCreateForm()" style="flex:1">${icon('refresh')} 再创建一个</button>
           <button class="btn" onclick="closeCreateDialogAndRefresh()" style="flex:1">完成</button>
         </div>
       </div>
@@ -131,7 +131,7 @@ function selectTemplate(idx) {
 
   // 绑定创建提交
   const submitBtn = document.getElementById('create-key-submit');
-  if (submitBtn) { submitBtn.onclick = submitCreateKey; submitBtn.disabled = false; submitBtn.textContent = '✅ 创建 API Key'; }
+  if (submitBtn) { submitBtn.onclick = submitCreateKey; submitBtn.disabled = false; submitBtn.innerHTML = icon('check') + ' 创建 API Key'; }
 }
 
 function resetCreateForm() {
@@ -245,7 +245,7 @@ async function revokeApiKey(id, name, button) {
   if (!beginAction(actionKey, button, '处理中...')) return;
   const isDev = name === 'dev';
   const msg = isDev
-    ? `⚠️ 这是主管理 Key（${name}），确认吊销？此操作不可撤销！`
+    ? `这是主管理 Key（${name}），确认吊销？此操作不可撤销！`
     : `确定吊销 Key [${name}]？此操作不可撤销！`;
   try {
     if (!(await confirmDialog(msg, { title: '吊销 API Key', danger: true, confirmText: '吊销' }))) return;
@@ -302,7 +302,7 @@ function openDebugPanel(id, name, masked, subjectId, permissions = []) {
   panel.innerHTML = `
     <div class="dbg-header">
       <div>
-        <h3>🔍 调试: ${escapeHtml(name)}</h3>
+        <h3>${icon('search')} 调试: ${escapeHtml(name)}</h3>
         <div class="dbg-meta">${escapeHtml(masked)} · API Key 接口权限：${escapeHtml(permissionLabel)}</div>
       </div>
       <button class="modal-close" onclick="closeDebugPanel()">&times;</button>
@@ -313,20 +313,20 @@ function openDebugPanel(id, name, masked, subjectId, permissions = []) {
       <div class="target-picker-help">${keyInputHint}</div>
     </div>
     <div style="padding:12px 16px;border-bottom:1px solid var(--border-muted)">
-      <div style="font-size:13px;font-weight:600;margin-bottom:6px">🛡️ Target 授权验证</div>
+      <div style="font-size:13px;font-weight:600;margin-bottom:6px">${icon('shield')} Target 授权验证</div>
       <div style="color:var(--text-muted);font-size:12px;margin-bottom:8px">有效权限 = API Key 接口权限 ∩ Subject Target action。验证会分别指出缺失的授权层；不会发送实际消息。</div>
       <input type="search" id="debug-target-search" placeholder="搜索平台、Chat ID 或会话名称..." style="width:100%;font-size:12px;margin-bottom:8px">
       <div id="debug-target-options" class="target-picker-list debug-target-picker">
         <div class="target-picker-empty">正在加载可用 Target...</div>
       </div>
       <div id="debug-target-grant-hint" style="color:var(--text-muted);font-size:12px;margin-top:6px">仅展示管理后台当前可见的活跃会话。</div>
-      <button class="btn btn-sm btn-primary" id="debug-target-verify-btn" onclick="debugVerifyTarget()" style="margin-top:8px">🧪 验证所选 Target</button>
+      <button class="btn btn-sm btn-primary" id="debug-target-verify-btn" onclick="debugVerifyTarget()" style="margin-top:8px">${icon('flask')} 验证所选 Target</button>
       <div id="debug-target-results" style="margin-top:8px"></div>
     </div>
     <div class="dbg-toolbar">
-      <button class="btn btn-sm btn-primary" id="debug-connect-btn" onclick="debugConnect()">🔗 连接</button>
-      <button class="btn btn-sm" id="debug-disconnect-btn" onclick="debugDisconnect()" disabled>⏹ 断开</button>
-      <button class="btn btn-sm" onclick="debugClearLog()">🗑 清空日志</button>
+      <button class="btn btn-sm btn-primary" id="debug-connect-btn" onclick="debugConnect()">${icon('link')} 连接</button>
+      <button class="btn btn-sm" id="debug-disconnect-btn" onclick="debugDisconnect()" disabled>${icon('stop')} 断开</button>
+      <button class="btn btn-sm" onclick="debugClearLog()">${icon('trash')} 清空日志</button>
       <span id="debug-status" style="font-size:12px;color:var(--text-muted)">● 已断开</span>
     </div>
     <div style="padding:8px 16px"><input type="text" id="debug-filter" placeholder="筛选事件..." oninput="debugFilterLog()" style="width:100%;font-size:12px"></div>
@@ -428,10 +428,10 @@ async function loadDebugTargets(subjectId) {
 
 function debugResultRow(label, endpoint, state, response, detail) {
   const states = {
-    passed: { color: 'var(--success)', icon: '✅', label: '通过' },
-    permission: { color: 'var(--warning)', icon: '⚠️', label: '接口权限不足' },
-    grant: { color: 'var(--warning)', icon: '⚠️', label: 'Target action 不足' },
-    failed: { color: 'var(--danger)', icon: '❌', label: '请求失败' },
+    passed: { color: 'var(--success)', icon: icon('checkCircle'), label: '通过' },
+    permission: { color: 'var(--warning)', icon: icon('alert'), label: '接口权限不足' },
+    grant: { color: 'var(--warning)', icon: icon('alert'), label: 'Target action 不足' },
+    failed: { color: 'var(--danger)', icon: icon('xCircle'), label: '请求失败' },
   };
   const display = states[state] || states.failed;
   const status = response.status ? `HTTP ${response.status}` : '网络错误';

@@ -22,37 +22,37 @@ const ALL_PERMISSIONS = [
 const KEY_TEMPLATES = [
   {
     name: "客服机器人",
-    icon: "📨",
+    icon: "mail",
     desc: "自动回复机器人，只接收用户消息",
     permissions: ["messagessend", "websocketconnect"],
   },
   {
     name: "监控告警",
-    icon: "🔔",
+    icon: "bell",
     desc: "监控连接状态，异常时告警",
     permissions: ["adaptersread"],
   },
   {
     name: "消息日志",
-    icon: "📋",
+    icon: "list",
     desc: "消息发送记录归档",
     permissions: ["messagesread"],
   },
   {
     name: "会话跟踪",
-    icon: "👤",
+    icon: "user",
     desc: "追踪完整对话流程",
     permissions: ["messagesread", "messagessend", "sessionsread"],
   },
   {
     name: "全功能",
-    icon: "🚀",
+    icon: "rocket",
     desc: "业务 API 的全权限开发调试",
     permissions: ["*"],
   },
   {
     name: "自定义",
-    icon: "✏️",
+    icon: "edit",
     desc: "自由组合需要的权限",
     permissions: [],
   },
@@ -162,7 +162,7 @@ async function loadApiKeys() {
     const keys = await api('/api/v1/api-keys?limit=1000&offset=0');
 
     let html = '<div style="display:flex;gap:8px;margin-bottom:12px">';
-    html += '<button class="btn btn-primary" id="apikey-create-btn">➕ 创建 API Key</button>';
+    html += '<button class="btn btn-primary" id="apikey-create-btn">' + icon('plus') + ' 创建 API Key</button>';
     html += '</div>';
 
     if (!keys || !keys.length) {
@@ -184,15 +184,15 @@ async function loadApiKeys() {
         const created = new Date(k.created_at).toLocaleString();
         // 图标在所有状态都保留（含 disabled），否则同一列按钮宽度会跳变
         const debugBtn = k.revoked
-          ? '<button class="btn btn-sm" disabled><span class="btn-ico">🔍</span>调试</button>'
-          : `<button class="btn btn-sm api-key-action" data-action="debug" data-key-id="${keyId}"><span class="btn-ico">🔍</span>调试</button>`;
+          ? '<button class="btn btn-sm" disabled>' + icon('search', { size: 12 }) + '调试</button>'
+          : `<button class="btn btn-sm api-key-action" data-action="debug" data-key-id="${keyId}">' + icon('search', { size: 12 }) + '调试</button>`;
         const rotateBtn = k.revoked
-          ? '<button class="btn btn-sm" disabled><span class="btn-ico">🔄</span>轮换</button>'
-          : `<button class="btn btn-sm api-key-action" data-action="rotate" data-key-id="${keyId}"><span class="btn-ico">🔄</span>轮换</button>`;
+          ? '<button class="btn btn-sm" disabled>' + icon('refresh', { size: 12 }) + '轮换</button>'
+          : `<button class="btn btn-sm api-key-action" data-action="rotate" data-key-id="${keyId}">' + icon('refresh', { size: 12 }) + '轮换</button>`;
         const revokeBtn = k.revoked
-          ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}"><span class="btn-ico">🗑️</span>删除</button>`
-          : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}"><span class="btn-ico">⛔</span>吊销</button>`;
-        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}"><span class="btn-ico">🛡️</span>Target 授权</button>`;
+          ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}">' + icon('trash', { size: 12 }) + '删除</button>`
+          : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}">' + icon('ban', { size: 12 }) + '吊销</button>`;
+        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}">' + icon('shield', { size: 12 }) + 'Target 授权</button>`;
         html += `<tr>
           <td style="white-space:nowrap"><strong>${keyName}</strong></td>
           <td style="font-family:monospace;font-size:12px">${escapeHtml(masked)}</td>
@@ -253,7 +253,7 @@ function showRotateKeyDialog(key) {
   defaultExpiry.setMinutes(defaultExpiry.getMinutes() - defaultExpiry.getTimezoneOffset());
   overlay.innerHTML = `
     <div class="modal-card" style="max-width:520px">
-      <div class="modal-header"><h3>🔄 轮换 API Key</h3><button class="modal-close">&times;</button></div>
+      <div class="modal-header"><h3>${icon('refresh')} 轮换 API Key</h3><button class="modal-close">&times;</button></div>
       <div style="padding:16px">
         <p>将轮换 <strong>${escapeHtml(key.name)}</strong>（${escapeHtml(key.prefix || '')}****）。新 Key 继承相同 Subject、接口权限、配额和 Target 授权。</p>
         <label for="rotate-key-expiry">新 Key 过期时间</label>
@@ -279,7 +279,7 @@ function showRotateKeyDialog(key) {
       });
       if (replacement.id && replacement.key) sessionRawApiKeys.set(String(replacement.id), replacement.key);
       overlay.querySelector('#rotate-key-result').innerHTML = `
-        <div class="success-msg">✅ 轮换完成。旧 Key 已吊销，新 Key 仅显示一次：</div>
+        <div class="success-msg">${icon('checkCircle')} 轮换完成。旧 Key 已吊销，新 Key 仅显示一次：</div>
         <code style="display:block;word-break:break-all;padding:10px;margin:8px 0;background:var(--bg-tertiary);border-radius:6px">${escapeHtml(replacement.key)}</code>
         <button class="btn btn-sm" id="rotate-key-copy">复制新 Key</button>`;
       overlay.querySelector('#rotate-key-copy').onclick = () => {
@@ -290,7 +290,7 @@ function showRotateKeyDialog(key) {
       overlay.querySelector('#rotate-key-expiry').disabled = true;
       await loadApiKeys();
     } catch (error) {
-      overlay.querySelector('#rotate-key-result').innerHTML = `<div class="error-msg">❌ ${escapeHtml(error.message)}</div>`;
+      overlay.querySelector('#rotate-key-result').innerHTML = `<div class="error-msg">${icon('xCircle')} ${escapeHtml(error.message)}</div>`;
       endAction(actionKey, button);
     }
   };
@@ -314,7 +314,7 @@ async function showTargetGrantsDialog(subjectId, keyName) {
     const rows = renderTargetGrantRows(grants);
     overlay.innerHTML = `
       <div class="modal-card target-grants-card">
-        <div class="modal-header"><h3>🛡️ Target 授权</h3><button class="modal-close">&times;</button></div>
+        <div class="modal-header"><h3>${icon('shield')} Target 授权</h3><button class="modal-close">&times;</button></div>
         <div class="target-grants-body">
           <p style="color:var(--text-muted);font-size:13px">授权属于 Subject <code>${escapeHtml(subjectId)}</code>，不属于 API Key；轮换 Key 不会改变这些授权。</p>
           <section class="target-grants-section">

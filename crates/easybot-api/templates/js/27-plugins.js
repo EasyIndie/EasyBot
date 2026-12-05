@@ -18,7 +18,7 @@ async function loadPlugins() {
   } catch (e) {
     if (e.name === 'AbortError') return;
     if (e.message.includes('Plugin system is not enabled')) {
-      loading.innerHTML = '<div class="card" style="color:var(--text-muted);text-align:center;padding:24px">🧩 插件系统未启用<br><span style="font-size:12px">当前构建未开启 <code>plugin-system</code> 特性</span></div>';
+      loading.innerHTML = '<div class="card" style="color:var(--text-muted);text-align:center;padding:24px">' + icon('package', { size: 24 }) + '<br>插件系统未启用<br><span style="font-size:12px">当前构建未开启 <code>plugin-system</code> 特性</span></div>';
     } else {
       loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
     }
@@ -35,8 +35,8 @@ function renderInstalledRow(p) {
   let sigBadge = '<span class="badge badge-gray">未签名</span>';
   if (p.signed) {
     sigBadge = p.signature_valid
-      ? '<span class="badge badge-green" title="ed25519 签名校验通过（只证作者与完整性，不证安全）">✓ 已验证</span>'
-      : '<span class="badge badge-red" title="签名校验失败">✗ 验签失败</span>';
+      ? '<span class="badge badge-green" title="ed25519 签名校验通过（只证作者与完整性，不证安全）">' + icon('check', { size: 11 }) + ' 已验证</span>'
+      : '<span class="badge badge-red" title="签名校验失败">' + icon('x', { size: 11 }) + ' 验签失败</span>';
   }
   const name = escapeHtml(String(p.name || ''));
   const display = escapeHtml(String(p.display_name || p.name || ''));
@@ -58,7 +58,7 @@ function renderInstalledRow(p) {
 // 市场目录行
 function renderCatalogRow(c) {
   const verified = c.verified
-    ? '<span class="badge badge-blue" title="官方验证（只证身份，不证安全）">✓ 官方</span>'
+    ? '<span class="badge badge-blue" title="官方验证（只证身份，不证安全）">' + icon('check', { size: 11 }) + ' 官方</span>'
     : '<span class="badge badge-gray">社区</span>';
   const qualified = c.publisher ? `${c.publisher}/${c.name}` : c.name;
   return `<tr data-catalog-name="${escapeHtml(qualified)}">
@@ -75,7 +75,7 @@ function renderPlugins(installed, catalog) {
   const content = document.getElementById('plugins-content');
   content.innerHTML = `
     <div class="card" style="margin-bottom:16px">
-      <h3 style="margin:0 0 12px">📦 已安装插件</h3>
+      <h3 style="margin:0 0 12px">${icon('package')} 已安装插件</h3>
       <div class="table-wrapper"><table>
         <thead><tr><th>插件</th><th>版本</th><th>发布者</th><th>签名</th><th>状态</th><th style="width:150px">操作</th></tr></thead>
         <tbody>${installed.length ? installed.map(renderInstalledRow).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">暂无已安装插件</td></tr>'}</tbody>
@@ -83,7 +83,7 @@ function renderPlugins(installed, catalog) {
     </div>
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">
-        <h3 style="margin:0">🛒 插件市场</h3>
+        <h3 style="margin:0">${icon('cart')} 插件市场</h3>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <input type="text" id="plugin-install-name" placeholder="按名称安装 (publisher/name)" style="width:200px" title="也可输入发布者限定名，如 easybot/slack">
           <button class="btn btn-sm btn-primary" id="plugin-install-btn">安装</button>
@@ -91,8 +91,8 @@ function renderPlugins(installed, catalog) {
       </div>
       <div style="display:flex;gap:6px;margin-bottom:12px">
         <input type="text" id="plugin-search" placeholder="搜索市场插件 (名称/描述/标签)..." style="flex:1">
-        <button class="btn btn-sm" id="plugin-search-btn">🔍 搜索</button>
-        <button class="btn btn-sm" id="plugin-refresh">🔄 刷新</button>
+        <button class="btn btn-sm" id="plugin-search-btn">${icon('search')} 搜索</button>
+        <button class="btn btn-sm" id="plugin-refresh">${icon('refresh')} 刷新</button>
       </div>
       <div class="table-wrapper"><table>
         <thead><tr><th>插件</th><th>发布者</th><th>描述</th><th>标签</th><th style="width:80px">操作</th></tr></thead>
@@ -125,10 +125,10 @@ function showTrustConfirm(name, publisher, onDone) {
   overlay.dataset.modalKey = modalKey;
   overlay.innerHTML = `
     <div class="modal-card" style="max-width:480px">
-      <div class="modal-header"><h3>🛡️ 信任发布者</h3><button class="modal-close" title="取消">&times;</button></div>
+      <div class="modal-header"><h3>${icon('shield')} 信任发布者</h3><button class="modal-close" title="取消">&times;</button></div>
       <div style="padding:16px;font-size:13px;line-height:1.8;color:var(--text-secondary)">
         <p>插件 <strong>${escapeHtml(name)}</strong> 的发布者 <strong>${escapeHtml(publisher || '未知')}</strong> 不在受信任列表。</p>
-        <p>⚠️ 签名只能证明<b>作者与完整性</b>，<b>不能证明代码安全</b>。插件以宿主权限运行，无沙箱隔离。</p>
+        <p>${icon('alert')} 签名只能证明<b>作者与完整性</b>，<b>不能证明代码安全</b>。插件以宿主权限运行，无沙箱隔离。</p>
         <p style="color:var(--text-muted)">确认后本次安装继续；不会自动加入长期信任（如需长期信任，请使用 CLI <code>plugin trust</code>）。</p>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--border-muted)">

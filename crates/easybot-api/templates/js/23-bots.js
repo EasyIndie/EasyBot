@@ -7,18 +7,6 @@ let botsTotal = 0;
 let botsPlatformFilter = '';
 let botsCache = [];
 
-const BOT_PLATFORM_LABELS = {
-  telegram: '✈️ Telegram',
-  discord: '🎮 Discord',
-  feishu: '📘 飞书',
-  qq: '🐧 QQ',
-  wechat: '💬 微信',
-};
-
-function botPlatformLabel(platform) {
-  return BOT_PLATFORM_LABELS[platform] || ('🔌 ' + platform);
-}
-
 // 已注册的 transport 类型（下拉数据源）。
 // 必须用 /bots/platforms（注册类型）而不是 /bots（实例）：后者在「一个 bot 都还没建」
 // 时是空的，会导致「下拉无选项 → 建不了第一个 bot」的死锁。
@@ -110,21 +98,20 @@ async function loadBots() {
     // 提示：已注册平台但还没有 bot（常见于刚从环境变量迁移上来）
     await renderBotHints(bots);
 
+    const pager = botsPagerState(botsTotal, botsPage, botsPageSize, bots.length);
+    const connected = bots.filter(b => b.connected).length;
     const summary = document.getElementById('bots-summary');
     if (summary) {
-      const connected = bots.filter(b => b.connected).length;
-      summary.textContent = `共 ${botsTotal} 个实例（本页 ${bots.length}，已连接 ${connected}）`;
+      summary.textContent = botsTotal === 0
+        ? pager.range
+        : `共 ${botsTotal} 个实例 · ${pager.range} · 已连接 ${connected}`;
     }
     const pageLabel = document.getElementById('bots-page');
-    if (pageLabel) {
-      const from = botsTotal === 0 ? 0 : botsPage * botsPageSize + 1;
-      const to = botsPage * botsPageSize + bots.length;
-      pageLabel.textContent = `${from}–${to} / ${botsTotal}`;
-    }
+    if (pageLabel) pageLabel.textContent = pager.label;
     const prev = document.getElementById('bots-prev');
     const next = document.getElementById('bots-next');
-    if (prev) prev.disabled = botsPage === 0;
-    if (next) next.disabled = (botsPage + 1) * botsPageSize >= botsTotal;
+    if (prev) prev.disabled = pager.prevDisabled;
+    if (next) next.disabled = pager.nextDisabled;
 
     loading.style.display = 'none';
     content.style.display = 'block';
@@ -136,8 +123,9 @@ async function loadBots() {
 
 function renderBotsTable(bots) {
   if (bots.length === 0) {
-    return `<div class="card" style="text-align:center;color:var(--text-muted);padding:24px">
-      还没有 bot。点击「➕ 新建 bot」创建第一个实例。
+    return `<div class="card" style="text-align:center;color:var(--text-muted);padding:28px 24px">
+      <div style="color:var(--text-faint);margin-bottom:8px">${icon('bot', { size: 28 })}</div>
+      还没有 bot，点击上方「新建 bot」创建第一个实例。
     </div>`;
   }
   const rows = bots.map(b => {
@@ -167,18 +155,18 @@ function renderBotsTable(bots) {
         <div style="font-weight:600;color:var(--text-primary)">${escapeHtml(b.id)}</div>
         <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">${escapeHtml(b.data_dir || '')}</div>
       </td>
-      <td>${escapeHtml(botPlatformLabel(b.platform))}</td>
+      <td>${platformHtml(b.platform)}</td>
       <td><span class="badge ${statusClass}" title="${escapeHtml(view.title)}">${escapeHtml(statusText)}</span>${retry}${countdown}${errorHtml}</td>
       <td>
         <span class="muted-time" title="${b.last_message_at ? new Date(b.last_message_at).toLocaleString() : '从未收发消息'}">${escapeHtml(formatRelativeTime(b.last_message_at))}</span>
       </td>
       <td>${enabledBadge} ${tokenBadge}</td>
       <td><div class="row-actions">
-        <button class="btn btn-sm bot-action" data-bot="${escapeHtml(b.id)}" data-action="start" ${b.connected ? 'disabled' : ''}>启动</button>
-        <button class="btn btn-sm bot-action" data-bot="${escapeHtml(b.id)}" data-action="stop" ${b.connected ? '' : 'disabled'}>停止</button>
-        <button class="btn btn-sm bot-edit" data-bot="${escapeHtml(b.id)}">编辑</button>
-        <button class="btn btn-sm bot-copy" data-bot="${escapeHtml(b.id)}" title="以相同平台新建一个实例">复制</button>
-        <button class="btn btn-sm btn-danger bot-action" data-bot="${escapeHtml(b.id)}" data-action="delete">删除</button>
+        <button class="btn btn-sm bot-action" data-bot="${escapeHtml(b.id)}" data-action="start" title="启动并连接" ${b.connected ? 'disabled' : ''}>${icon('play', { size: 12 })}启动</button>
+        <button class="btn btn-sm bot-action" data-bot="${escapeHtml(b.id)}" data-action="stop" title="停止连接" ${b.connected ? '' : 'disabled'}>${icon('stop', { size: 12 })}停止</button>
+        <button class="btn btn-sm bot-edit" data-bot="${escapeHtml(b.id)}">${icon('edit', { size: 12 })}编辑</button>
+        <button class="btn btn-sm bot-copy" data-bot="${escapeHtml(b.id)}" title="以相同平台新建一个实例">${icon('copy', { size: 12 })}复制</button>
+        <button class="btn btn-sm btn-danger bot-action" data-bot="${escapeHtml(b.id)}" data-action="delete">${icon('trash', { size: 12 })}删除</button>
       </div></td>
     </tr>`;
   }).join('');
@@ -186,6 +174,22 @@ function renderBotsTable(bots) {
     <thead><tr><th>Bot ID</th><th>平台</th><th>状态</th><th>最近消息</th><th>配置</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
+}
+
+// 翻页状态（纯函数，便于单测）：页码文案 + 统计文案 + 按钮禁用。
+// 页码用「当页 / 总页数」，统计用「共 N · 第 a–b 条 · 已连接 c」，
+// 两者分列翻页区左右两侧，避免挤在按钮中间导致对不齐。
+function botsPagerState(total, page, pageSize, pageCount) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total === 0 ? 0 : page * pageSize + 1;
+  const to = page * pageSize + (pageCount || 0);
+  return {
+    pages,
+    label: `${page + 1} / ${pages}`,
+    range: total === 0 ? '共 0 个实例' : `第 ${from}–${to} 条`,
+    prevDisabled: page === 0,
+    nextDisabled: (page + 1) * pageSize >= total,
+  };
 }
 
 // 复制 bot：同平台新建实例，凭据留空由用户填（多租户常见操作）
@@ -299,7 +303,13 @@ async function openBotModal(id) {
   const bot = id ? botsCache.find(b => b.id === id) : null;
   await ensureBotPlatformOptions(bot ? [bot.platform] : []);
 
-  document.getElementById('bot-modal-title').textContent = bot ? `编辑 bot：${bot.id}` : '新建 bot';
+  document.getElementById('bot-modal-title').textContent = bot ? `编辑 ${bot.id}` : '新建 bot';
+  const subtitle = document.getElementById('bot-modal-subtitle');
+  if (subtitle) {
+    subtitle.textContent = bot
+      ? `${bot.platform} · 修改后立即写入 bots.yaml`
+      : 'bots.yaml 中的一个独立实例；保存后立即生效';
+  }
   const idInput = document.getElementById('bot-form-id');
   idInput.value = bot ? bot.id : '';
   idInput.disabled = !!bot; // 路由身份不可改（会话 key/target 前缀）
@@ -316,14 +326,17 @@ async function openBotModal(id) {
   }
   document.getElementById('bot-form-token').value = '';
   document.getElementById('bot-form-token').placeholder = bot && bot.token_configured
-    ? '已配置（留空 = 保持不变）'
-    : '留空 = 不设置；建议填写 ${TELEGRAM_BOT_TOKEN}';
+    ? '已配置 · 留空表示保持不变'
+    : '留空 = 不设置；建议填写 ${VAR} 引用';
   document.getElementById('bot-form-clear-token').checked = false;
   // 「清空已有凭据」只对编辑有意义；新建时隐藏整行
   const clearRow = document.getElementById('bot-form-clear-token-row');
   if (clearRow) clearRow.style.display = bot ? '' : 'none';
   document.getElementById('bot-form-base-url').value = '';
   document.getElementById('bot-form-data-dir').value = bot ? (bot.data_dir || '') : '';
+  // 只有编辑且确实填了高级字段时才自动展开，新建时保持收起
+  const advanced = document.getElementById('bot-form-advanced');
+  if (advanced) advanced.open = !!(bot && (bot.base_url || bot.data_dir));
   document.getElementById('bot-form-enabled').checked = bot ? !!bot.enabled : true;
   document.getElementById('bot-form-error').textContent = '';
   modal.dataset.botId = bot ? bot.id : '';
@@ -420,6 +433,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   const cancel = document.getElementById('bot-form-cancel');
   if (cancel) cancel.addEventListener('click', closeBotModal);
+  document.getElementById('bot-modal-close')?.addEventListener('click', closeBotModal);
+  // 点遮罩空白处关闭（与其它弹窗一致）
+  document.getElementById('bot-modal')?.addEventListener('click', e => {
+    if (e.target.id === 'bot-modal') closeBotModal();
+  });
   const save = document.getElementById('bot-form-save');
   if (save) save.addEventListener('click', () => saveBotModal(save));
 });
@@ -441,12 +459,12 @@ async function renderBotHints(bots) {
     hint.style.display = 'block';
     hint.innerHTML = `<div class="card" style="border-color:var(--warning);margin-bottom:12px">
       <div style="font-size:13px;color:var(--text-secondary)">
-        💡 检测到 <strong>${missing.length}</strong> 个已注册但没有 bot 实例的平台：
-        ${missing.map(p => `<code>${escapeHtml(p)}</code>`).join('、')}
-        。<br>
-        <span style="font-size:12px;color:var(--text-muted)">
-          自 v0.0.48 起必须显式创建 bot（不再"设了环境变量就自动启用"）。
-          点「➕ 新建 bot」选择平台即可；token 建议写 <code>${'$'}{'${VAR}'}</code> 引用。
+        <span class="ico-inline" style="color:var(--warning)">${icon('info')}</span>
+        检测到 <strong>${missing.length}</strong> 个已注册但没有 bot 实例的平台：
+        ${missing.map(p => `<code>${escapeHtml(p)}</code>`).join('、')}。
+        <span style="font-size:12px;color:var(--text-muted);display:block;margin-top:4px">
+          必须显式创建 bot（设了环境变量不会自动启用）。点「新建 bot」选择平台；
+          token 建议写 <code>${'$'}{'${VAR}'}</code> 引用。
         </span>
       </div>
     </div>`;
@@ -456,6 +474,15 @@ async function renderBotHints(bots) {
 }
 
 // ── 批量导入：粘贴 bots.yaml 片段 / YAML 数组 ───────────────────
+const BOTS_IMPORT_SAMPLE = `bots:
+  - id: telegram-work
+    platform: telegram
+    token: \${TELEGRAM_WORK_TOKEN}
+  - id: wechat
+    platform: wechat
+    token: \${WECHAT_TOKEN}
+    enabled: true`;
+
 function openImportModal() {
   const modal = document.getElementById('bots-import-modal');
   if (!modal) return;
@@ -464,6 +491,7 @@ function openImportModal() {
   document.getElementById('bots-import-progress').textContent = '';
   modal.style.display = 'flex';
   document.body.style.overflow = 'hidden';
+  document.getElementById('bots-import-text')?.focus();
 }
 
 function closeImportModal() {
@@ -574,6 +602,17 @@ async function runImport(button) {
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('bots-import-btn')?.addEventListener('click', openImportModal);
   document.getElementById('bots-import-cancel')?.addEventListener('click', closeImportModal);
+  document.getElementById('bots-import-close')?.addEventListener('click', closeImportModal);
+  document.getElementById('bots-import-modal')?.addEventListener('click', e => {
+    if (e.target.id === 'bots-import-modal') closeImportModal();
+  });
+  document.getElementById('bots-import-sample')?.addEventListener('click', () => {
+    const text = document.getElementById('bots-import-text');
+    if (!text) return;
+    if (text.value.trim() && !window.confirm('替换当前内容为示例？')) return;
+    text.value = BOTS_IMPORT_SAMPLE;
+    text.focus();
+  });
   const runBtn = document.getElementById('bots-import-run');
   if (runBtn) runBtn.addEventListener('click', () => runImport(runBtn));
 });

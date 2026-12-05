@@ -18,6 +18,27 @@
   - 升级提示：外部脚本把 `/adapters` 列表换成 `/bots` 即可；`/adapters/types` 换成
     `/bots/platforms`。
 
+- **管理后台 UI 重做（Bots 页）**：
+  - 翻页区独立成 `table-footer`：左侧统计（`共 N 个实例 · 第 a–b 条 · 已连接 c`），
+    右侧页码（`当页 / 总页数`）+「上一页 / 下一页」，**去掉箭头字符**；
+    页码用等宽数字（`tabular-nums`）与固定最小宽度，翻页时不左右跳动、与表格右缘对齐；
+  - 删除 Bots 页顶部「bot 定义的唯一真值是 bots.yaml…」说明段落（信息已在弹窗与文档里）；
+  - 工具栏按钮与表格操作列统一为 **图标 + 文字**（新建/导入/刷新、启动/停止/编辑/复制/删除）。
+- **新建 bot / 批量导入弹窗重做**：
+  - 新建：图标化标题 + 副标题、平台与 Bot ID 两列并排、字段说明就近显示、
+    `baseUrl` / `dataDir` 收进「高级选项」折叠区、启用开关做成整行卡片、底部固定操作栏；
+  - 导入：左侧 YAML 编辑器 + 右侧字段速查（`id`/`platform`/`token`/`enabled`）、
+    「填充示例」一键插入、错误逐条列出（等宽字体）、进度与错误分区显示。
+- **图标体系：emoji → 内联 SVG**（跨平台外观一致）：
+  - 新增 `templates/js/01-icons.js`：Feather 风格线性图标（24×24 / 2px stroke /
+    `currentColor`）与 `icon()` / `platformHtml()` / `iconNames()`；
+  - 管理后台、首页、文档页所有 emoji 图标（按钮、标题、状态点、平台标识、
+    弹窗、提示条、复选框勾选）全部替换为 SVG 或纯 CSS 形状 —— 同一个页面在
+    Windows / macOS / Linux / 移动端渲染完全一致，不再受 emoji 字体影响；
+  - 平台列改为「品牌色线性图标 + 名称」（`platform-cell` 固定图标宽度，文字成列对齐）；
+  - 新增 `templates/tests/icons.test.js` 守卫：布局里禁止 emoji、每个
+    `data-icon="x"` 必须在 `ICON_PATHS` 中存在（防拼错静默丢图标）、CSS 里不得有 emoji 伪元素。
+
 ### Added
 
 - **Bots 表格新增「最近消息」列**：显示 `3 分钟前 / 2 小时前 / 3 天前`（悬停看绝对时间，

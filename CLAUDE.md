@@ -65,11 +65,16 @@ make ui-smoke    # 端到端冒烟：0 bot 建 bot / 下拉数据源 / 热模板
 | `templates/js/*.js`、`css/*.css`、`admin_layout.html` | 保存 → 浏览器 1 秒内自动刷新（**不用编译**） |
 | Rust 代码 | 重启 `make ui`（cargo 会重新编译） |
 
-两条硬约束（都有测试守着）：
+三条硬约束（都有测试守着）：
 1. `dev_assets::render_admin(false)` 必须与 `build.rs` 产物**逐字节一致**
    （`dev_assets::tests::dev_assembly_matches_build_output`），否则本地看着对、
    编译进二进制的不一样。
-2. 管理后台的**数据源语义**：`/api/v1/bots` 是**实例**，
+2. 管理后台的**图标**必须用内联 SVG（`templates/js/01-icons.js` 的 `icon()` /
+   `platformHtml()`，布局里写 `<span data-icon="name">` 由 `hydrateIcons()` 水合），
+   **不要用 emoji**：同一 emoji 在不同平台由不同字体渲染，形状/配色/基线都不一致，
+   会导致按钮与表格在 Windows/macOS/Linux 上错位。`templates/tests/icons.test.js`
+   会拦截 emoji 回潮与拼错的图标名。
+3. 管理后台的**数据源语义**：`/api/v1/bots` 是**实例**，
    `/api/v1/bots/platforms` 是**已注册类型**。下拉框必须用后者 —— 用前者会出现
    「0 个 bot → 下拉为空 → 建不了第一个 bot」的死锁（v0.0.48 踩过）。
 

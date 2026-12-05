@@ -59,14 +59,14 @@ document.getElementById('config-save-btn').addEventListener('click', async () =>
       editor.setSelectionRange(pos, pos);
       editor.scrollTop = editor.scrollHeight * (line / (raw.split('\n').length || 1));
     }
-    msg.innerHTML = '<span class="error-msg" style="display:inline-block;background:#471a1a;border:1px solid #f851494d;border-radius:6px;padding:6px 10px">❌ JSON 格式错误' + escapeHtml(hint) + '<br><span style="font-size:11px;color:#f85149cc">' + escapeHtml(e.message) + '</span></span>';
+    msg.innerHTML = '<span class="error-msg" style="display:inline-block;background:#471a1a;border:1px solid #f851494d;border-radius:6px;padding:6px 10px">' + icon('xCircle') + ' JSON 格式错误' + escapeHtml(hint) + '<br><span style="font-size:11px;color:#f85149cc">' + escapeHtml(e.message) + '</span></span>';
     endAction('config-save', saveButton);
     return;
   }
   editor.style.borderColor = '';
   try {
     await api('/api/v1/config', { method: 'PUT', body: JSON.parse(document.getElementById('config-editor').value) });
-    msg.innerHTML = '<span class="success-msg">✅ 配置已更新（重启后生效）</span>';
+    msg.innerHTML = '<span class="success-msg">' + icon('checkCircle') + ' 配置已更新（重启后生效）</span>';
     showToast('配置已更新（重启后生效）', 'success');
     configEditMode = false;
     document.getElementById('config-editor').style.display = 'none';
@@ -77,10 +77,10 @@ document.getElementById('config-save-btn').addEventListener('click', async () =>
   } catch (e) {
     if (e.status === 409) {
       // 后端设计如此：运行时不可热更新配置，需审阅后重启。这不是失败。
-      msg.innerHTML = '<span class="success-msg">ℹ️ 运行时不可热更新配置：请将上述内容写入 <code>gateway.yaml</code> / <code>gateway.local.yaml</code>，重启 EasyBot 后生效。</span>';
+      msg.innerHTML = '<span class="success-msg">' + icon('info') + ' 运行时不可热更新配置：请将上述内容写入 <code>gateway.yaml</code> / <code>gateway.local.yaml</code>，重启 EasyBot 后生效。</span>';
       showToast('配置变更需审阅后重启生效', 'info');
     } else {
-      msg.innerHTML = '<span class="error-msg">❌ 保存失败: ' + escapeHtml(e.message) + '</span>';
+      msg.innerHTML = '<span class="error-msg">' + icon('xCircle') + ' 保存失败: ' + escapeHtml(e.message) + '</span>';
     }
   } finally {
     endAction('config-save', saveButton);

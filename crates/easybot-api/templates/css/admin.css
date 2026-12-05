@@ -100,7 +100,6 @@ input[type="checkbox"] { inline-size: 16px; block-size: 16px; }
 .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
 .row-actions > .btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 78px; }
 .row-actions > .btn-danger { min-width: 68px; }
-.row-actions .btn-ico { font-size: 11px; line-height: 1; opacity: .85; }
 
 /* 输入框 + 右侧小按钮（如 Bot ID 的「建议」） */
 .input-with-action { display: flex; gap: 8px; align-items: center; }
@@ -225,7 +224,11 @@ label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom
 .checkbox-grid .cg-all label { display: inline-flex !important; align-items: center; gap: 5px; padding: 5px 14px; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-primary); user-select: none; background: var(--border-muted); border-radius: 18px; transition: all .2s; margin-bottom: 0; border: 1.5px solid transparent; position: relative; }
 .checkbox-grid .cg-all label:hover { background: var(--border-default); border-color: var(--text-faint); transform: translateY(-1px); }
 .checkbox-grid .cg-all label:has(input:checked) { background: #1a2a47; color: var(--accent); border-color: var(--accent); box-shadow: 0 0 8px rgba(88,166,255,.15); }
-.checkbox-grid .cg-all label:has(input:checked)::before { content: '✓'; font-size: 11px; font-weight: 700; }
+.checkbox-grid .cg-all label:has(input:checked)::before {
+  content: ''; width: 4px; height: 8px; flex: 0 0 auto;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg) translateY(-1px);
+}
 
 /* Group container */
 .checkbox-grid .cg-group { padding: 3px 3px 4px; }
@@ -242,7 +245,11 @@ label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom
 .checkbox-grid .cg-items label { display: inline-flex !important; align-items: center; gap: 2px; padding: 3px 9px; background: var(--border-muted); border-radius: 12px; cursor: pointer; font-size: 11px; color: var(--text-secondary); transition: all .15s; user-select: none; border: 1.5px solid transparent; margin-bottom: 0; position: relative; }
 .checkbox-grid .cg-items label:hover { background: var(--border-default); border-color: var(--text-faint); transform: translateY(-1px); box-shadow: 0 2px 6px rgba(0,0,0,.18); }
 .checkbox-grid .cg-items label:has(input:checked) { background: #152238; border-color: var(--accent); color: var(--accent); box-shadow: 0 0 8px rgba(88,166,255,.1); }
-.checkbox-grid .cg-items label:has(input:checked)::before { content: '✓'; font-size: 9px; font-weight: 700; }
+.checkbox-grid .cg-items label:has(input:checked)::before {
+  content: ''; width: 3px; height: 6px; flex: 0 0 auto; margin-right: 3px;
+  border-right: 1.8px solid currentColor; border-bottom: 1.8px solid currentColor;
+  transform: rotate(45deg) translateY(-1px);
+}
 .checkbox-grid .cg-items label:has(input:disabled) { opacity: .28; cursor: not-allowed; filter: grayscale(.6); }
 .checkbox-grid .cg-items label:has(input:disabled):hover { transform: none; box-shadow: none; border-color: transparent; }
 
@@ -298,3 +305,142 @@ label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom
   /* Config 按钮组换行 */
   #tab-config > div[style*="display:flex"] { flex-wrap: wrap; }
 }
+
+
+/* ── 线性图标（内联 SVG）───────────────────────────────────── */
+/* 图标尺寸由 width/height 属性给出，这里只保证垂直居中与不参与换行 */
+.ico { display: inline-block; vertical-align: -0.15em; flex: 0 0 auto; }
+.ico-wrap { display: inline-flex; align-items: center; vertical-align: -0.15em; }
+/* 行内图标（跟在文字前的警示/提示）：随首行文字对齐，不打断换行 */
+.ico-inline { display: inline-flex; align-items: center; vertical-align: -0.15em; margin-right: 5px; }
+/* 按钮里「图标 + 文字」的间距（不用空格字符，避免不同字体宽度差异） */
+.btn > .ico-wrap + * , .btn > .ico-wrap:not(:last-child) { margin-right: 6px; }
+.btn > .ico-wrap:last-child { margin-right: 0; }
+.btn .ico { pointer-events: none; }
+.btn-ghost { background: transparent; border-color: var(--border-default); color: var(--text-secondary); }
+.btn-ghost:hover { background: var(--border-muted); color: var(--text-primary); }
+/* 顶栏返回首页的链接（原来是 emoji 箭头） */
+.header-link { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); text-decoration: none; font-size: 13px; margin-right: 8px; }
+.header-link:hover { color: var(--text-primary); }
+/* 卡片标题里的图标与文字留一点空隙 */
+.card > h3, .card h3 { gap: 6px; }
+.card > h3 .ico, .card h3 .ico { margin-right: 4px; }
+
+/* 平台单元格：图标 + 名称，图标固定宽度保证文字左对齐成列 */
+.platform-cell { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.platform-cell > svg { flex: 0 0 auto; }
+
+/* ── 列表工具栏 + 翻页区 ───────────────────────────────────── */
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.toolbar-select { width: 170px; flex: 0 0 auto; }
+@media (max-width: 640px) { .toolbar-select { width: 100%; } }
+
+/* 翻页区与表格左右对齐：统计在左、页码在右，顶部一条细线与表体分隔 */
+.table-footer {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+  margin-top: 4px; padding: 10px 2px 0;
+  border-top: 1px solid var(--border-muted);
+}
+.table-footer-info { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.pager { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.pager-btn {
+  min-width: 68px; padding: 5px 12px;
+  font-size: 12px; line-height: 18px;
+  border-radius: 6px; border: 1px solid var(--border-default);
+  background: transparent; color: var(--text-secondary);
+  cursor: pointer; transition: background .15s, color .15s, border-color .15s;
+  white-space: nowrap;
+}
+.pager-btn:hover:not(:disabled) { background: var(--border-muted); color: var(--text-primary); border-color: var(--text-faint); }
+.pager-btn:disabled { opacity: .4; cursor: not-allowed; }
+/* 页码：等宽数字 + 固定最小宽度，翻页时不会左右跳动 */
+.pager-page {
+  min-width: 66px; text-align: center;
+  font-size: 12px; color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  padding: 0 2px; white-space: nowrap;
+}
+
+/* ── 表单弹窗 ──────────────────────────────────────────────── */
+.modal-md { width: 560px; }
+.modal-lg { width: 760px; }
+.modal-head-line { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.modal-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 8px; flex: 0 0 auto;
+  background: #1a2a47; color: var(--accent); border: 1px solid #1f3b63;
+}
+.modal-subtitle { margin: 2px 0 0; font-size: 12px; color: var(--text-muted); font-weight: 400; }
+.modal-body { padding: 18px 20px; overflow-y: auto; }
+.modal-footer {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 12px 20px; border-top: 1px solid var(--border-muted);
+  background: var(--bg-tertiary); border-radius: 0 0 12px 12px;
+}
+/* 两列等宽表单行；窄屏自动堆叠 */
+.form-row { display: grid; grid-template-columns: 1fr 1.25fr; gap: 12px; }
+@media (max-width: 560px) { .form-row { grid-template-columns: 1fr; gap: 0; } }
+.label-tag {
+  margin-left: 6px; padding: 1px 6px; border-radius: 4px;
+  font-size: 10px; font-weight: 500; letter-spacing: .02em;
+  background: var(--border-muted); color: var(--text-faint);
+}
+.field-hint { margin: -4px 0 12px; font-size: 11px; line-height: 1.6; color: var(--text-faint); }
+.field-hint code, .modal-subtitle code { font-size: 11px; color: var(--text-muted); background: var(--border-muted); padding: 1px 4px; border-radius: 3px; }
+.form-error { color: var(--danger); font-size: 12px; margin-top: 8px; min-height: 0; }
+.form-error:empty { display: none; }
+/* 高级选项：默认折叠，避免新手被 baseUrl/dataDir 干扰 */
+.form-advanced { margin: 4px 0 14px; border: 1px solid var(--border-muted); border-radius: 8px; background: var(--bg-tertiary); }
+.form-advanced > summary {
+  display: flex; align-items: center; gap: 6px;
+  padding: 9px 12px; cursor: pointer; user-select: none;
+  font-size: 12px; color: var(--text-muted); list-style: none;
+}
+.form-advanced > summary::-webkit-details-marker { display: none; }
+.form-advanced > summary::before {
+  content: ''; width: 0; height: 0; flex: 0 0 auto;
+  border-left: 4px solid currentColor;
+  border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent;
+  transition: transform .15s;
+}
+.form-advanced[open] > summary::before { transform: rotate(90deg); }
+.form-advanced-body { padding: 2px 12px 12px; border-top: 1px solid var(--border-muted); }
+.form-advanced-body .form-group { margin-top: 10px; margin-bottom: 0; }
+.form-advanced-body .form-group + .form-group { margin-top: 10px; }
+/* 复选行：整行可点，卡片式，选中高亮 */
+.switch-row {
+  display: flex; align-items: center; gap: 9px;
+  padding: 10px 12px; margin: 0 0 4px;
+  border: 1px solid var(--border-muted); border-radius: 8px;
+  background: var(--bg-tertiary); cursor: pointer;
+  font-size: 13px; font-weight: 400; color: var(--text-secondary);
+}
+.switch-row:hover { border-color: var(--border-default); }
+.switch-row:has(input:checked) { border-color: #1f3b63; background: #141d2e; }
+.switch-row > span { font-size: 13px; }
+
+/* ── 批量导入 ──────────────────────────────────────────────── */
+.import-body { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; }
+@media (max-width: 720px) { .import-body { grid-template-columns: 1fr; } }
+.import-editor { display: flex; flex-direction: column; min-width: 0; }
+.import-editor-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.import-editor-title { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
+.import-editor textarea {
+  flex: 1 1 auto; min-height: 220px; margin: 0;
+  font-family: var(--font-mono); font-size: 12px; line-height: 1.6;
+  background: var(--bg-subtle); border: 1px solid var(--border-default); border-radius: 8px;
+  tab-size: 2;
+}
+.import-guide {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px; border-radius: 8px;
+  background: var(--bg-tertiary); border: 1px solid var(--border-muted);
+  font-size: 11px; line-height: 1.55; color: var(--text-muted);
+}
+.import-guide-item { display: flex; flex-direction: column; gap: 2px; }
+.import-guide-key { font-family: var(--font-mono); font-size: 11px; color: var(--accent); }
+.import-guide code { font-size: 10px; background: var(--border-muted); padding: 1px 3px; border-radius: 3px; color: var(--text-secondary); }
+.import-progress { grid-column: 1 / -1; font-size: 12px; color: var(--text-muted); }
+.import-progress:empty { display: none; }
+.import-body .form-error { grid-column: 1 / -1; white-space: pre-wrap; font-family: var(--font-mono); font-size: 11px; }

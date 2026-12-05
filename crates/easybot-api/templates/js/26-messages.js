@@ -55,15 +55,15 @@ document.getElementById('msg-send-btn').addEventListener('click', async () => {
   const result = document.getElementById('msg-send-result');
   if (!target || !text) { result.innerHTML = '<span class="error-msg">请输入 Target 和 Text</span>'; return; }
   if (!beginAction('message-send', btn, '发送中...')) return;
-  result.innerHTML = '<span style="color:var(--text-muted)">⏳ 正在发送...</span>';
+  result.innerHTML = '<span style="color:var(--text-muted)">' + icon('clock') + ' 正在发送...</span>';
   try {
     const data = await api('/api/v1/messages/send', { method: 'POST', body: { target, text, parseMode: parseMode || null } });
-    result.innerHTML = '<span class="success-msg">✅ 已发送 (id: ' + escapeHtml(String(data.messageId || '')) + ', status: ' + escapeHtml(String(data.status || '')) + ')</span>';
+    result.innerHTML = '<span class="success-msg">' + icon('checkCircle') + ' 已发送 (id: ' + escapeHtml(String(data.messageId || '')) + ', status: ' + escapeHtml(String(data.status || '')) + ')</span>';
     showToast('消息已发送', 'success');
     document.getElementById('msg-text').value = '';
     prependNewMessages();
   } catch (e) {
-    result.innerHTML = '<span class="error-msg">❌ 发送失败: ' + escapeHtml(e.message) + '</span>';
+    result.innerHTML = '<span class="error-msg">' + icon('xCircle') + ' 发送失败: ' + escapeHtml(e.message) + '</span>';
     showToast('发送失败: ' + e.message, 'error');
   } finally {
     endAction('message-send', btn);

@@ -15,7 +15,7 @@ function getDisplayName(s) {
 function copyKey(el, key) {
   navigator.clipboard.writeText(key).then(() => {
     const orig = el.textContent;
-    el.textContent = '✓ 已复制';
+    el.innerHTML = icon('check') + '已复制';
     el.style.color = 'var(--success, #22c55e)';
     setTimeout(() => {
       el.textContent = orig;
