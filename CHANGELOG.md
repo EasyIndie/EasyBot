@@ -61,6 +61,16 @@
 - **前端组件化**：新增 `js/02-ui.js`（`uiButton` / `uiField` / `uiNote` / `uiEmptyState`）；
   `.btn` 统一 `inline-flex + gap` 控制图标与文字间距，删掉各处手写 margin —— 间距只在一处定义。
 
+- **微信扫码登录搬到管理后台**（不用再看日志/终端）：
+  - 新增 `GET /api/v1/bots/{id}/login`：返回登录状态
+    （`waiting` / `scanned` / `confirmed` / `expired` / `failed`）+ **服务端渲染的二维码 SVG**
+    （纯 `<rect>`，不引前端库、无外部资源）；
+  - Bots 表格对未连接的微信实例显示 **扫码登录** 按钮；新建微信 bot 且启用后自动弹出二维码；
+  - 弹窗 2 秒轮询：等待扫码 → 已扫码待确认 → 登录成功自动刷新列表；过期自动刷新，超时提示重试；
+  - 终端仍会打印二维码（无头部署可用），但提示语改为指向管理后台。
+  - 实现要点：`AdapterInstance` 增加 `login` 共享单元格，由 `AdapterManager` 在 **connect 之前**
+    创建 —— 扫码发生在 `connect()` 内部，此时适配器还没进 `adapters` map，否则页面永远查不到二维码。
+
 ### Added
 
 - **Bots 表格新增「最近消息」列**：显示 `3 分钟前 / 2 小时前 / 3 天前`（悬停看绝对时间，
@@ -70,6 +80,15 @@
 
 ### Fixed
 
+- **API Key 页按钮显示成代码文本**：图标拼接写进了模板字符串
+  （页面上出现 `' + icon('shield', { size: 12 }) + 'Target 授权`）。
+  已修，并加了一条守卫测试：按字符追踪模板字符串状态，禁止在模板字符串里用 `' + icon(...)`
+  （单引号字符串里的同样写法是正确的，所以不能只做文本匹配）。
+- **日志里的告警收敛**：
+  - 「`bots.yaml` 含明文凭据」只在**每进程每文件**提示一次（此前每次加载都打一次）；
+  - QQ 的 `invalid session before READY` 属于**自愈**（intent 不匹配时自动切换），
+    降级为 INFO 并写明原因，不再看起来像故障；
+  - 静置观察 60s：`WARN`/`ERROR` 数量为 **0**（限流与管理员登录失败仍保留 WARN —— 它们是安全审计记录）。
 - **`bots.yaml` 会把密钥明文写回**（安全）：`BotsFile::load()` 把 `tokenFile` 的内容解析进
   内存的 `token` 字段，而任何一次 CRUD（创建/更新/清理）都会把内存模型序列化回文件 ——
   于是 `secrets/*.token` 的明文被复制进 `bots.yaml`。现在序列化时**有 `tokenFile` 就不写 `token``**，

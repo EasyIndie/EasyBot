@@ -490,3 +490,31 @@ label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom
 /* ── 批量导入：覆盖开关独占一行 ───────────────────────────── */
 .import-body .import-overwrite { grid-column: 1 / -1; margin: 0 0 4px; }
 .import-guide-tip { border-top: 1px dashed var(--border-muted); padding-top: 8px; color: var(--text-faint); }
+
+/* ── 扫码登录（微信）──────────────────────────────────────── */
+.login-body { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.login-qr {
+  display: flex; align-items: center; justify-content: center;
+  width: 236px; height: 236px; margin: 4px auto 12px;
+  border-radius: 10px; overflow: hidden;
+  background: #fff; border: 1px solid var(--border-default);
+}
+.login-qr svg { width: 100%; height: 100%; display: block; }
+.login-qr-placeholder {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 16px; font-size: 12px; line-height: 1.6;
+  color: var(--text-muted); background: var(--bg-tertiary);
+  width: 100%; height: 100%; justify-content: center;
+}
+.login-qr-fallback {
+  font-family: var(--font-mono); font-size: 10px; word-break: break-all;
+  color: #0f0f1a; padding: 10px; text-align: left; max-height: 100%; overflow: auto;
+}
+.login-status { display: flex; align-items: center; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.login-hint { font-size: 12px; color: var(--text-muted); }
+.login-steps {
+  margin: 14px 0 0; padding-left: 18px; text-align: left;
+  font-size: 12px; line-height: 1.8; color: var(--text-muted);
+  max-width: 380px;
+}
+.login-steps li { margin-bottom: 2px; }

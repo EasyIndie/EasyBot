@@ -1,6 +1,6 @@
 ---
 source: crates/easybot-api/src/openapi.rs
-assertion_line: 419
+assertion_line: 421
 expression: "ApiDoc::openapi()"
 ---
 {
@@ -1955,6 +1955,99 @@ expression: "ApiDoc::openapi()"
           },
           "404": {
             "description": "Bot not found"
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bots/{id}/login": {
+      "get": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "查询 bot 的扫码登录状态（微信个人号专用）",
+        "description": "管理后台用它把二维码画在页面上并轮询状态，用户不需要读终端/日志。\n非扫码平台返回 `supported: false`（不报错，前端据此隐藏入口）。",
+        "operationId": "get_bot_login",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "bot id（路由身份）",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Login challenge (QR code) state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotLoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bot not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "description": "Global, IP, or subject quota exceeded",
@@ -5742,6 +5835,54 @@ expression: "ApiDoc::openapi()"
           "total": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "BotLoginResponse": {
+        "type": "object",
+        "description": "二维码登录状态（微信个人号需要用户扫码；其它平台无此项）",
+        "required": [
+          "supported",
+          "status"
+        ],
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "二维码内容（登录 URL）；`status=idle` 时为空"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "给用户看的提示语"
+          },
+          "qr_svg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "服务端渲染好的二维码 SVG（直接插入页面即可，无需前端库）"
+          },
+          "status": {
+            "type": "string",
+            "description": "当前状态：`waiting` / `scanned` / `confirmed` / `expired` / `failed`；\n无挑战时为 `idle`",
+            "example": "waiting"
+          },
+          "supported": {
+            "type": "boolean",
+            "description": "该平台是否需要用户扫码登录"
+          },
+          "updated_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "状态更新时间（毫秒时间戳）"
           }
         }
       },

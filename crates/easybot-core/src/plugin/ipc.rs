@@ -1095,11 +1095,13 @@ mod instance_tests {
             id: "myplugin-work".to_string(),
             platform: "myplugin".to_string(),
             data_dir: dir.join("bots/myplugin-work"),
+            login: AdapterInstance::new_login_cell(),
         };
         let b = AdapterInstance {
             id: "myplugin".to_string(),
             platform: "myplugin".to_string(),
             data_dir: dir.join("bots/myplugin"),
+            login: AdapterInstance::new_login_cell(),
         };
         assert_ne!(a.data_dir, b.data_dir);
 

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+qrcode.workspace = true
 easybot-core = { path = "../easybot-core" }
 
 axum.workspace = true

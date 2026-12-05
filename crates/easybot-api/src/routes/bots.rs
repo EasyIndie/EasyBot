@@ -671,3 +671,161 @@ pub async fn cleanup_bots(
         .map_err(backend_error)?;
     Ok(Json(CleanupBotsResponse::from_report(report, dry_run)))
 }
+
+/// 二维码登录状态（微信个人号需要用户扫码；其它平台无此项）
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BotLoginResponse {
+    /// 该平台是否需要用户扫码登录
+    pub supported: bool,
+    /// 当前状态：`waiting` / `scanned` / `confirmed` / `expired` / `failed`；
+    /// 无挑战时为 `idle`
+    #[schema(example = "waiting")]
+    pub status: String,
+    /// 二维码内容（登录 URL）；`status=idle` 时为空
+    pub content: Option<String>,
+    /// 服务端渲染好的二维码 SVG（直接插入页面即可，无需前端库）
+    pub qr_svg: Option<String>,
+    /// 给用户看的提示语
+    pub hint: Option<String>,
+    /// 状态更新时间（毫秒时间戳）
+    pub updated_at: Option<i64>,
+}
+
+/// 把二维码内容渲染成内联 SVG（失败返回 None，前端回退显示 content 文本）
+///
+/// 自己按模块矩阵拼 SVG（而不是引入 `qrcode` 的 svg feature）：
+/// 输出只有 `<rect>`，体积小、颜色跟随主题，且不改变 workspace 的依赖特性。
+/// 每个暗模块按**连续水平段**合并成一个矩形，避免上千个 `<rect>`。
+pub(crate) fn render_qr_svg(content: &str) -> Option<String> {
+    use qrcode::{Color, QrCode};
+
+    const QUIET_ZONE: usize = 2;
+    let code = QrCode::new(content.as_bytes()).ok()?;
+    let width = code.width();
+    let colors = code.to_colors();
+    let total = width + QUIET_ZONE * 2;
+
+    let mut rects = String::new();
+    for y in 0..width {
+        let mut x = 0;
+        while x < width {
+            if colors[y * width + x] != Color::Dark {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < width && colors[y * width + x] == Color::Dark {
+                x += 1;
+            }
+            let run = x - start;
+            let _ = std::fmt::Write::write_fmt(
+                &mut rects,
+                format_args!(
+                    r#"<rect x="{}" y="{}" width="{}" height="1"/>"#,
+                    start + QUIET_ZONE,
+                    y + QUIET_ZONE,
+                    run
+                ),
+            );
+        }
+    }
+
+    Some(format!(
+        concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total} {total}" "#,
+            r#"width="220" height="220" shape-rendering="crispEdges" role="img" "#,
+            r#"aria-label="登录二维码">"#,
+            r##"<rect width="{total}" height="{total}" fill="#ffffff"/>"##,
+            r##"<g fill="#0f0f1a">{rects}</g></svg>"##,
+        ),
+        total = total,
+        rects = rects,
+    ))
+}
+
+/// 查询 bot 的扫码登录状态（微信个人号专用）
+///
+/// 管理后台用它把二维码画在页面上并轮询状态，用户不需要读终端/日志。
+/// 非扫码平台返回 `supported: false`（不报错，前端据此隐藏入口）。
+#[utoipa::path(
+    get,
+    path = "/api/v1/bots/{id}/login",
+    tag = "Bots",
+    params(("id" = String, Path, description = "bot id（路由身份）")),
+    responses(
+        (status = 200, description = "Login challenge (QR code) state", body = BotLoginResponse),
+        (status = 404, description = "Bot not found", body = easybot_core::types::error::ApiErrorResponse),
+    )
+)]
+pub async fn get_bot_login(
+    State(state): State<AppState>,
+    Extension(actor): Extension<easybot_core::auth::AuthInfo>,
+    Path(id): Path<String>,
+) -> Result<Json<BotLoginResponse>, ApiError> {
+    let _ = &actor;
+    // 存在性检查（不存在 → 404，而不是静默 supported:false）
+    let view = state
+        .bot_admin
+        .get(&id)
+        .await
+        .map_err(|error| match error {
+            easybot_core::adapter::BotAdminError::NotFound(_) => {
+                ApiError(GatewayError::PlatformNotFound(id.clone()))
+            }
+            other => ApiError(GatewayError::Internal(other.to_string())),
+        })?;
+
+    let challenge = state.adapter_manager.login_challenge(&id).await;
+    let Some(challenge) = challenge else {
+        return Ok(Json(BotLoginResponse {
+            supported: view.config.platform == "wechat",
+            status: "idle".to_string(),
+            content: None,
+            qr_svg: None,
+            hint: (view.config.platform == "wechat").then(|| {
+                if view.connected {
+                    "已登录（无需扫码）".to_string()
+                } else {
+                    "等待适配器生成二维码…（点「修复」可重新获取）".to_string()
+                }
+            }),
+            updated_at: None,
+        }));
+    };
+
+    Ok(Json(BotLoginResponse {
+        supported: true,
+        status: challenge.status.as_str().to_string(),
+        qr_svg: render_qr_svg(&challenge.content),
+        content: Some(challenge.content),
+        hint: challenge.hint,
+        updated_at: Some(challenge.updated_at_ms),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qr_svg_is_self_contained_svg_with_rects() {
+        let svg = render_qr_svg("https://example.com/login?token=abc").expect("should render");
+        assert!(svg.starts_with("<svg "), "{svg:.60}");
+        assert!(svg.ends_with("</svg>"));
+        assert!(svg.contains("viewBox="));
+        // 每个暗模块 → 至少一个 <rect>
+        assert!(svg.matches("<rect ").count() > 20, "二维码应有多个模块");
+        // 不引入外部资源（前端 CSP / 离线可用）
+        assert!(!svg.contains("http://") || svg.contains("http://www.w3.org/2000/svg"));
+        assert!(!svg.contains("<script"));
+    }
+
+    #[test]
+    fn qr_svg_handles_empty_content_gracefully() {
+        // 空内容不会 panic：要么渲染成「空二维码」，要么返回 None —— 两者都可接受，
+        // 前端另有「暂无二维码」占位。
+        if let Some(svg) = render_qr_svg("") {
+            assert!(svg.contains("<svg"));
+        }
+    }
+}

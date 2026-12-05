@@ -185,14 +185,14 @@ async function loadApiKeys() {
         // 图标在所有状态都保留（含 disabled），否则同一列按钮宽度会跳变
         const debugBtn = k.revoked
           ? '<button class="btn btn-sm" disabled>' + icon('search', { size: 12 }) + '调试</button>'
-          : `<button class="btn btn-sm api-key-action" data-action="debug" data-key-id="${keyId}">' + icon('search', { size: 12 }) + '调试</button>`;
+          : `<button class="btn btn-sm api-key-action" data-action="debug" data-key-id="${keyId}">${icon('search', { size: 12 })}调试</button>`;
         const rotateBtn = k.revoked
           ? '<button class="btn btn-sm" disabled>' + icon('refresh', { size: 12 }) + '轮换</button>'
-          : `<button class="btn btn-sm api-key-action" data-action="rotate" data-key-id="${keyId}">' + icon('refresh', { size: 12 }) + '轮换</button>`;
+          : `<button class="btn btn-sm api-key-action" data-action="rotate" data-key-id="${keyId}">${icon('refresh', { size: 12 })}轮换</button>`;
         const revokeBtn = k.revoked
-          ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}">' + icon('trash', { size: 12 }) + '删除</button>`
-          : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}">' + icon('ban', { size: 12 }) + '吊销</button>`;
-        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}">' + icon('shield', { size: 12 }) + 'Target 授权</button>`;
+          ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}">${icon('trash', { size: 12 })}删除</button>`
+          : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}">${icon('ban', { size: 12 })}吊销</button>`;
+        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}">${icon('shield', { size: 12 })}Target 授权</button>`;
         html += `<tr>
           <td style="white-space:nowrap"><strong>${keyName}</strong></td>
           <td style="font-family:monospace;font-size:12px">${escapeHtml(masked)}</td>

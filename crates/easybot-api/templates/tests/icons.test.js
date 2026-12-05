@@ -90,6 +90,32 @@ describe('样式契约', () => {
 });
 
 describe('脚本契约', () => {
+  it('模板字符串里不能用字符串拼接的图标（会原样显示成代码文本）', () => {
+    // 回归：`...>' + icon('shield') + '文字` 写在**模板字符串**里不会拼接，
+    // 页面上会原样显示成 "' + icon('shield', { size: 12 }) + 'Target 授权"。
+    // 单引号字符串里的同样写法是正确的，所以必须按字符追踪模板字符串状态。
+    const offenders = [];
+    for (const file of jsFiles) {
+      const source = read(`${dir}${file}`);
+      let inTemplate = false;
+      let line = 1;
+      for (let i = 0; i < source.length; i++) {
+        const ch = source[i];
+        if (ch === '\n') line += 1;
+        const escaped = source[i - 1] === '\\';
+        if (ch === '`' && !escaped) {
+          inTemplate = !inTemplate;
+          continue;
+        }
+        if (inTemplate && source.startsWith("' + icon(", i)) {
+          const snippet = source.slice(i, source.indexOf('\n', i) || undefined);
+          offenders.push(`${file}:${line}: ${snippet.trim().slice(0, 70)}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('js/ 下没有任何 emoji 图标', () => {
     const offenders = [];
     for (const file of jsFiles) {

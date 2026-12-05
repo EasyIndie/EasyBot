@@ -266,6 +266,7 @@ command: "{bin_name}"
                 id: id.to_string(),
                 platform: "ipc-mock".to_string(),
                 data_dir: data_root.join(id),
+                login: easybot_core::types::adapter::AdapterInstance::new_login_cell(),
             });
             adapter.init(make_adapter_config()).await.expect("init");
             adapters.push(adapter);

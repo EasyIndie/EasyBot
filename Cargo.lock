@@ -1007,6 +1007,7 @@ dependencies = [
  "insta",
  "prometheus",
  "pulldown-cmark",
+ "qrcode",
  "regex",
  "reqwest",
  "serde",

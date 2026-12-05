@@ -153,6 +153,9 @@ async function loadBots() {
       btn.addEventListener('click', () => copyBot(btn.dataset.bot));
     });
     // 空态里的行动按钮（避免用户还要回到顶部找工具栏）
+    content.querySelectorAll('.bot-login').forEach(btn => {
+      btn.addEventListener('click', () => openLoginModal(btn.dataset.bot));
+    });
     content.querySelector('[data-action="new-bot"]')?.addEventListener('click', () => openBotModal(''));
     content.querySelector('[data-action="import-bot"]')?.addEventListener('click', openImportModal);
 
@@ -236,7 +239,21 @@ function renderBotsTable(bots) {
       ? uiButton({ label: '停止', icon: 'stop', size: 'sm', dataset: { bot: b.id, action: 'stop' }, className: 'bot-action' })
       : uiButton({ label: '启动', icon: 'play', size: 'sm', dataset: { bot: b.id, action: 'start' }, className: 'bot-action', disabled: false });
 
+    // 微信需要扫码：未连接时直接给一个入口，用户不用去翻日志
+    const loginBtn = (b.platform === 'wechat' && !b.connected)
+      ? uiButton({
+        label: '扫码登录',
+        icon: 'qr',
+        size: 'sm',
+        variant: 'primary',
+        dataset: { bot: b.id },
+        className: 'bot-login',
+        title: '在网页上显示登录二维码',
+      })
+      : '';
+
     const actions = [
+      loginBtn,
       toggle,
       uiButton({ label: '修复', icon: 'tool', size: 'sm', dataset: { bot: b.id, action: 'repair' }, className: 'bot-action', title: '重读配置并重新连接（改了凭据/卡住时用）' }),
       uiButton({ label: '编辑', icon: 'edit', size: 'sm', dataset: { bot: b.id }, className: 'bot-edit' }),
@@ -547,6 +564,10 @@ async function saveBotModal(button) {
     closeBotModal();
     invalidateBotIdCache();
     await loadBots();
+    // 微信实例需要扫码：直接打开二维码，省得用户去翻日志
+    if (!editingId && platform === 'wechat' && enabled) {
+      await openLoginModal(id);
+    }
   } catch (e) {
     fail(e.message || '保存失败');
   } finally {
@@ -837,6 +858,97 @@ async function runImport(button) {
   await loadBots();
 }
 
+// ── 扫码登录（微信）：二维码画在页面上，用户不用看日志 ─────────
+let botLoginTimer = null;
+let botLoginPolling = false;
+
+const LOGIN_STATUS_VIEW = {
+  idle: { cls: 'badge-gray', text: '等待二维码' },
+  waiting: { cls: 'badge-yellow', text: '等待扫码' },
+  scanned: { cls: 'badge-blue', text: '已扫码，请在手机上确认' },
+  expired: { cls: 'badge-yellow', text: '二维码已过期，正在刷新' },
+  confirmed: { cls: 'badge-green', text: '登录成功' },
+  failed: { cls: 'badge-red', text: '登录失败' },
+};
+
+function stopLoginPolling() {
+  if (botLoginTimer) clearInterval(botLoginTimer);
+  botLoginTimer = null;
+  botLoginPolling = false;
+}
+
+async function refreshLoginModal(manual = false) {
+  const id = document.getElementById('bot-login-modal')?.dataset.botId;
+  if (!id) return;
+  const qrBox = document.getElementById('bot-login-qr');
+  const statusEl = document.getElementById('bot-login-status');
+  const hintEl = document.getElementById('bot-login-hint');
+  const errorEl = document.getElementById('bot-login-error');
+  if (errorEl) errorEl.textContent = '';
+
+  try {
+    if (manual) {
+      // 「重新获取二维码」= 让适配器重建一次登录流程
+      await api(`/api/v1/bots/${encodeURIComponent(id)}/repair`, { method: 'POST' });
+    }
+    const data = await api(`/api/v1/bots/${encodeURIComponent(id)}/login`);
+    const view = LOGIN_STATUS_VIEW[data.status] || LOGIN_STATUS_VIEW.waiting;
+    if (statusEl) {
+      statusEl.className = `badge ${view.cls}`;
+      statusEl.textContent = view.text;
+    }
+    if (hintEl) hintEl.textContent = data.hint || '';
+    if (qrBox) {
+      if (data.qr_svg) {
+        // 服务端渲染的 SVG（已转义，内容只来自本服务）
+        qrBox.innerHTML = data.qr_svg;
+      } else if (data.content) {
+        qrBox.innerHTML = `<div class="login-qr-fallback">${escapeHtml(data.content)}</div>`;
+      } else {
+        qrBox.innerHTML = `<div class="login-qr-placeholder">${icon('qr', { size: 44 })}<div>暂无二维码，点下方「重新获取二维码」</div></div>`;
+      }
+    }
+
+    if (data.status === 'confirmed') {
+      stopLoginPolling();
+      showToast('微信登录成功，正在连接…', 'success');
+      await loadBots();
+    } else if (data.status === 'failed') {
+      stopLoginPolling();
+    }
+  } catch (e) {
+    if (errorEl) errorEl.textContent = '获取登录状态失败: ' + (e.message || e);
+    stopLoginPolling();
+  }
+}
+
+async function openLoginModal(botId) {
+  const modal = document.getElementById('bot-login-modal');
+  if (!modal) return;
+  modal.dataset.botId = botId;
+  const title = document.getElementById('bot-login-title');
+  if (title) title.textContent = `扫码登录：${botId}`;
+  modal.style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+  stopLoginPolling();
+  await refreshLoginModal();
+  // 2s 轮询一次，直到确认/失败/关闭
+  botLoginPolling = true;
+  botLoginTimer = setInterval(() => {
+    if (!botLoginPolling) return;
+    void refreshLoginModal();
+  }, 2000);
+}
+
+function closeLoginModal() {
+  const modal = document.getElementById('bot-login-modal');
+  if (!modal) return;
+  stopLoginPolling();
+  modal.style.display = 'none';
+  delete modal.dataset.botId;
+  document.body.style.overflow = '';
+}
+
 // ── 清理：先 dry-run 预览，再按同一选项执行 ─────────────────────
 function openCleanupModal() {
   const modal = document.getElementById('bots-cleanup-modal');
@@ -958,6 +1070,17 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   const runBtn = document.getElementById('bots-import-run');
   if (runBtn) runBtn.addEventListener('click', () => runImport(runBtn));
+
+  // ── 扫码登录 ──────────────────────────────────────────────
+  document.getElementById('bot-login-close')?.addEventListener('click', closeLoginModal);
+  document.getElementById('bot-login-done')?.addEventListener('click', closeLoginModal);
+  document.getElementById('bot-login-modal')?.addEventListener('click', e => {
+    if (e.target.id === 'bot-login-modal') closeLoginModal();
+  });
+  document.getElementById('bot-login-refresh')?.addEventListener('click', () => {
+    void refreshLoginModal(true);
+    botLoginTimer = setInterval(() => { void refreshLoginModal(); }, 2000);
+  });
 
   // ── 清理 ──────────────────────────────────────────────────
   document.getElementById('bots-cleanup-btn')?.addEventListener('click', openCleanupModal);

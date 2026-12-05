@@ -32,6 +32,9 @@ pub struct AdapterManager {
     registry: AdapterRegistry,
     /// 运行中的适配器实例（已连接）
     adapters: RwLock<HashMap<String, Box<dyn PlatformAdapter>>>,
+    /// 每实例的「登录进度」单元格（在 `connect()` 之前创建，
+    /// 因此扫码登录这种「连接过程中等待用户」的状态也能被查询）
+    login_cells: RwLock<HashMap<String, Arc<std::sync::RwLock<Option<LoginChallenge>>>>>,
     /// 正在后台连接的适配器
     pending_connections: RwLock<HashSet<String>>,
     /// 适配器状态缓存
@@ -88,6 +91,7 @@ impl AdapterManager {
         Self {
             registry: AdapterRegistry::new(),
             adapters: RwLock::new(HashMap::new()),
+            login_cells: RwLock::new(HashMap::new()),
             pending_connections: RwLock::new(HashSet::new()),
             statuses: RwLock::new(HashMap::new()),
             event_bus: None,
@@ -233,11 +237,20 @@ impl AdapterManager {
             .await
             .map_err(|e| GatewayError::PlatformNotFound(format!("{bot_id} ({transport}): {e}")))?;
 
+        // 每实例一个登录单元格：扫码登录发生在 connect() 内部，
+        // 此时适配器还没进入 adapters map，宿主只能通过这个单元格查询进度。
+        let login_cell = AdapterInstance::new_login_cell();
+        {
+            let mut cells = self.login_cells.write().await;
+            cells.insert(bot_id.to_string(), login_cell.clone());
+        }
+
         // 在 init 前注入实例身份：路由身份 + 实例级数据目录（RFC-0002 §4.2）
         adapter.set_instance(AdapterInstance {
             id: bot_id.to_string(),
             platform: transport.clone(),
             data_dir: self.instance_data_dir(bot_id).await,
+            login: login_cell,
         });
 
         // 在 init 前获取名称（init 失败后仍需用它们更新状态缓存）
@@ -451,6 +464,8 @@ impl AdapterManager {
     pub async fn stop(&self, platform: &str) -> Result<(), GatewayError> {
         // 清除 connect 失败分类（显式停止后不应再影响重连判定）
         self.last_connect_error_kind.write().await.remove(platform);
+        // 丢弃登录进度（下次启动重新开始扫码流程）
+        self.login_cells.write().await.remove(platform);
         // 清除重连/重试状态（显式停止后不再显示重试信息）
         self.reconnect_info.write().await.remove(platform);
 
@@ -753,6 +768,21 @@ impl AdapterManager {
     /// 停止所有适配器
     ///
     /// 取消所有 pending connection 后，一次性取出已连接适配器再逐个断开。
+    /// 某个实例当前的登录挑战（目前只有微信扫码），无挑战返回 `None`。
+    ///
+    /// 先读共享单元格（`connect()` 期间就可用），再回退到适配器自身上报
+    /// （插件等无法访问单元格的实现）。
+    pub async fn login_challenge(&self, bot_id: &str) -> Option<LoginChallenge> {
+        if let Some(cell) = self.login_cells.read().await.get(bot_id).cloned()
+            && let Ok(guard) = cell.read()
+            && let Some(challenge) = guard.clone()
+        {
+            return Some(challenge);
+        }
+        let adapters = self.adapters.read().await;
+        adapters.get(bot_id).and_then(|a| a.login_challenge())
+    }
+
     pub async fn stop_all(&self) {
         // Stop health monitor first so it doesn't try to reconnect
         // adapters while we're shutting them down.

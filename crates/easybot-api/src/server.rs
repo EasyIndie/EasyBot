@@ -496,6 +496,7 @@ pub fn create_router(state: AppState) -> Router {
                 .layer(RequestBodyLimitLayer::new(16 * 1024)),
         )
         .route("/bots/{id}/repair", post(routes::bots::repair_bot))
+        .route("/bots/{id}/login", get(routes::bots::get_bot_login))
         .route("/bots/{id}/start", post(routes::bots::start_bot))
         .route("/bots/{id}/stop", post(routes::bots::stop_bot))
         .route(

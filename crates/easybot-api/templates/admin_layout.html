@@ -351,6 +351,39 @@
   </div>
 </div>
 
+<!-- Bot 扫码登录（微信个人号；二维码画在页面上，不用翻日志） -->
+<div class="modal-overlay" id="bot-login-modal" style="display:none">
+  <div class="modal-card modal-md">
+    <div class="modal-header">
+      <div class="modal-head-line">
+        <span class="modal-icon"><span data-icon="qr" data-icon-size="16"></span></span>
+        <div>
+          <h3 id="bot-login-title">扫码登录</h3>
+          <p class="modal-subtitle" id="bot-login-subtitle">用手机微信扫下面的二维码，并在手机上确认</p>
+        </div>
+      </div>
+      <button class="modal-close" type="button" id="bot-login-close" aria-label="关闭">&times;</button>
+    </div>
+    <div class="modal-body login-body">
+      <div id="bot-login-qr" class="login-qr"></div>
+      <div class="login-status">
+        <span id="bot-login-status" class="badge badge-yellow">等待二维码…</span>
+        <span id="bot-login-hint" class="login-hint"></span>
+      </div>
+      <ol class="login-steps">
+        <li>打开手机微信 → 右上角「+」→「扫一扫」</li>
+        <li>扫描上方二维码，在手机上点「确认登录」</li>
+        <li>本页会自动跳到「运行中」，无需改任何配置</li>
+      </ol>
+      <div id="bot-login-error" class="form-error"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" type="button" id="bot-login-refresh"><span data-icon="refresh"></span>重新获取二维码</button>
+      <button class="btn btn-primary" type="button" id="bot-login-done">完成</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="detail-modal" style="display:none">
   <div class="modal-card">
     <div class="modal-header">

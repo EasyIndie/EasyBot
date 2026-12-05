@@ -354,9 +354,11 @@ impl crate::QqAdapter {
                                         if !identified && intent_auto_switch {
                                             active_intents = flip_guild_intent(active_intents);
                                             intent_auto_switch = false;
-                                            tracing::warn!(
-                                                "QQ[{}] invalid session before READY — retrying \
-                                                 with guild intent {:#010x}",
+                                            // 这是一次**自愈**（公域/私域 intent 不匹配时的自动切换），
+                                            // 不是故障：切换后通常直接 READY，因此记 INFO 而非 WARN。
+                                            tracing::info!(
+                                                "QQ[{}] intents 与机器人类型不匹配，已自动切换频道 intent \
+                                                 ({:#010x}) 并重试",
                                                 bot_id,
                                                 active_intents,
                                             );

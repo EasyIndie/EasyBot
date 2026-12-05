@@ -373,6 +373,12 @@ pub struct WeChatAdapter {
     ilink_user_id: tokio::sync::RwLock<Option<String>>,
     /// 每条聊天的上下文令牌（持久化到磁盘，peer_id → 令牌条目）
     context_tokens: Arc<tokio::sync::RwLock<HashMap<String, ContextTokenEntry>>>,
+    /// 扫码登录的当前状态（管理后台轮询它来画二维码，用户不用看终端/日志）
+    ///
+    /// 用同步锁：`PlatformAdapter::login_challenge(&self)` 是同步方法，
+    /// tokio 的 `RwLock::try_read()` 在有排队写者时会返回 `WouldBlock`，
+    /// 轮询期间容易读到 `None`（表现为「页面上一直没有二维码」）。
+    login: Arc<std::sync::RwLock<Option<LoginChallenge>>>,
 }
 
 impl WeChatAdapter {
@@ -432,6 +438,14 @@ impl WeChatAdapter {
             ilink_bot_id: tokio::sync::RwLock::new(None),
             ilink_user_id: tokio::sync::RwLock::new(None),
             context_tokens: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
+            login: Arc::new(std::sync::RwLock::new(None)),
+        }
+    }
+
+    /// 更新扫码状态（供 QR 轮询循环调用）。锁只持有极短时间，不跨 await。
+    async fn set_login(&self, challenge: Option<LoginChallenge>) {
+        if let Ok(mut guard) = self.login.write() {
+            *guard = challenge;
         }
     }
 
@@ -794,7 +808,9 @@ fn display_qr_code_url(url: &str) {
                 .dark_color(qrcode::render::unicode::Dense1x2::Dark)
                 .light_color(qrcode::render::unicode::Dense1x2::Light)
                 .build();
-            tracing::info!("请使用手机微信扫描以下二维码：");
+            tracing::info!(
+                "请使用手机微信扫描二维码登录（也可在管理后台「Bots」页点该实例的「扫码登录」在网页上扫）"
+            );
             println!("\n{}", qr_str);
         }
         Err(e) => {
@@ -806,8 +822,14 @@ fn display_qr_code_url(url: &str) {
 
 #[async_trait]
 impl PlatformAdapter for WeChatAdapter {
+    fn login_challenge(&self) -> Option<LoginChallenge> {
+        self.login.read().ok().and_then(|guard| guard.clone())
+    }
+
     fn set_instance(&mut self, instance: AdapterInstance) {
         self.data_dir = Some(instance.data_dir.clone());
+        // 宿主注入的登录单元格（connect() 期间就能被 /bots/{id}/login 读到）
+        self.login = instance.login.clone();
         self.instance = Some(instance);
     }
 
@@ -923,6 +945,16 @@ impl PlatformAdapter for WeChatAdapter {
                     .qrcode
                     .ok_or_else(|| GatewayError::Internal("API 返回的二维码为空".to_string()))?;
 
+                // 发布给管理后台：内容取「可被前端渲染」的那一份（URL 优先）
+                let qr_content = qr_resp
+                    .qrcode_img
+                    .as_deref()
+                    .filter(|img| img.starts_with("http"))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| qrcode.clone());
+                self.set_login(Some(LoginChallenge::waiting(qr_content.clone())))
+                    .await;
+
                 // 显示 QR 码（URL → 终端 QR；旧格式 → ASCII 直接打印）
                 match &qr_resp.qrcode_img {
                     Some(img) if img.starts_with("http://") || img.starts_with("https://") => {
@@ -954,8 +986,16 @@ impl PlatformAdapter for WeChatAdapter {
                 for _ in 0..POLL_ITERATIONS {
                     // 内层也检查总超时
                     if poll_start.elapsed() > QR_TOTAL_TIMEOUT {
+                        self.set_login(Some(
+                            LoginChallenge::waiting(qr_content.clone()).with_status(
+                                LoginStatus::Failed,
+                                Some("扫码登录超时（5 分钟）：点「重新连接」再试一次".to_string()),
+                            ),
+                        ))
+                        .await;
                         return Err(GatewayError::Internal(
-                            "扫码登录超时（5分钟），请重新启动适配器".to_string(),
+                            "扫码登录超时（5分钟），请在管理后台点「修复」重新获取二维码"
+                                .to_string(),
                         ));
                     }
 
@@ -975,6 +1015,13 @@ impl PlatformAdapter for WeChatAdapter {
 
                     match status_resp.status.as_deref() {
                         Some("confirmed") => {
+                            self.set_login(Some(
+                                LoginChallenge::waiting(qr_content.clone()).with_status(
+                                    LoginStatus::Confirmed,
+                                    Some("登录成功，凭据已保存".to_string()),
+                                ),
+                            ))
+                            .await;
                             // 成功：手机上确认
                             break 'qr_loop (
                                 status_resp.bot_token,
@@ -988,6 +1035,13 @@ impl PlatformAdapter for WeChatAdapter {
                                 tracing::info!("微信已扫码，请在手机上确认");
                                 logged_scanned = true;
                             }
+                            self.set_login(Some(
+                                LoginChallenge::waiting(qr_content.clone()).with_status(
+                                    LoginStatus::Scanned,
+                                    Some("已扫码，请在手机上确认登��".to_string()),
+                                ),
+                            ))
+                            .await;
                         }
                         Some("wait") | None => {
                             if !logged_wait {
@@ -997,6 +1051,13 @@ impl PlatformAdapter for WeChatAdapter {
                         }
                         Some("expired") => {
                             tracing::info!("二维码已过期，正在刷新...");
+                            self.set_login(Some(
+                                LoginChallenge::waiting(qr_content.clone()).with_status(
+                                    LoginStatus::Expired,
+                                    Some("二维码已过期，正在自动刷新".to_string()),
+                                ),
+                            ))
+                            .await;
                             continue 'qr_loop;
                         }
                         other => {

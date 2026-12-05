@@ -331,7 +331,10 @@ easybot bots list          # 确认结果（凭据只显示「已配置」）
 | Discord | **Bot Token** | Discord Developer Portal → 应用 → Bot → Reset Token；并开启 Message Content Intent |
 | 飞书 | **App ID** + **App Secret** | 飞书开放平台 → 开发者后台 → 应用 → 凭证与基础信息 |
 | QQ | **App ID** + **App Secret** | QQ 开放平台 → 机器人 → 开发设置（旧的静态 Bot Token 已不可用） |
-| 微信（个人号） | 无需填写 | 启用后按服务端日志里的二维码扫码登录 |
+| 微信（个人号） | 无需填写 | 启用后在管理后台「Bots」页点该实例的 **扫码登录**，二维码直接显示在页面上（也可用终端日志里的二维码） |
+
+> 微信扫码登录：保存并启用后会自动弹出二维码；也可以随时在 Bots 表格点「扫码登录」重新获取。
+> 扫码 → 手机上确认 → 页面状态变成「登录成功」，凭据自动保存到实例的 `dataDir`，之后重启无需再扫。
 
 > 凭据只写不回显：保存后页面只显示「凭据已配置」。想确认是否生效，用「修复」按钮重新连接，
 > 或在日志里看该 bot 的连接结果。
@@ -877,6 +880,7 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/bots/platforms` | GET | 已注册的 transport 类型（新建 bot 的下拉数据源） |
 | `/bots/{id}` | GET/PATCH/DELETE | 单个实例：读取/修改/删除 |
 | `/bots/{id}/repair` | POST | 重读 `bots.yaml` → 停止 → 重新初始化并连接（改完凭据没生效时用） |
+| `/bots/{id}/login` | GET | 扫码登录进度（微信）：状态 + **服务端渲染的二维码 SVG** |
 | `/bots/cleanup` | POST | 清理已停用 / 缺凭据的实例；`{"dry_run": true}` 只预览 |
 | `/bots/{id}/start`、`/bots/{id}/stop` | POST | 按实例启停（需 `bots.yaml` 有定义） |
 | `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按 **transport 类型**启停（不依赖 `bots.yaml`，供脚本/诊断） |

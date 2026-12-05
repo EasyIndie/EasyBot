@@ -369,6 +369,12 @@ impl BotsFile {
         let mut written = 0usize;
 
         for bot in &mut self.bots {
+            // 已经显式指向某个密钥文件的实例：内存里的 `token` 是 `load()` 解析出来的
+            // 副本，**不能**再物化成 `secrets/bot-<id>.token`（那会复制一份密钥并
+            // 悄悄改掉用户指定的 tokenFile）。
+            if bot.token_file.is_some() {
+                continue;
+            }
             let Some(raw) = bot.token.clone() else {
                 continue;
             };
@@ -1026,6 +1032,39 @@ mod token_file_tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(path, content).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// 已有 tokenFile 的实例不会被物化改写（不复制密钥、不改用户选择）。
+    #[cfg(unix)]
+    #[test]
+    fn materialize_leaves_explicit_token_file_untouched() {
+        let root = dir("materialize-tf");
+        std::fs::create_dir_all(root.join("my-secrets")).unwrap();
+        write_secret(&root.join("my-secrets/tg.token"), "MY-OWN-SECRET\n");
+        let bots_file = root.join("bots.yaml");
+        std::fs::write(
+            &bots_file,
+            "bots:\n  - id: telegram\n    platform: telegram\n    tokenFile: my-secrets/tg.token\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bots_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        // load() 会把文件内容解析进 token（内存态）
+        let mut file = BotsFile::load(&bots_file).unwrap();
+        assert_eq!(file.bots[0].token.as_deref(), Some("MY-OWN-SECRET"));
+
+        // 物化不应动它
+        assert_eq!(file.materialize_secrets(&bots_file).unwrap(), 0);
+        assert_eq!(
+            file.bots[0].token_file.as_deref(),
+            Some("my-secrets/tg.token")
+        );
+        assert!(!root.join("secrets").exists(), "不应凭空创建 secrets/ 目录");
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// 明文 token 落成 `secrets/bot-<id>.token`（0600）：`bots.yaml` 只留 tokenFile。

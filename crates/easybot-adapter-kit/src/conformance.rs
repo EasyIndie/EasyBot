@@ -160,6 +160,7 @@ async fn instance_identity(mut adapter: Box<dyn PlatformAdapter>) -> Result<(), 
         id: probe_id.to_string(),
         platform,
         data_dir: std::env::temp_dir().join("easybot-conformance"),
+        login: easybot_core::types::adapter::AdapterInstance::new_login_cell(),
     });
 
     match adapter.status_summary().bot_id {

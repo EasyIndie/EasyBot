@@ -413,7 +413,7 @@ pub struct ReconnectInfo {
 /// 由宿主（`AdapterManager`）在 `init()` 前注入。一个 `platform` 类型可对应
 /// 多个实例（`bots.yaml` 中同一 `platform` 的多条记录），实例 id 是路由身份：
 /// 会话 key 首段、target 前段、授权粒度、指标 label、数据目录名。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct AdapterInstance {
     /// 实例 id（`bots.yaml` 的 `id`；单 bot 部署下等于 `platform`）
     pub id: String,
@@ -421,6 +421,101 @@ pub struct AdapterInstance {
     pub platform: String,
     /// 实例级可写数据目录（游标/凭据/插件状态；已按配置解析为绝对路径）
     pub data_dir: std::path::PathBuf,
+    /// 「需要用户参与的登录进度」的共享出口（宿主注入）。
+    ///
+    /// 为什么单独开一个单元格而不是读适配器字段：扫码登录发生在 `connect()`
+    /// **内部**（阻塞直到扫码完成），此时适配器还没被放进 manager 的 adapters map，
+    /// 宿主无法通过适配器实例查询。把状态写进这个共享单元格，`GET /bots/{id}/login`
+    /// 在连接过程中也能立刻拿到二维码。
+    pub login: Arc<std::sync::RwLock<Option<LoginChallenge>>>,
+}
+
+/// 只比较**实例身份**（id / platform / data_dir）。
+///
+/// `login` 是运行时的登录进度单元格，不属于身份；它也不实现 `PartialEq`。
+impl PartialEq for AdapterInstance {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.platform == other.platform && self.data_dir == other.data_dir
+    }
+}
+
+impl Eq for AdapterInstance {}
+
+impl AdapterInstance {
+    /// 创建一个独立的登录单元格（测试 / 无宿主场景）。
+    pub fn new_login_cell() -> Arc<std::sync::RwLock<Option<LoginChallenge>>> {
+        Arc::new(std::sync::RwLock::new(None))
+    }
+}
+
+/// 需要用户参与的登录进度（目前只有微信扫码登录）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginStatus {
+    /// 二维码已就绪，等待扫码。
+    Waiting,
+    /// 已扫码，等待手机上确认。
+    Scanned,
+    /// 已确认，凭据已保存（随后会正常连接）。
+    Confirmed,
+    /// 本轮二维码过期，正在自动刷新。
+    Expired,
+    /// 登录失败（需要人工处理）。
+    Failed,
+}
+
+impl LoginStatus {
+    /// 稳定的对外字符串（API/前端用）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LoginStatus::Waiting => "waiting",
+            LoginStatus::Scanned => "scanned",
+            LoginStatus::Confirmed => "confirmed",
+            LoginStatus::Expired => "expired",
+            LoginStatus::Failed => "failed",
+        }
+    }
+}
+
+/// 一次「扫码/确认」类登录的当前状态。
+///
+/// 适配器把最新状态放在这里，管理后台据此渲染二维码并轮询，
+/// 用户不需要再去翻服务端日志或终端。
+#[derive(Debug, Clone)]
+pub struct LoginChallenge {
+    /// 二维码内容（通常是 iLink 返回的登录 URL）。
+    pub content: String,
+    pub status: LoginStatus,
+    /// 最近一次更新（毫秒时间戳）。
+    pub updated_at_ms: i64,
+    /// 给用户看的一句提示（例如「二维码已过期，正在刷新」）。
+    pub hint: Option<String>,
+}
+
+impl LoginChallenge {
+    /// 构造一个「等待扫码」的挑战。
+    pub fn waiting(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            status: LoginStatus::Waiting,
+            updated_at_ms: now_ms(),
+            hint: None,
+        }
+    }
+
+    /// 覆盖状态（保持同一份二维码内容）。
+    pub fn with_status(mut self, status: LoginStatus, hint: Option<String>) -> Self {
+        self.status = status;
+        self.hint = hint;
+        self.updated_at_ms = now_ms();
+        self
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
 }
 
 /// 平台适配器 Trait
@@ -492,6 +587,14 @@ pub trait PlatformAdapter: Send + Sync {
     ///   凭据被拒 → `Permanent`，未知 → `None` 回退启发式）。
     async fn retry_transport(&mut self) -> Result<bool, GatewayError> {
         Ok(false)
+    }
+
+    /// 需要用户参与的登录进度（二维码扫码等），没有则返回 `None`。
+    ///
+    /// 管理后台用 `GET /api/v1/bots/{id}/login` 轮询它，把二维码画在页面上，
+    /// 这样非技术用户不必去读日志/终端。默认 `None`（大多数平台是纯 token 鉴权）。
+    fn login_challenge(&self) -> Option<LoginChallenge> {
+        None
     }
 
     /// Returns the age of the last background liveness heartbeat in milliseconds.
