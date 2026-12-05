@@ -30,6 +30,47 @@ function msgTypeBadgeClass(raw_data) {
 // 统一状态徽章 class 计算（返回修饰类名，配合 "badge" 基类使用）
 // permanent: 是否永久停用（凭据拒绝等）。用于区分 "Failed" 的两种语义：
 //   永久 → 红色（已停用，需人工介入）；瞬时 → 黄色（自动重连中，会自动恢复）
+// 统一「这个 bot 到底正不正常」的展示语义（Bots / Adapters / WS 增量更新共用）。
+//
+// 设计原则：**空闲不是故障**。长期没人说话的 bot（Discord/飞书/QQ 常态）也是正常的，
+// 不能显示成「传输异常」。返回 { text, cls, title }：
+//
+//   运行中   Connected + 无失败              （绿）
+//   重试中   Connected + 有失败记录           （黄）
+//   异常     Down / Created 等不可用状态      （红）
+//   重连中   Failed 且非永久失败              （黄）
+//   已停止   Stopped                          （灰）
+//   连接中   Starting / Connecting / Reconnecting（蓝）
+function adapterStatusView(state, connected, health, permanentFailure, retryAttempt) {
+  const st = String(state || '');
+  const retry = Number(retryAttempt || 0);
+  const retryHint = retry > 0 ? `（已重试 ${retry} 次）` : '';
+
+  if (st === 'Stopped') {
+    return { text: '已停止', cls: 'badge-gray', title: '实例已停止，未连接到平台' };
+  }
+  if (st === 'Failed') {
+    if (permanentFailure) {
+      return { text: '失败', cls: 'badge-red', title: '凭据被拒绝等永久失败，需人工处理' };
+    }
+    return { text: '重连中', cls: 'badge-yellow', title: '连接失败，正在自动重连' + retryHint };
+  }
+  if (st === 'Connected' && connected) {
+    if (health === 'Down') {
+      return { text: '异常', cls: 'badge-red', title: '后台任务无心跳，健康监测将介入重连' };
+    }
+    if (health === 'Degraded') {
+      return { text: '重试中', cls: 'badge-yellow', title: '连接仍在，但传输层近期有失败' + retryHint };
+    }
+    // Healthy 或未知（旧插件/未上报）都视为正常
+    return { text: '运行中', cls: 'badge-green', title: '已连接平台，工作正常（空闲属正常，不代表故障）' };
+  }
+  if (st === 'Connecting' || st === 'Starting' || st === 'Reconnecting') {
+    return { text: '连接中', cls: 'badge-blue', title: '正在建立连接' };
+  }
+  return { text: st || '未知', cls: 'badge-gray', title: '' };
+}
+
 function statusBadgeClass(status, connected, health, permanent) {
   if (connected) {
     // 适配器已连接但传输层不健康 → 警告色

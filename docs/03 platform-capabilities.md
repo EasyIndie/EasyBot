@@ -166,7 +166,8 @@ Discord Components 格式（ActionRow + Button）：
 
 错误分类：永久错误（鉴权失败 401/403）→ 立即 Failed，不浪费重试机会；瞬态错误（网络超时/DNS）→ 分级重试。健康监测器对每个适配器追踪**连续失败计数**并据此计算退避间隔（`compute_backoff`）。
 
-**重连无法解决的冲突单独处理**：以 Telegram 为例，getUpdates 持续返回 **409 Conflict**（另一实例轮询同一 token，或已设置 Webhook）时，重启适配器无法解决——冲突被映射为 `GatewayError::Conflict`，第 1 次仅告警（正常重启重叠可自愈），连续第 2 次起升级为 ERROR 并提示可操作建议；冲突路径保留存活心跳但**跳过成功心跳**，使消息流心跳老化、健康等级上报 **Degraded**（`/adapters`、`/health`、管理后台可见），而不是保持 Healthy。Telegram 通过 `heartbeat_success_age_ms()` 以实际成功轮询计算心跳年龄，>120s 无成功消息同样上报 Degraded。
+**重连无法解决的冲突单独处理**：以 Telegram 为例，getUpdates 持续返回 **409 Conflict**（另一实例轮询同一 token，或已设置 Webhook）时，重启适配器无法解决——冲突被映射为 `GatewayError::Conflict`，第 1 次仅告警（正常重启重叠可自愈），连续第 2 次起升级为 ERROR 并提示可操作建议；冲突路径保留存活心跳但**跳过成功心跳**，使消息流心跳老化、健康等级上报 **Degraded**（`/adapters`、`/health`、管理后台可见），而不是保持 Healthy。Telegram 会通过 `heartbeat.record_failure()` 记录冲突；连续失败达到阈值由健康监测器介入。
+（注意：单纯「没有新消息」不会再被判为 Degraded —— 空闲是正常状态。）
 
 | 平台 | 自动重连 | 重连延迟 | 实现方式 |
 |------|---------|---------|---------|

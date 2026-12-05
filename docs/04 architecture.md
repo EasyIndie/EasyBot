@@ -720,7 +720,9 @@ interface AdapterManager {
   都以 `bot_id` 为键，仅由 `start()` 写入、`stop()` 移除。因此 `enabled: false` 的 bot 不会被健康
   监测器当作「有配置、无实例」重新拉起；`plugin enable` 直接从 `bots.yaml` 读取该类型下所有
   enabled 实例（不再有 `declared_configs` 反推）。
-- 健康监控每 30 秒检查所有适配器心跳（120s 过期阈值 → Degraded）
+- 健康监控每 30 秒检查所有适配器心跳（120s 过期 → `Down`，监测器介入）。
+  `Degraded` 只在「连接正常但有失败记录 / 正在重试」时出现——**空闲（长时间没有消息）不算异常**，
+  避免 Discord/飞书/QQ 这类安静平台被误报为「传输异常」。
 - **分级响应**：传输重试 `retry_transport()`（不鉴权，5 次/30s）→ 完整重连 `reconnect_adapter()`（含鉴权，指数退避 5s→300s）→ 慢重试（20 次后 30min 间隔）
 - **错误分类**（结构化优先）：`AuthFailed/Unauthorized/Forbidden` → 永久（立即 Failed）；`Transient/RequestTimeout/RateLimited` → 瞬态（分级重试）。启发式兜底且网络信号优先——网络层失败（如 `"QQ auth failed: ... connection timed out"`）判瞬态，凭据被拒才判永久。适配器网络层错误用 `GatewayError::Transient` 标记，connect 失败用 `ConnectResult::failed(_, kind)` 透传分类。
 

@@ -136,7 +136,7 @@ easybot_plugin_sdk::run_plugin!(MyAdapter, MyAdapter::default);
 |------|------|
 | `is_connected()` | 是否处于 `Connected` |
 | `heartbeat_age_ms()` | 上次存活心跳距今毫秒数（默认 `None`=不跟踪）；覆盖后应转调存储的 `Heartbeat::age_ms()` |
-| `heartbeat_success_age_ms()` | 上次**成功收到消息**距今毫秒数；默认回落 `heartbeat_age_ms()`，覆盖后可在「活着但收不到消息」时上报 `Degraded` |
+| `heartbeat_success_age_ms()` | 上次**成功收到消息**距今毫秒数（诊断展示用；空闲不再导致 `Degraded`） |
 | `heartbeat_failure_count()` | 连续失败次数（`Heartbeat::record_failure` 累计，`beat_success` 清零）；覆盖后可检测「卡死的重试循环」→ `Down` |
 | `health_status()` | 综合连接状态 + 心跳算健康等级（`Healthy` / `Degraded` / `Down`） |
 
@@ -368,7 +368,7 @@ struct MyAdapter {
 
 - 后台轮询/重连任务的**每一轮**（包括错误路径）调用 `heartbeat.beat()`——表示「任务还活着，在重试」。
 - 真正收到消息/一轮成功时调用 `heartbeat.beat_success()`；错误路径调用 `heartbeat.record_failure()`。
-- `heartbeat_age_ms()` 过期（> 120s）→ 健康监测器介入重连；`heartbeat_success_age_ms()` 过期 → `Degraded`（活着但消息流被阻塞，如 WiFi 断）。
+- `heartbeat_age_ms()` 过期（> 120s）→ `Down`，健康监测器介入重连；`heartbeat.record_failure()` 计数 > 0 → `Degraded`（连接在、但在重试）。空闲（无消息）保持 `Healthy`。
 - **禁止**用独立定时器无条件 beat——那会让「任务已死」也显得活着，健康监测失效。
 
 ### 心跳如何传给宿主（进程外）

@@ -646,6 +646,11 @@ impl DiscordAdapter {
                                     // 死分片会被幸存分片 + liveness 计时器掩盖（共享心跳
                                     // 永不 Down → 监测器永不介入）。自愈重连让分片永不静默死亡。
                                     heartbeat.record_failure(); // A4：卡死重连计入连续失败
+                                    heartbeat.record_error(format!(
+                                        "Discord 分片 {} 连接中断，{} 秒后重连",
+                                        shard_id.number(),
+                                        reconnect_delay.as_secs_f32().round() as u64
+                                    ));
                                     tracing::warn!(
                                         shard = shard_id.number(),
                                         delay_ms = reconnect_delay.as_millis() as u64,
@@ -705,6 +710,8 @@ fn handle_gateway_event<E: std::fmt::Display>(
             // 永不触发健康监测器介入。twilight 内部重连成功后下一次 Ready
             // 会重新置位连接标志并复位失败计数（beat_success）。
             heartbeat.record_failure();
+            // 让管理后台能看到「为什么重试」（此前只计数不出原因）
+            heartbeat.record_error(format!("Discord 网关接收失败：{e}"));
             tracing::warn!(error = %e, "Discord Gateway receive error, awaiting internal reconnect");
             EventAction::Continue
         }
@@ -936,8 +943,8 @@ impl PlatformAdapter for DiscordAdapter {
             status: self.health_status(),
             connected: self.state == AdapterState::Connected,
             last_connected_at: None,
-            last_error_at: None,
-            last_error: None,
+            last_error_at: self.heartbeat.last_error_at(),
+            last_error: self.heartbeat.last_error_str(),
             messages_in: self.messages_in.load(Ordering::Relaxed),
             messages_out: self.messages_out.load(Ordering::Relaxed),
             errors: self.errors.load(Ordering::Relaxed),

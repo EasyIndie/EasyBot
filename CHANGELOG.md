@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+### Fixed
+
+- **空闲 bot 被显示成「Degraded / 传输异常」**（状态语义误导）：默认 `health_status()`
+  把「120 秒没收到消息」判为 `Degraded`，于是 Discord / 飞书 / QQ 这类安静平台在管理后台
+  长时间显示「传输异常」，看起来像坏了。现在：
+  - `Degraded` 只在**确实有失败记录（`heartbeat.record_failure()`）且仍在重试**时出现；
+    空闲 = `Healthy`；后台任务心跳过期仍是 `Down`（健康监测器介入）；
+  - 运行时错误（如 `Discord 网关接收失败：…`）写入 `heartbeat.record_error()`，
+    `/adapters`、`/bots` 的 `last_error` 与健康报告都能看到**原因**，不再是空字符串；
+  - 管理后台统一状态语义（`adapterStatusView`）：**运行中 / 重试中 / 重连中 / 已停止 / 异常**，
+    悬停有解释，不再直接透出 `Connected` / `Degraded` 等英文枚举；
+  - Adapters 卡片把「传输异常 / 传输断开」换成可执行的说明（"传输层近期有失败，正在重试" /
+    "后台任务无心跳，健康监测将自动重连"），且只在真异常时显示。
+- **表格操作列按钮大小不齐**：API Key 页禁用态按钮丢了图标导致同列宽度跳变；
+  新增 `.row-actions`（等宽 `min-width`、统一间距、图标占位），Bots 页操作列一并套用。
+
 ### Added
 
 - **Bots 表单「建议 id」**：新建时按平台自动生成未占用 id（`telegram` → `telegram-2` → …，

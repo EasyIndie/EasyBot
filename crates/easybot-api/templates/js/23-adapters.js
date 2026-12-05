@@ -15,16 +15,11 @@ async function loadAdapters() {
       // 如果有正在轮询中的状态，优先显示轮询状态
       const pollState = adapterPollTimers[a.platform] ? adapterPollTimers[a.platform].displayState : null;
       const permanent = a.permanent_failure || false;
-      // 如果 Connected 但传输层不健康，显示 Degraded 而非 Connected
-      let displayStatus = pollState || a.status;
-      if (!pollState && a.status === 'Connected' && (a.health === 'Degraded' || a.health === 'Down')) {
-        displayStatus = 'Degraded';
-      }
-      // Failed 且非永久停用 → 自动重连中（黄色徽章，区别于永久失败的红色）
-      if (!pollState && a.status === 'Failed' && !permanent) {
-        displayStatus = '自动重连中';
-      }
-      const statusClass = statusBadgeClass(a.status, a.connected, a.health, permanent);
+      // 统一状态语义（空闲不算故障）：运行中 / 重试中 / 重连中 / 已停止 / 异常
+      const view = adapterStatusView(
+        pollState || a.status, a.connected, a.health, permanent, a.retry_attempt);
+      const displayStatus = view.text;
+      const statusClass = view.cls;
       const icon = icons[a.platform] || '🔌';
       const platform = escapeHtml(String(a.platform || ''));
       // transport 类型与实例身份分离（多 bot 时二者不同）
@@ -32,10 +27,15 @@ async function loadAdapters() {
       const botLabel = botId !== String(a.platform || '')
         ? `<span class="badge badge-blue" title="bot 实例（路由身份）">${escapeHtml(botId)}</span>`
         : '';
-      // 健康状态副标题（默认隐藏，通过 WebSocket 事件更新时显示）
-      const healthLabel = a.health === 'Degraded' ? '传输异常' : a.health === 'Down' ? '传输断开' : '';
+      // 健康副标题：只在**真的异常**时给出可读说明（空闲不再显示任何告警）
+      const healthLabel = a.health === 'Down'
+        ? '后台任务无心跳，健康监测将自动重连'
+        : a.health === 'Degraded'
+          ? '传输层近期有失败，正在重试'
+          : '';
       const healthDisplay = healthLabel ? 'block' : 'none';
-      const healthSubtitle = `<div data-adapter-health="${platform}" style="font-size:12px;color:var(--text-muted);margin-top:2px;display:${healthDisplay}">${escapeHtml(healthLabel)}</div>`;
+      const healthColor = a.health === 'Down' ? 'var(--danger)' : 'var(--warning)';
+      const healthSubtitle = `<div data-adapter-health="${platform}" style="font-size:12px;color:${healthColor};margin-top:2px;display:${healthDisplay}">${escapeHtml(healthLabel)}</div>`;
       // 重试/失败原因副标题（永久停用 / 自动重连进度 / 最近错误）
       const retryText = adapterRetryText(a);
       const retrySubtitle = retryText
@@ -49,7 +49,7 @@ async function loadAdapters() {
       return `<div class="card" data-adapter-card="${platform}">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
-            <h3>${icon} ${escapeHtml(String(a.display_name || ''))} ${botLabel} <span class="badge ${statusClass}" data-adapter-badge="${platform}">${escapeHtml(String(displayStatus || ''))}</span></h3>
+            <h3>${icon} ${escapeHtml(String(a.display_name || ''))} ${botLabel} <span class="badge ${statusClass}" data-adapter-badge="${platform}" title="${escapeHtml(view.title)}">${escapeHtml(String(displayStatus || ''))}</span></h3>
             ${healthSubtitle}
             ${retrySubtitle}
             ${countdownSubtitle}
@@ -78,13 +78,10 @@ function updateAdapterCard(platform, status, connected, polling, health, permane
   const selector = CSS.escape(String(platform));
   const badge = document.querySelector(`[data-adapter-badge="${selector}"]`);
   if (badge) {
-    badge.className = `badge ${statusBadgeClass(status, connected, health, permanent)}`;
-    // 如果 Connected 但传输不健康，显示 Degraded
-    let displayStatus = status;
-    if (status === 'Connected' && (health === 'Degraded' || health === 'Down')) {
-      displayStatus = 'Degraded';
-    }
-    badge.textContent = displayStatus;
+    const view = adapterStatusView(status, connected, health, permanent);
+    badge.className = `badge ${view.cls}`;
+    badge.textContent = view.text;
+    badge.title = view.title;
   }
   // 更新按钮状态
   const btnDiv = document.querySelector(`[data-adapter-buttons="${selector}"]`);
@@ -96,9 +93,12 @@ function updateAdapterCard(platform, status, connected, polling, health, permane
   // 更新健康状态副标题
   const healthDiv = document.querySelector(`[data-adapter-health="${selector}"]`);
   if (healthDiv) {
-    if (health && health !== 'Healthy') {
-      const healthLabel = health === 'Degraded' ? '传输异常' : '传输断开';
-      healthDiv.textContent = healthLabel;
+    // 只在真的异常时给说明；空闲（Healthy/未知）不显示任何告警
+    if (health === 'Down' || health === 'Degraded') {
+      healthDiv.textContent = health === 'Down'
+        ? '后台任务无心跳，健康监测将自动重连'
+        : '传输层近期有失败，正在重试';
+      healthDiv.style.color = health === 'Down' ? 'var(--danger)' : 'var(--warning)';
       healthDiv.style.display = 'block';
     } else {
       healthDiv.style.display = 'none';

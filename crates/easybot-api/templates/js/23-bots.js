@@ -141,14 +141,10 @@ function renderBotsTable(bots) {
     </div>`;
   }
   const rows = bots.map(b => {
-    const statusClass = statusBadgeClass(
-      b.state, b.connected, b.health, b.permanent_failure);
-    let statusText = b.state;
-    if (b.connected && (b.health === 'Degraded' || b.health === 'Down')) {
-      statusText = 'Degraded';
-    } else if (b.state === 'Failed' && !b.permanent_failure) {
-      statusText = '自动重连中';
-    }
+    const view = adapterStatusView(
+      b.state, b.connected, b.health, b.permanent_failure, b.retry_attempt);
+    const statusClass = view.cls;
+    const statusText = view.text;
     const retry = b.retry_attempt > 0
       ? `<div style="font-size:11px;color:var(--warning)">重试 ${b.retry_attempt} 次</div>`
       : '';
@@ -167,15 +163,15 @@ function renderBotsTable(bots) {
         <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">${escapeHtml(b.data_dir || '')}</div>
       </td>
       <td>${escapeHtml(botPlatformLabel(b.platform))}</td>
-      <td><span class="badge ${statusClass}">${escapeHtml(statusText)}</span>${retry}${errorHtml}</td>
+      <td><span class="badge ${statusClass}" title="${escapeHtml(view.title)}">${escapeHtml(statusText)}</span>${retry}${errorHtml}</td>
       <td>${enabledBadge} ${tokenBadge}</td>
-      <td style="white-space:nowrap">
+      <td><div class="row-actions">
         <button class="btn btn-sm bot-action" data-bot="${escapeHtml(b.id)}" data-action="start" ${b.connected ? 'disabled' : ''}>启动</button>
         <button class="btn btn-sm bot-action" data-bot="${escapeHtml(b.id)}" data-action="stop" ${b.connected ? '' : 'disabled'}>停止</button>
         <button class="btn btn-sm bot-edit" data-bot="${escapeHtml(b.id)}">编辑</button>
         <button class="btn btn-sm bot-copy" data-bot="${escapeHtml(b.id)}" title="以相同平台新建一个实例">复制</button>
         <button class="btn btn-sm btn-danger bot-action" data-bot="${escapeHtml(b.id)}" data-action="delete">删除</button>
-      </td>
+      </div></td>
     </tr>`;
   }).join('');
   return `<div class="table-wrapper"><table>

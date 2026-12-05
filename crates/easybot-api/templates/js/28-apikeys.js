@@ -182,16 +182,17 @@ async function loadApiKeys() {
           ? '<span class="badge badge-blue">全部</span>'
           : k.permissions.map(p => '<span class="badge badge-gray" style="margin:1px">' + escapeHtml(String(p)) + '</span>').join('');
         const created = new Date(k.created_at).toLocaleString();
+        // 图标在所有状态都保留（含 disabled），否则同一列按钮宽度会跳变
         const debugBtn = k.revoked
-          ? '<button class="btn btn-sm" disabled>调试</button>'
-          : `<button class="btn btn-sm api-key-action" data-action="debug" data-key-id="${keyId}">🔍 调试</button>`;
+          ? '<button class="btn btn-sm" disabled><span class="btn-ico">🔍</span>调试</button>'
+          : `<button class="btn btn-sm api-key-action" data-action="debug" data-key-id="${keyId}"><span class="btn-ico">🔍</span>调试</button>`;
         const rotateBtn = k.revoked
-          ? '<button class="btn btn-sm" disabled>轮换</button>'
-          : `<button class="btn btn-sm api-key-action" data-action="rotate" data-key-id="${keyId}">🔄 轮换</button>`;
+          ? '<button class="btn btn-sm" disabled><span class="btn-ico">🔄</span>轮换</button>'
+          : `<button class="btn btn-sm api-key-action" data-action="rotate" data-key-id="${keyId}"><span class="btn-ico">🔄</span>轮换</button>`;
         const revokeBtn = k.revoked
-          ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}">删除</button>`
-          : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}">吊销</button>`;
-        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}">🛡️ Target 授权</button>`;
+          ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}"><span class="btn-ico">🗑️</span>删除</button>`
+          : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}"><span class="btn-ico">⛔</span>吊销</button>`;
+        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}"><span class="btn-ico">🛡️</span>Target 授权</button>`;
         html += `<tr>
           <td style="white-space:nowrap"><strong>${keyName}</strong></td>
           <td style="font-family:monospace;font-size:12px">${escapeHtml(masked)}</td>
@@ -199,7 +200,7 @@ async function loadApiKeys() {
           <td style="font-size:12px">${k.requests_per_minute ?? '无限制'}</td>
           <td>${statusHtml}</td>
           <td style="font-size:12px;color:var(--text-muted)">${created}</td>
-          <td style="white-space:nowrap">${grantsBtn} ${debugBtn} ${rotateBtn} ${revokeBtn}</td>
+          <td><div class="row-actions">${grantsBtn}${debugBtn}${rotateBtn}${revokeBtn}</div></td>
         </tr>`;
       }
       html += '</tbody></table></div>';

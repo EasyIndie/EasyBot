@@ -513,10 +513,9 @@ pub trait PlatformAdapter: Send + Sync {
     /// this is only updated when the adapter actually receives a message
     /// (or completes a successful poll iteration).
     ///
-    /// Used by [`health_status`](Self::health_status) to differentiate
-    /// "task is alive but message stream is blocked" (e.g. WiFi down)
-    /// from "everything is fine".  Falls back to `heartbeat_age_ms()` by
-    /// default so existing adapters keep the old behaviour.
+    /// 供管理后台展示「最近一条消息距今多久」等诊断信息使用。
+    /// [health_status](Self::health_status) 的默认实现**不再**用它来降级
+    /// （空闲不是故障）。Falls back to `heartbeat_age_ms()` by default.
     fn heartbeat_success_age_ms(&self) -> Option<i64> {
         self.heartbeat_age_ms()
     }
@@ -535,14 +534,18 @@ pub trait PlatformAdapter: Send + Sync {
         None
     }
 
-    /// Compute the canonical health status from adapter state and an optional
-    /// message-stream heartbeat.
+    /// Compute the canonical health status from adapter state and failure
+    /// counters.
     ///
-    /// The default implementation checks:
-    /// - `Connected` + recent successful message receipt => `Healthy`
-    /// - `Connected` + stale message stream => `Degraded`
-    /// - Stuck retry loop (alive but never succeeding) => `Down`
-    /// - Anything else => `Down`
+    /// 判定语义（**空闲不是故障**）：
+    /// - `Connected` + 无失败记录 => `Healthy`（一个长期没人说话的 bot 也是正常的）
+    /// - `Connected` + 有失败但仍在重试 => `Degraded`（需要关注，但连接还在）
+    /// - 卡死的重试循环（连续失败 ≥ 阈值）=> `Down`
+    /// - 心跳过期（后台任务已死）/ 未连接 => `Down`
+    ///
+    /// 早期版本把「120 秒没收到消息」判为 `Degraded`，导致所有安静的 bot
+    /// （Discord/飞书/QQ 常态）在管理后台显示「传输异常」——已废弃。
+    /// 需要「最近消息距今多久」的展示请用 `heartbeat_success_age_ms()`。
     ///
     /// Override this if your adapter needs custom health logic.
     fn health_status(&self) -> HealthStatus {
@@ -565,12 +568,14 @@ pub trait PlatformAdapter: Send + Sync {
             {
                 return HealthStatus::Down;
             }
-            // Task is alive — check message-stream health.
-            if let Some(age_ms) = self.heartbeat_success_age_ms()
-                && age_ms > DEFAULT_LIVENESS_THRESHOLD_MS
+            // 有失败但仍在重试 → Degraded（连接还在，只是传输层反复出错）
+            if let Some(failures) = self.heartbeat_failure_count()
+                && failures > 0
             {
                 return HealthStatus::Degraded;
             }
+            // 连接正常且无失败记录 → Healthy。
+            // 注意：**空闲**（长时间没有消息）不算异常，不能据此降级。
             HealthStatus::Healthy
         } else {
             HealthStatus::Down

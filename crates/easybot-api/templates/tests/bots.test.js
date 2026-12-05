@@ -19,7 +19,7 @@ beforeAll(() => {
   dom.window.eval(bots);
   for (const name of [
     'escapeHtml', 'statusBadgeClass',
-    'botPlatformLabel', 'renderBotsTable', 'parseBotsYaml',
+    'botPlatformLabel', 'renderBotsTable', 'parseBotsYaml', 'adapterStatusView',
   ]) {
     globalThis[name] = dom.window[name];
   }
@@ -61,7 +61,7 @@ describe('renderBotsTable', () => {
     const html = renderBotsTable([baseBot]);
     expect(html).toContain('telegram-work');
     expect(html).toContain('Telegram');
-    expect(html).toContain('Connected');
+    expect(html).toContain('运行中');
     expect(html).toContain('data-action="start"');
     expect(html).toContain('data-action="stop"');
     expect(html).toContain('data-action="delete"');
@@ -84,13 +84,13 @@ describe('renderBotsTable', () => {
     expect(html).toContain('&lt;img');
   });
 
-  it('瞬态失败显示“自动重连中”，永久失败保持 Failed', () => {
+  it('瞬态失败显示「重连中」，永久失败显示「失败」', () => {
     const transient = renderBotsTable([{ ...baseBot, state: 'Failed', connected: false }]);
-    expect(transient).toContain('自动重连中');
+    expect(transient).toContain('重连中');
     const permanent = renderBotsTable([{
       ...baseBot, state: 'Failed', connected: false, permanent_failure: true,
     }]);
-    expect(permanent).toContain('Failed');
+    expect(permanent).toContain('失败');
   });
 });
 
@@ -204,5 +204,39 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
 
     await w.ensureBotPlatformOptions();
     expect(w.document.getElementById('bot-form-error').textContent).toContain('无法获取已注册平台列表');
+  });
+});
+
+describe('adapterStatusView（空闲不是故障）', () => {
+  it('Connected + Healthy → 运行中（绿色）', () => {
+    const v = adapterStatusView('Connected', true, 'Healthy', false, 0);
+    expect(v.text).toBe('运行中');
+    expect(v.cls).toBe('badge-green');
+  });
+
+  it('Connected + 未知 health（旧插件）也算正常', () => {
+    expect(adapterStatusView('Connected', true, null, false, 0).text).toBe('运行中');
+  });
+
+  it('Connected + Degraded（有失败在重试）→ 重试中（黄色）', () => {
+    const v = adapterStatusView('Connected', true, 'Degraded', false, 2);
+    expect(v.text).toBe('重试中');
+    expect(v.cls).toBe('badge-yellow');
+    expect(v.title).toContain('已重试 2 次');
+  });
+
+  it('Connected + Down（任务无心跳）→ 异常（红色）', () => {
+    const v = adapterStatusView('Connected', true, 'Down', false, 0);
+    expect(v.text).toBe('异常');
+    expect(v.cls).toBe('badge-red');
+  });
+
+  it('Failed + 非永久 → 重连中；永久 → 失败', () => {
+    expect(adapterStatusView('Failed', false, null, false, 3).text).toBe('重连中');
+    expect(adapterStatusView('Failed', false, null, true, 0).text).toBe('失败');
+  });
+
+  it('Stopped → 已停止（灰色）', () => {
+    expect(adapterStatusView('Stopped', false, null, false, 0).cls).toBe('badge-gray');
   });
 });
