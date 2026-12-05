@@ -27,7 +27,7 @@
 ### 核心特性
 
 - 🔌 **五平台支持** — Telegram、Discord、飞书/Lark、QQ、个人微信
-- 🧩 **插件系统** — 第三方适配器为独立可执行文件（进程外 + ed25519 签名），无需重编译主程序
+- 🧩 **插件系统** — 第三方平台支持打包为独立可执行文件（进程外 + ed25519 签名），无需重编译主程序
 - 🔄 **双向通信** — REST API 发送消息 + WebSocket 实时接收消息推送
 - 🔐 **API 密钥认证** — 基于 Argon2 的安全认证机制
 - 📦 **多存储后端** — SQLite（默认）/ PostgreSQL
@@ -38,12 +38,20 @@
 - 🎚️ **套餐配额** — 每个 API Key 可配置独立滑动窗口配额，返回标准限流响应头
 - 🧾 **审计账本** — 关键管理操作持久化为可查询的哈希链，支持完整性验证
 - 🔏 **可验证发布** — 平台签名、SPDX SBOM、SHA-256 清单及 Sigstore/SLSA 来源证明
-- 🛡️ **资源管理** — 自动 TTL 清理、WAL checkpoint、有界通道、适配器缓存上限，长期运行不泄漏
+- 🛡️ **资源管理** — 自动 TTL 清理、WAL checkpoint、有界通道、实例缓存上限，长期运行不泄漏
 - 💾 **灾难恢复** — SQLite/PostgreSQL 备份、校验与恢复工具，SQLite 在线一致性快照
 - 🏷️ **会话显示名** — 平台无法可靠命名的会话可由操作者通过 `PUT /sessions/{key}` 自定义显示名（`custom_name`）；QQ 自动解析群成员昵称、飞书私聊以对端用户名命名，减少回退显示
 - 🔘 **回调应答** — 统一的 `POST /callbacks/answer` 应答内联键盘回调
 
 ---
+
+## 📖 术语
+
+- **平台（transport）**：Telegram / Discord / 飞书 / QQ / 微信 —— 指「哪种 IM」。
+- **bot 实例**：`bots.yaml` 里的一条记录（`platform` + 唯一小写 `id`），会话/消息/授权/指标都按实例隔离。
+- 代码与少数契约里仍会出现 `adapter` 字样（`PlatformAdapter` trait、`easybot-adapter-*` crate、
+  `/api/v1/adapters/...`、`adapters.total` 字段、`adapter.*` 事件名）—— 那是**内部实现名与历史契约**，
+  产品界面统一叫「平台」和「bot」。
 
 ## 🏗 架构设计
 
@@ -64,7 +72,7 @@
                           ↕
 ┌─────────── Adapter Layer (easybot-adapter-*) ────────────┐
 │  Telegram  │  Discord  │  飞书  │  QQ  │  微信          │
-│  (每个适配器实现 PlatformAdapter trait)                     │
+│  (每个平台实现 PlatformAdapter trait)                       │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -73,8 +81,8 @@
 | 层 | Crate | 职责 |
 |----|-------|------|
 | **API 层** | `easybot-api` | axum HTTP 服务器、REST 路由、WebSocket 推送、Prometheus 指标、速率限制、OpenAPI 文档 |
-| **核心层** | `easybot-core` | 事件总线、会话管理、适配器管理、API 鉴权、配置加载、存储（SQLite/PostgreSQL）、插件加载 |
-| **适配器层** | `easybot-adapter-*` | 各平台 SDK 封装，每个适配器独立 crate，通过 `PlatformAdapter` trait 接入 |
+| **核心层** | `easybot-core` | 事件总线、会话管理、bot 实例管理、API 鉴权、配置加载、存储（SQLite/PostgreSQL）、插件加载 |
+| **平台层** | `easybot-adapter-*` | 各平台 SDK 封装，每个平台一个 crate（目录名保留 `-adapter-`），通过 `PlatformAdapter` trait 接入 |
 
 ---
 
@@ -117,10 +125,10 @@ sudo pacman -S protobuf
 git clone https://github.com/EasyIndie/EasyBot.git
 cd easybot
 
-# 默认构建（包含全部 5 个平台适配器）
+# 默认构建（包含全部 5 个平台支持）
 cargo build
 
-# 仅编译指定适配器（可节省编译时间）
+# 仅编译指定平台支持（可节省编译时间）
 cargo build --no-default-features --features "adapter-telegram,adapter-discord"
 
 # 全量构建 + 插件系统
@@ -142,7 +150,7 @@ cargo run -- --init --dir ~/.easybot
 # 编辑 .env，取消注释并填入你要启用的平台令牌
 vim ~/.easybot/.env
 
-# 启动 — 系统自动检测已设置令牌的平台并启用对应适配器
+# 启动 — 读取 bots.yaml 启动其中定义的 bot 实例（没有则按已设凭据做一次性 bootstrap）
 cargo run -- --debug
 ```
 
@@ -223,12 +231,12 @@ docker compose --profile postgres --profile monitoring up -d
 ~/.easybot/
 ├── gateway.yaml              # 基础配置（版本控制，一般无需修改）
 ├── gateway.local.yaml        # 本地覆盖配置（可选，高级用途）
-├── .env                      # 令牌文件（chmod 600，编辑此文件即可启用适配器）
+├── .env                      # 令牌文件（chmod 600；也可用 secrets/*.token + tokenFile）
 ├── data/
 │   ├── gateway.db            # SQLite 数据库（自动创建）
 │   └── media_cache/          # 媒体文件缓存
 ├── logs/                     # 日志文件
-├── plugins/                  # 第三方适配器插件
+├── plugins/                  # 第三方平台插件
 ├── certs/                    # TLS 证书（可选）
 └── secrets/                  # 密钥存储（可选，chmod 600）
 ```
@@ -292,11 +300,16 @@ QQ_CLIENT_SECRET=your_secret
 
 | 路径 | 方法 | 说明 |
 |------|------|------|
-| `/health` | GET | 健康检查（已连接适配器、会话数） |
-| `/adapters` | GET | 列出所有适配器及状态 |
-| `/adapters/{platform}/start` | POST | 启动适配器 |
-| `/adapters/{platform}/stop` | POST | 停止适配器 |
-| `/adapters/{platform}/status` | GET | 适配器健康详情 |
+| `/health` | GET | 健康检查（已连接实例数、会话数） |
+| `/bots` | GET | bot 实例列表（配置 + 运行状态，分页 / `?platform=`） |
+| `/bots/platforms` | GET | 已注册的平台类型（新建 bot 的下拉数据源） |
+| `/bots/{id}` | GET/PATCH/DELETE | 单个实例：读取 / 修改 / 删除 |
+| `/bots/{id}/start`、`/bots/{id}/stop` | POST | 启停实例 |
+| `/bots/{id}/repair` | POST | 重读配置并重新连接 |
+| `/bots/{id}/login` | GET | 扫码登录进度（微信；含服务端渲染的二维码 SVG） |
+| `/bots/cleanup` | POST | 清理已停用 / 缺凭据的实例（默认 dry-run 预览） |
+| `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按平台类型启停（脚本/诊断用） |
+| `/adapters/{platform}/status` | GET | 平台运行时状态（脚本/诊断用） |
 | `/messages/send` | POST | 发送消息（`target: "platform:chatId"`） |
 | `/messages/batch-send` | POST | 批量发送 |
 | `/messages/{message_id}` | PUT | 编辑消息 |
@@ -343,7 +356,7 @@ WebSocket 端点为**JSON 帧认证**：连接成功后发送认证帧，无需 
 
 ## 🧩 插件系统
 
-EasyBot 支持第三方 IM 适配器插件：插件编译为**独立可执行文件**，宿主以子进程方式启动，双方通过 stdin/stdout 逐行 JSON（`easybot-plugin-protocol`）通信。**不使用 `dlopen`** —— 官方 Linux 发行版是 musl 全静态二进制，没有动态加载器。好处是插件崩溃不会拖垮宿主，且插件无需与宿主同 libc。
+EasyBot 支持第三方 IM 平台插件：插件编译为**独立可执行文件**，宿主以子进程方式启动，双方通过 stdin/stdout 逐行 JSON（`easybot-plugin-protocol`）通信。**不使用 `dlopen`** —— 官方 Linux 发行版是 musl 全静态二进制，没有动态加载器。好处是插件崩溃不会拖垮宿主，且插件无需与宿主同 libc。
 
 ```rust
 // 插件开发者只需依赖 easybot-plugin-sdk 并实现 PlatformAdapter trait
@@ -373,7 +386,7 @@ easybot/
 │   └── src/main.rs              # CLI 参数、组件组装、信号处理
 ├── crates/
 │   ├── easybot-core/            # 核心库
-│   │   ├── src/adapter/         # 适配器管理（manager, registry）
+│   │   ├── src/adapter/         # 实例管理（manager, registry；目录名为历史命名）
 │   │   ├── src/auth/            # API 密钥认证（Argon2）
 │   │   ├── src/bus/             # 事件总线（tokio broadcast）
 │   │   ├── src/config/          # 配置加载（YAML + 环境变量）
@@ -390,12 +403,12 @@ easybot/
 │   │   ├── src/response.rs      # 统一响应格式
 │   │   ├── src/metrics.rs       # Prometheus 指标
 │   │   └── src/openapi.rs       # OpenAPI 文档定义
-│   ├── easybot-adapter-telegram/ # Telegram 适配器
-│   ├── easybot-adapter-discord/  # Discord 适配器
-│   ├── easybot-adapter-feishu/   # 飞书适配器
-│   ├── easybot-adapter-qq/       # QQ 适配器
-│   ├── easybot-adapter-wechat/   # 微信适配器
-│   ├── easybot-adapter-kit/      # 适配器共享骨架（缓存/HTTP/重试/媒体/conformance）
+│   ├── easybot-adapter-telegram/ # Telegram 平台实现
+│   ├── easybot-adapter-discord/  # Discord 平台实现
+│   ├── easybot-adapter-feishu/   # 飞书平台实现
+│   ├── easybot-adapter-qq/       # QQ 平台实现
+│   ├── easybot-adapter-wechat/   # 微信平台实现
+│   ├── easybot-adapter-kit/      # 平台实现共享骨架（缓存/HTTP/重试/媒体/conformance）
 │   └── easybot-plugin-sdk/      # 插件 SDK
 ├── tests/
 │   ├── integration/              # 集成测试
@@ -417,16 +430,16 @@ easybot/
 ### 构建选项
 
 ```bash
-# 默认构建（包含全部 5 个平台适配器）
+# 默认构建（包含全部 5 个平台支持）
 cargo build
 
-# 指定适配器子集（可节省编译时间）
+# 指定平台子集（可节省编译时间）
 cargo build --no-default-features --features "adapter-telegram,adapter-discord"
 
 # 全量构建 + 插件系统
 cargo build --features "default,plugin-system"
 
-# 最小构建（无适配器）
+# 最小构建（不含任何内置平台支持）
 cargo build --no-default-features
 
 # Release 构建
@@ -471,7 +484,7 @@ cargo clippy --all-targets --features "default,plugin-system"
 cargo fmt
 ```
 
-### 适配器生命周期
+### 实例生命周期（内部实现名为 adapter）
 
 ```
 init(config) → connect() → send()/send_media()/... → disconnect()
@@ -483,8 +496,8 @@ init(config) → connect() → send()/send_media()/... → disconnect()
 
 | 阶段 | 范围 | 状态 |
 |------|------|------|
-| **P1 MVP** | 核心类型、PlatformAdapter trait、Telegram 适配器、REST API、配置加载、跨平台路径 | ✅ 完成 |
-| **P2 双向通信** | 事件总线、WebSocket 推送、Webhooks、入站消息处理、会话持久化、消息编辑/删除、适配器生命周期事件 | ✅ 完成 |
+| **P1 MVP** | 核心类型、PlatformAdapter trait、Telegram 平台、REST API、配置加载、跨平台路径 | ✅ 完成 |
+| **P2 双向通信** | 事件总线、WebSocket 推送、Webhooks、入站消息处理、会话持久化、消息编辑/删除、实例生命周期事件 | ✅ 完成 |
 | **P3 多平台** | Telegram ✅、Discord ✅（含 send_interactive + list_chats）、**飞书/Lark** ✅、**QQ** ✅（含 send_interactive + list_chats）、**个人微信** ✅（iLink Bot API 已验证；edit/delete/send_interactive/list_chats 平台不支持）— 五平台全部完成 | ✅ 完成 |
 | **P4 生产就绪** | API 密钥认证（Argon2）、速率限制、优雅关闭、PostgreSQL、Prometheus、Docker、TTL 保留、健康监控 + 自动重连、send_draft 流式传输、健康运行时间 | ✅ 95% |
 | **P5 插件系统** | 插件 SDK、进程外加载（stdio JSON 协议）、插件注册、加载器测试、开发者文档 | ✅ 完成 |

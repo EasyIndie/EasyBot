@@ -27,6 +27,11 @@
                      Telegram Discord  Lark  QQ  WeChat 
 ```
 
+> **术语**：本文与界面里的「**平台**」指 transport 类型（Telegram / Discord / 飞书 / QQ / 微信），
+> 「**bot 实例**」指 `bots.yaml` 里的一条记录（`platform` + 唯一的 `id`）。
+> 少数地方仍会出现 `adapters` 字样（`/api/v1/adapters/...` 接口路径、`adapters.total` 字段、
+> `adapter.*` 事件名、`easybot-adapter-*` crate 名）—— 这些是**对外契约/代码标识**，为兼容而保留。
+
 ### 1.2 核心能力
 
 | 能力 | 说明 |
@@ -35,8 +40,8 @@
 | **消息管理** | 编辑、删除已发送消息（平台支持范围内） |
 | **批量发送** | 一次请求向多个平台/会话发送相同消息 |
 | **会话管理** | 自动追踪跨平台会话，统一管理 |
-| **适配器热插拔** | 运行时启停任意平台适配器，不影响其他平台 |
-| **插件扩展** | 第三方适配器为**独立可执行文件**（进程外，stdio JSON 协议），无需重编译主程序 |
+| **平台热插拔** | 运行时启停任意平台的 bot 实例，不影响其他平台 |
+| **插件扩展** | 第三方平台支持打包为**独立可执行文件**（进程外，stdio JSON 协议），无需重编译主程序 |
 | **插件市场** | GitHub Releases 分发 + ed25519 签名校验 + 多注册表 + 信任管理（`easybot plugin ...`） |
 
 ### 1.3 适用场景
@@ -209,7 +214,7 @@ docker run -d \
 # 安装 Rust
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-# 安装 Protobuf 编译器（飞书适配器依赖）
+# 安装 Protobuf 编译器（飞书平台支持依赖）
 # macOS: brew install protobuf
 # Ubuntu: sudo apt-get install protobuf-compiler
 
@@ -229,8 +234,8 @@ vim ~/.easybot/.env
 | 命令 | 说明 |
 |------|------|
 | `cargo build --release` | 全量构建（所有 5 平台） |
-| `cargo build --release --no-default-features --features "adapter-telegram,adapter-discord"` | 仅构建指定适配器 |
-| `cargo build --release --no-default-features` | 最小构建（无适配器） |
+| `cargo build --release --no-default-features --features "adapter-telegram,adapter-discord"` | 仅构建指定平台支持（feature 名保留 `adapter-` 前缀） |
+| `cargo build --release --no-default-features` | 最小构建（不含任何内置平台支持） |
 
 ### 3.5 预编译二进制
 
@@ -269,7 +274,7 @@ vim ~/.easybot/.env
 │   ├── gateway.db              # SQLite 数据库（自动创建）
 │   └── media_cache/            # 媒体文件缓存
 ├── logs/                       # 日志文件
-├── plugins/                    # 第三方适配器（独立可执行文件 + plugin.yaml + 签名）
+├── plugins/                    # 第三方平台插件（独立可执行文件 + plugin.yaml + 签名）
 ├── certs/                      # TLS 证书（可选）
 ├── easybot.sh                  # 服务管理脚本（Linux/macOS）
 └── manage-service.ps1          # 服务管理脚本（Windows）
@@ -667,7 +672,7 @@ QQ_CLIENT_SECRET=your_secret
 | 频道 | `qq:channel:{ChannelID}` | `qq:channel:123456` |
 | 私聊 | `qq:user:{UserID}` | `qq:user:123456` |
 
-> 适配器自动识别会话类型，无需手动指定。
+> 平台会自动识别会话类型，无需手动指定。
 
 ### 5.5 个人微信
 
@@ -688,7 +693,7 @@ bots:
 ```bash
 # 查看日志中的扫码信息
 easybot --debug
-# [INFO] easybot_adapter_wechat::adapter 个人微信适配器启动，请扫描屏幕二维码登录
+# [INFO] easybot_adapter_wechat 请使用手机微信扫描二维码登录（也可在管理后台 Bots 页扫码）
 ```
 
 想要临时停用：管理后台「停止」按钮，或 `enabled: false`（启动时跳过，健康监控也不会拉起）。
@@ -697,7 +702,7 @@ easybot --debug
 
 **发送消息：** `target: "wechat:{wxid}"`
 
-> 个人微信适配器使用 iLink Bot API v2 长轮询，仅支持一对一私聊（群聊不支持）。bot token 持久化到磁盘，断连后自动恢复无需重新扫码。
+> 个人微信（iLink Bot API v2 长轮询）仅支持一对一私聊（群聊不支持）。bot token 持久化到磁盘，断连后自动恢复无需重新扫码。
 
 | 功能 | 支持 |
 |------|------|
@@ -793,9 +798,9 @@ curl http://localhost:8080/api/v1/health
 }
 ```
 
-- `status`: `healthy`（≥1 适配器已连接）/ `degraded`（无适配器连接）
-- `adapters.total`: 注册适配器总数
-- `adapters.connected`: 已成功连接的适配器数
+- `status`: `healthy`（≥1 个 bot 已连接）/ `degraded`（没有 bot 连接）
+- `adapters.total`: 已注册的 bot 实例总数（字段名为历史命名，未改以便兼容）
+- `adapters.connected`: 已成功连接的实例数
 
 ### 6.5 查看 bot 实例状态
 
@@ -874,7 +879,7 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 |------|------|------|
 | `/health` | GET | 健康检查（无需认证） |
 | `/live` | GET | 进程存活探针（无需认证，不检查外部平台） |
-| `/ready` | GET | 就绪探针（无需认证；检查存储与适配器，未就绪返回 503） |
+| `/ready` | GET | 就绪探针（无需认证；检查存储与 bot 连接，未就绪返回 503） |
 | `/system` | GET | 系统信息（CPU、内存） |
 | `/bots` | GET | bot 实例列表（配置 + 运行状态，支持分页/`?platform=`） |
 | `/bots/platforms` | GET | 已注册的 transport 类型（新建 bot 的下拉数据源） |
@@ -910,7 +915,7 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/plugins/install` | POST | 安装插件（body: `publisher/name` + `channel`；首次未信任发布者返回 `needsTrustConfirmation`） |
 | `/plugins/{name}` | DELETE | 卸载插件 |
 | `/plugins/{name}/enable` | POST | 启用插件（立即注册并启动，失败自动回滚） |
-| `/plugins/{name}/disable` | POST | 禁用插件（立即停止适配器） |
+| `/plugins/{name}/disable` | POST | 禁用插件（立即停止它提供的 bot 实例） |
 | `/metrics` | GET | Prometheus 指标 |
 | `/logs` | GET | 实时日志流（环形缓冲 5000 条） |
 | `/swagger` | GET | Swagger UI |
@@ -1085,12 +1090,12 @@ ws.addEventListener('message', (e) => {
 | `message.inbound` | 收到新消息 |
 | `message.sent` | 消息已发送 |
 | `message.failed` | 消息发送失败 |
-| `adapter.connected` | 适配器已连接 |
-| `adapter.disconnected` | 适配器已断开 |
-| `adapter.reconnecting` | 适配器正在重连 |
-| `adapter.reconnected` | 适配器重连成功 |
-| `adapter.reconnect_failed` | 适配器重连失败 |
-| `adapter.error` | 适配器异常 |
+| `adapter.connected` | 实例已连接 |
+| `adapter.disconnected` | 实例已断开 |
+| `adapter.reconnecting` | 实例正在重连 |
+| `adapter.reconnected` | 实例重连成功 |
+| `adapter.reconnect_failed` | 实例重连失败 |
+| `adapter.error` | 实例异常 |
 | `callback.received` | 收到按钮回调 |
 | `gateway.started` | 网关启动完成 |
 | `gateway.stopping` | 网关正在关闭 |
@@ -1145,7 +1150,7 @@ easybot --debug
 
 ### 9.3 功能
 
-- **适配器概览** — 所有平台适配器的实时状态
+- **实例概览** — 所有 bot 实例的实时状态
 - **会话管理** — 查看/删除会话，并可为平台无法可靠命名的会话**重命名显示名**（`custom_name`，需 `SESSIONS_MANAGE` 权限）
 - **API Key 与 Target Grant 管理** — 创建、轮换、吊销凭据，并按 Subject 管理平台/会话授权
 - **实时日志** — 最近 5000 条运行日志（环形缓冲）
@@ -1216,7 +1221,7 @@ server {
 |------|------|------|
 | `easybot_messages_sent_total` | Counter | 消息发送总数（标签: platform） |
 | `easybot_messages_received_total` | Counter | 消息接收总数 |
-| `easybot_adapters_connected` | Gauge | 已连接适配器数 |
+| `easybot_adapters_connected` | Gauge | 已连接的 bot 实例数（指标名沿用历史命名） |
 | `easybot_sessions_active` | Gauge | 活跃会话数 |
 | `easybot_http_requests_total` | Counter | HTTP 请求总数 |
 | `easybot_http_request_duration_seconds` | Histogram | 请求耗时分布 |
@@ -1245,8 +1250,8 @@ deploy:
 | 问题 | 解决方法 |
 |------|----------|
 | Docker 构建慢 | 利用缓存挂载，或使用预编译二进制 |
-| 适配器未连接 | 检查 `.env` 变量名和令牌有效期，使用 `--debug` 查看日志 |
-| 收不到消息 | 确认适配器状态为 `Connected`；确认 WebSocket 已认证；检查平台权限配置 |
+| bot 未连接 | 在管理后台看该实例的「最近错误」；检查凭据是否有效，或用 `--debug` 查看日志 |
+| 收不到消息 | 确认实例状态为「运行中」；确认 WebSocket 已认证；检查平台权限配置 |
 | WebSocket 不稳定 | 缩短心跳间隔（`api.websocket.heartbeatIntervalSecs: 15`） |
 | 切换 SQLite→PostgreSQL | 配置 `storage.storageType: "postgres"`，数据需手动迁移 |
 | 更新配置 | 修改受版本控制的配置并执行滚动重启；运行时 PUT 会返回 409 |
@@ -1272,7 +1277,7 @@ deploy:
 | `token invalid or expired (11244)` | QQ Token 过期/不存在 | 自动刷新并重试一次；若持续，检查 `QQ_APP_ID` / `QQ_CLIENT_SECRET` 是否正确 |
 | `401 Unauthorized` | API Key 无效或已过期 | 在管理后台检查对应业务 Key状态并按需轮换 |
 | `PrivilegedGatewayIntent` | Discord 未启用 Gateway Intents | 开发者后台开启 MESSAGE CONTENT INTENT |
-| 适配器启动失败 | 平台凭据无效 | 检查 `.env` 中的令牌 |
+| bot 启动失败 | 平台凭据无效 | 在管理后台「编辑」重新填凭据，或检查 `secrets/` 下的密钥文件 |
 | 生产环境 TLS 检查失败 | Release build 未配置 TLS | 设置 `EASYBOT_ALLOW_PLAINTEXT=true` 或配置反向代理 |
 | 生产拒绝未签名插件 | 手放的插件未验签 | `easybot plugin install` 重装（带签名），或设 `plugins.allowUntrusted: true` |
 | `Signature verification failed` | 插件签名不匹配/发布者不受信任 | `plugin trust <publisher>` 或走市场重装 |

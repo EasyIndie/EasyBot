@@ -41,7 +41,7 @@ async function loadOverview() {
   }
 }
 
-// 事件驱动：仅刷新统计（适配器数、会话数等）
+// 事件驱动：仅刷新统计（bot 在线数、会话数等）
 async function refreshOverviewStats() {
   try {
     const health = await api('/api/v1/health');
@@ -50,7 +50,7 @@ async function refreshOverviewStats() {
     document.getElementById('ov-stats').innerHTML = `
       <div class="stat"><div class="val">${health.version}</div><div class="lbl">版本</div></div>
       <div class="stat"><div class="val" id="ov-uptime">${formatUptime(health.uptime)}</div><div class="lbl">运行时间</div></div>
-      <div class="stat"><div class="val">${health.adapters.connected}/${health.adapters.total}</div><div class="lbl">适配器</div></div>
+      <div class="stat"><div class="val">${health.adapters.connected}/${health.adapters.total}</div><div class="lbl">bot 在线</div></div>
       <div class="stat"><div class="val">${health.sessions.active}</div><div class="lbl">会话</div></div>
     `;
   } catch (e) { /* 静默忽略 */ }
@@ -124,7 +124,7 @@ function renderMetricsVisual(parsed) {
     <div class="stat"><div class="val">${httpTotal.toFixed(0)}</div><div class="lbl">HTTP 请求总量</div></div>
     <div class="stat"><div class="val">${wsConn.toFixed(0)}</div><div class="lbl">WebSocket 连接</div></div>
     <div class="stat"><div class="val" style="font-size:20px">${msgInbound.toFixed(0)}<span style="font-size:12px;color:var(--success)"> ↓</span> ${msgOutbound.toFixed(0)}<span style="font-size:12px;color:var(--accent)"> ↑</span></div><div class="lbl">入站 / 出站消息</div></div>
-    <div class="stat"><div class="val">${adaptersConnected}/${adaptersTotal}</div><div class="lbl">适配器在线</div></div>
+    <div class="stat"><div class="val">${adaptersConnected}/${adaptersTotal}</div><div class="lbl">bot 在线</div></div>
   `;
 
   let detail = '';
@@ -163,9 +163,9 @@ function renderMetricsVisual(parsed) {
     detail += '</div></div>';
   }
 
-  // 适配器状态
+  // 实例状态（指标名仍是 adapter_status，属对外契约，不改）
   if (adapterList.length) {
-    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('zap') + ' 适配器状态</h3><div style="display:flex;gap:8px;flex-wrap:wrap">';
+    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('zap') + ' 实例状态</h3><div style="display:flex;gap:8px;flex-wrap:wrap">';
     for (const a of adapterList) {
       detail += `<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:var(--bg-tertiary);border-radius:6px;border:1px solid var(--border-muted);font-size:13px"><span style="color:${a.connected?'var(--success)':'var(--danger)'}">${icon('dot', { size: 9 })}</span> ${escapeHtml(String(a.platform || ''))} <span style="color:var(--text-muted);font-size:11px">${a.connected?'在线':'离线'}</span></span>`;
     }

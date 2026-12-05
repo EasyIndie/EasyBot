@@ -22,11 +22,25 @@ function showLogin() {
   document.getElementById('login-error').style.display = 'none';
 }
 
+/**
+ * 统一 API 调用。
+ *
+ * `body` 既接受**对象**（这里统一序列化），也接受**已序列化的字符串**
+ * （调用方自己 `JSON.stringify` 过的）。
+ *
+ * 历史坑：早先这里无条件 `JSON.stringify(body)`，而部分调用点传的是已序列化
+ * 字符串 → 双重编码，服务端报
+ * `invalid type: string "{\"id\":...}", expected struct CreateBotRequest`。
+ * 「创建/编辑 bot」「发送测试消息」「安装插件」都因此直接失败。
+ */
 async function api(path, opts = {}) {
   const { method = 'GET', body, signal } = opts;
   const headers = { 'Authorization': `Bearer ${apiKey}` };
   if (body) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal });
+  const payload = (body === undefined || body === null)
+    ? undefined
+    : (typeof body === 'string' ? body : JSON.stringify(body));
+  const res = await fetch(path, { method, headers, body: payload, signal });
   if (res.status === 401 && !path.includes('/admin/login')) {
     showLogin();
     throw new Error('未授权，请重新登录');

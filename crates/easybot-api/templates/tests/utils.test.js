@@ -112,17 +112,6 @@ describe('truncateText', () => {
   });
 });
 
-describe('adapterRetryText', () => {
-  it('永久失败 → 已停用', () => {
-    expect(adapterRetryText({ status: 'Failed', permanent_failure: true })).toContain('已停用');
-  });
-  it('瞬时失败含重试次数', () => {
-    expect(adapterRetryText({ status: 'Failed', retry_attempt: 3 })).toContain('第 3 次');
-  });
-  it('非 Failed 且无错误 → 空串', () => {
-    expect(adapterRetryText({ status: 'Connected' })).toBe('');
-  });
-});
 
 describe('mbar / renderProgressBar', () => {
   it('mbar 生成颜色类与宽度', () => {

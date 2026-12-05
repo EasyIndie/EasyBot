@@ -128,23 +128,6 @@ function fmtDuration(ms) {
   return m + 'm' + (s % 60 ? `${s % 60}s` : '');
 }
 
-// 生成适配器卡片副标题的"重试/失败原因"文本（无信息时返回 ''）
-function adapterRetryText(a) {
-  const permanent = a.permanent_failure || false;
-  const parts = [];
-  if (a.status === 'Failed') {
-    if (permanent) {
-      parts.push('已停用（不再自动重试）');
-    } else {
-      const label = a.retry_attempt > 0 ? `自动重连中 (第 ${a.retry_attempt} 次)` : '自动重连中';
-      parts.push(label);
-    }
-  }
-  if (a.last_error) {
-    parts.push(truncateText(String(a.last_error), 60));
-  }
-  return parts.join(' · ');
-}
 
 // 统一进度条 HTML（百分比，标签）
 function renderProgressBar(percent, label) {

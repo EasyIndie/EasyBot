@@ -3,6 +3,10 @@
 > 完整参考：生命周期、capability 声明、消息收发/媒体/交互/编辑、事件发布 vs 轮询、配置、错误分类、心跳、资源上限、ABI 纪律、调试。
 > 快速上手（15 分钟教程）见 [`docs/15 plugin-quickstart.md`](15%20plugin-quickstart.md)；方法论见 [`docs/17 plugin-methodology.md`](17%20plugin-methodology.md)。
 
+> **术语**：插件在代码与本文里被称为「**适配器插件**」—— 因为它在宿主里实现的是
+> `PlatformAdapter` trait。对使用者而言，一个插件提供的是一个新的「**平台**」，装好后
+> 就能在管理后台「Bots」页把它当成平台来创建 bot 实例。
+
 ## 架构与加载流程
 
 插件是**独立可执行文件**（进程外），通过 stdin/stdout 逐行 JSON 协议与宿主通信

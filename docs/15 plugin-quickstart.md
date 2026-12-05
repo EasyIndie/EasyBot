@@ -7,6 +7,10 @@
 > （独立仓库，含完整插件开发指南）是本节教程的产物。
 > 完整参考见 [`docs/16 plugin-guide.md`](16%20plugin-guide.md)，方法论见 [`docs/17 plugin-methodology.md`](17%20plugin-methodology.md)。
 
+> **术语**：插件在代码与本文里被称为「**适配器插件**」—— 因为它在宿主里实现的是
+> `PlatformAdapter` trait。对使用者而言，一个插件提供的是一个新的「**平台**」，装好后
+> 就能在管理后台「Bots」页把它当成平台来创建 bot 实例。
+
 ## 什么是插件
 
 EasyBot 通过**进程外插件**加载第三方 IM 适配器：插件编译成**独立可执行文件**，宿主把它作为子进程启动，双方用 stdin/stdout JSON 协议通信。插件作者只需依赖 `easybot-plugin-sdk` crate、实现 `PlatformAdapter` trait、在 `src/main.rs` 调用一次 `run_plugin!`，即可为 EasyBot 添加新的 IM 平台支持——不改主仓、不 fork。

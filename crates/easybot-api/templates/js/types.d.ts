@@ -1,28 +1,39 @@
 // EasyBot 管理后台前端类型契约（手写，字段对照后端 OpenAPI / openapi.json）
 // 说明：本仓库无 TypeScript 编译链，此文件仅用于 IDE 智能提示与文档化，
-// 通过 JSDoc 标注（如 /** @type {AdapterItem} */）在 js/*.js 中获得补全。
+// 通过 JSDoc 标注（如 /** @type {BotItem} */）在 js/*.js 中获得补全。
 // 顶层 interface 无 import/export，故为全局可见。
 
-/** 适配器运行时状态（GET /api/v1/adapters/{platform}/status） */
-interface AdapterItem {
+/** bot 实例（GET /api/v1/bots 的 bots[]） */
+interface BotItem {
+  id: string;
   platform: string;
-  display_name: string;
-  status: 'Created' | 'Starting' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Disconnecting' | 'Stopping' | 'Failed' | 'Stopped' | 'Degraded';
+  enabled: boolean;
+  token_configured: boolean;
+  app_id: string | null;
+  data_dir: string;
+  tags: string[];
+  state: 'Created' | 'Starting' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Disconnecting' | 'Stopping' | 'Failed' | 'Stopped';
   connected: boolean;
   health: 'Healthy' | 'Degraded' | 'Down' | null;
+  last_error: string | null;
   permanent_failure: boolean;
   retry_attempt: number;
   next_retry_in_ms: number | null;
-  last_error: string | null;
+  /** 最近一条消息时间（毫秒）；null = 从未收发 */
+  last_message_at: number | null;
 }
 
+/** /health 里的连接统计（字段名 adapters 是历史契约） */
 interface AdapterSummary {
   connected: number;
   total: number;
 }
 
-interface AdapterListResponse {
-  adapters: AdapterItem[];
+interface BotListResponse {
+  bots: BotItem[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 type ChatType = 'Dm' | 'Group' | 'Channel' | 'Thread';

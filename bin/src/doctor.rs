@@ -273,7 +273,7 @@ fn check_bot_platform(bot: &BotConfig, plugins: &[String]) -> Check {
         Check::error(
             "bot.platform",
             format!(
-                "{}: 平台 '{}' 未注册（无内置适配器/插件）",
+                "{}: 平台 '{}' 未注册（无内置支持/插件）",
                 bot.id, bot.platform
             ),
             "安装对应插件，或修正 platform 拼写",

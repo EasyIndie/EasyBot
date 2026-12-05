@@ -4,7 +4,12 @@
 
 > ⚠️ **历史设计稿（v0.0.x 早期）**：本文是设计期产物，用于理解分层与各子系统职责；其中的路由清单、适配器接口、错误码、容量数字等**会随迭代滞后**。权威实现事实以 [CLAUDE.md](../CLAUDE.md)、[用户手册](01%20user-guide.md) 与源码为准（路由表对照 `crates/easybot-api/src/server.rs`，适配器接口对照 `crates/easybot-core/src/types/adapter.rs`）。
 
----
+> **术语**：本文写于早期，沿用「适配器（adapter）」指代连接某个 IM 平台的实现模块；
+> 产品界面现在统一叫「**平台**」（transport 类型）与「**bot 实例**」（`bots.yaml` 的一条记录）。
+> 文中 `/adapters` 路由清单同样已过时 —— 实例管理走 `/api/v1/bots`，
+> `/api/v1/adapters/{platform}/...` 仅保留按类型启停/查询。
+
+--- 
 
 ## 第一章：总体架构
 

@@ -786,7 +786,7 @@ pub async fn get_bot_login(
                 if view.connected {
                     "已登录（无需扫码）".to_string()
                 } else {
-                    "等待适配器生成二维码…（点「修复」可重新获取）".to_string()
+                    "正在生成二维码…（长时间没出现时点「重新获取二维码」）".to_string()
                 }
             }),
             updated_at: None,

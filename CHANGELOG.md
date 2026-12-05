@@ -78,8 +78,26 @@
   （`MessageStore::last_message_at_by_bot()` 一次 `GROUP BY` 聚合，SQLite/PostgreSQL 均有实现），
   避免按 bot 逐个查询。**空闲不是故障**：它独立于状态列，不参与健康判定。
 
+- **术语统一：界面叫「平台 / bot」，不再出现「适配器」**：
+  - 管理后台（Overview 统计卡、指标卡、Bots 页错误提示、API Key 权限分组）、
+    CLI（`easybot doctor` 的平台检查）、用户手册（`docs/01`、`docs/03`）、README
+    与外部集成文档（`docs/19`）里的「适配器」全部改为「平台」或「bot 实例」；
+  - 首页卡片文案「适配器管理」→「机器人管理」；
+  - 新增 `前端守卫测试`：渲染后的可见文本里不得出现「适配器」（注释/代码不算）。
+  - **明确保留**（属于对外契约或内部实现名，改名会破坏兼容）：`PlatformAdapter` /
+    `AdapterManager` 等类型名、`easybot-adapter-*` crate 与 `adapter-*` feature、
+    `/api/v1/adapters/{platform}/...` 路径、`/health` 的 `adapters.*` 字段、
+    `adapter_status` / `easybot_adapters_connected` 指标、`adapter.*` 事件名。
+    详见 `CLAUDE.md`「术语与命名」。
+
 ### Fixed
 
+- **在管理后台新建/编辑 bot 直接报 400**（用户可见：「invalid type: string
+  \"{\\\"id\\\":...\"", expected struct CreateBotRequest」）：`api()` 无条件
+  `JSON.stringify(body)`，而部分调用点传的是**已序列化**的字符串 → 双重编码，服务端收到
+  的是一个 JSON 字符串而不是对象。同一 bug 也让「发送测试消息」「安装插件」失败。
+  现在 `api()` 同时接受对象与字符串（字符串不再二次编码），调用点统一传对象；
+  新增 `tests/api.test.js` 守这条（含真实服务端的 UI 路径联调）。
 - **API Key 页按钮显示成代码文本**：图标拼接写进了模板字符串
   （页面上出现 `' + icon('shield', { size: 12 }) + 'Target 授权`）。
   已修，并加了一条守卫测试：按字符追踪模板字符串状态，禁止在模板字符串里用 `' + icon(...)`

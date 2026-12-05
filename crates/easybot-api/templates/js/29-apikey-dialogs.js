@@ -4,7 +4,7 @@ function buildPermHtml() {
   const permGroups = [
     { title: '全部权限', items: ['*'] },
     { title: '消息', items: ['messagesread', 'messagessend'] },
-    { title: '适配器', items: ['adaptersread', 'adaptersmanage'] },
+    { title: '平台 / bot', items: ['adaptersread', 'adaptersmanage'] },
     { title: '配置', items: ['configread', 'configwrite'] },
     { title: '会话', items: ['sessionsread', 'sessionsmanage'] },
     { title: '插件', items: ['pluginsread', 'pluginsmanage'] },

@@ -312,7 +312,7 @@ macro_rules! openapi_attrs {
             ),
             tags(
                 (name = "Health", description = "服务健康检查"),
-                (name = "Adapters", description = "适配器管理（启动/停止/状态查询）"),
+                (name = "Adapters", description = "按 transport 类型启停/查询（脚本与诊断用；实例管理见 Bots）"),
                 (name = "Messages", description = "消息发送与管理"),
                 (name = "Sessions", description = "会话管理"),
                 (name = "Chats", description = "聊天信息查询"),

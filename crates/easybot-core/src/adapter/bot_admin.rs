@@ -285,7 +285,7 @@ impl BotAdmin {
         }
         if !self.manager.registry().has_platform(&bot.platform).await {
             return Err(BotAdminError::Conflict(format!(
-                "platform '{}' is not registered (adapter feature disabled or plugin not loaded)",
+                "platform '{}' is not registered (built-in support not compiled in, or plugin not loaded)",
                 bot.platform
             )));
         }

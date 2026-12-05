@@ -117,7 +117,7 @@ async function ensureBotPlatformOptions(extraPlatforms = []) {
     console.warn('failed to load adapter types', e);
     const errEl = document.getElementById('bot-form-error');
     if (errEl && !errEl.textContent) {
-      errEl.textContent = '无法获取已注册平台列表（' + (e.message || e) + '）；请确认网关在运行且已加载适配器。';
+      errEl.textContent = '无法获取已注册平台列表（' + (e.message || e) + '）；请确认网关在运行、且该平台的内置支持或插件已加载。';
     }
   }
 }
@@ -296,11 +296,11 @@ async function copyBot(id) {
   try {
     await api('/api/v1/bots', {
       method: 'POST',
-      body: JSON.stringify({
+      body: {
         id: newId.trim(),
         platform: src.platform,
         enabled: false, // 无凭据先不启动，避免立即进入失败态
-      }),
+      },
     });
     showToast(`已创建 ${newId}（未启用；补凭据后启用）`, 'success');
     invalidateBotIdCache();
@@ -551,13 +551,13 @@ async function saveBotModal(button) {
     if (editingId) {
       await api('/api/v1/bots/' + encodeURIComponent(editingId), {
         method: 'PATCH',
-        body: JSON.stringify(payload),
+        body: payload,
       });
       showToast(`已更新 ${editingId}`, 'success');
     } else {
       await api('/api/v1/bots', {
         method: 'POST',
-        body: JSON.stringify({ id, platform, ...payload }),
+        body: { id, platform, ...payload },
       });
       showToast(`已创建 ${id}（连接中）`, 'success');
     }
@@ -823,13 +823,13 @@ async function runImport(button) {
       if (exists) {
         await api('/api/v1/bots/' + encodeURIComponent(bot.id), {
           method: 'PATCH',
-          body: JSON.stringify(payload),
+          body: payload,
         });
         updated += 1;
       } else {
         await api('/api/v1/bots', {
           method: 'POST',
-          body: JSON.stringify({ id: bot.id, ...payload }),
+          body: { id: bot.id, ...payload },
         });
         created += 1;
       }
@@ -989,7 +989,7 @@ async function previewCleanup() {
   try {
     const report = await api('/api/v1/bots/cleanup', {
       method: 'POST',
-      body: JSON.stringify(cleanupOptions(true)),
+      body: cleanupOptions(true),
     });
     const candidates = report.candidates || [];
     if (candidates.length === 0) {
@@ -1032,7 +1032,7 @@ async function runCleanup(button) {
   try {
     const report = await api('/api/v1/bots/cleanup', {
       method: 'POST',
-      body: JSON.stringify(cleanupOptions(false)),
+      body: cleanupOptions(false),
     });
     invalidateBotIdCache();
     showToast(`已清理 ${report.removed} 个实例`, 'success');

@@ -15,7 +15,7 @@ OrzMC 只消费 EasyBot 的四个能力，不部署任何额外的 IM 网关：
 
 ```
 IM 平台 (QQ / Telegram / Discord / Feishu)
-        │  EasyBot 各平台适配器（官方协议，出站长连接/轮询）
+        │  EasyBot 各平台连接器（官方协议，出站长连接/轮询）
         ▼
    EasyBot 网关 ── WebSocket 事件流 ──► OrzMC（收 $ 指令 / 群消息）
         ▲                                   │
@@ -82,11 +82,11 @@ platforms:
 
 `admin_group / player_group / admin_dm` 的值**不是** EasyBot 分配的别名，而是
 **平台可直接投递的会话标识**——服务端拿到 `target` 后只按首个冒号拆分
-`platform:chatId`，`chatId` 原样交给对应平台适配器投递。各平台取值：
+`platform:chatId`，`chatId` 原样交给对应平台投递。各平台取值：
 
 | 平台 | target 格式 | 说明 |
 |:--|:--|:--|
-| QQ | `qq:group:<GroupOpenID>` / `qq:channel:<ChannelID>` / `qq:user:<UserOpenID>` | **OpenID 体系**：填群号/QQ 号无效，需取机器人在平台侧分配的 openid（后台会话列表可查）；适配器按 `group:/channel:/user:` 前缀自动识别类型，无前缀时按事件缓存探测 |
+| QQ | `qq:group:<GroupOpenID>` / `qq:channel:<ChannelID>` / `qq:user:<UserOpenID>` | **OpenID 体系**：填群号/QQ 号无效，需取机器人在平台侧分配的 openid（后台会话列表可查）；平台按 `group:/channel:/user:` 前缀自动识别类型，无前缀时按事件缓存探测 |
 | Telegram | `telegram:<ChatID>` | 群为负号 ID 或用户名；私聊为对应用户 ID |
 | Discord | `discord:<ChannelID>` | 频道 ID（开发者模式复制）；私聊为 DM 频道 ID |
 | 飞书 | `feishu:<ChatID>` | 群设置 → 复制群 ID |
