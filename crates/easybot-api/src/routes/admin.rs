@@ -100,14 +100,14 @@ pub async fn admin_login(
         )));
     }
     // SECURITY: Reject empty/default password (admin panel disabled)
-    if state.admin_password.is_empty() {
+    if !state.admin_auth.is_configured() {
         return Err(ApiError(GatewayError::Unauthorized(
             "管理后台未配置密码".into(),
         )));
     }
 
-    // SECURITY: Constant-time comparison to prevent timing attacks
-    if !constant_time_eq(body.password.as_bytes(), state.admin_password.as_bytes()) {
+    // SECURITY: 配置明文用常数时间比较；改密后走 Argon2 校验
+    if !state.admin_auth.verify(&body.password) {
         tracing::warn!("AUDIT: Admin login failed (incorrect password)");
         if let Err(error) = state
             .auth_manager
@@ -199,17 +199,99 @@ pub async fn admin_logout(
     }))
 }
 
-/// Constant-time byte comparison to prevent timing side-channel attacks.
-/// Both slices must have the same length for the comparison to be meaningful.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
+/// 修改管理后台密码请求
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+pub struct ChangeAdminPasswordRequest {
+    /// 当前密码（必须正确，防会话被盗后直接改密）
+    pub current_password: String,
+    /// 新密码（≥8 字符）
+    pub new_password: String,
+}
+
+/// 修改管理后台密码响应
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct ChangeAdminPasswordResponse {
+    pub success: bool,
+    /// 生效来源：`file`（页面改过，落盘哈希）/ `config`（配置或环境变量）
+    pub source: String,
+    /// 已注销的会话数（改密会让旧管理会话全部失效，需用新密码重新登录）
+    pub revoked_sessions: usize,
+    pub message: String,
+}
+
+/// 修改管理后台密码
+///
+/// 校验当前密码 → Argon2id 哈希 → 写入 `{config_dir}/secrets/admin_password.hash`
+/// （0600）→ 立即生效，并注销所有管理会话（前端跳回登录页）。
+///
+/// 环境变量 `EASYBOT_ADMIN_PASSWORD` / `gateway.yaml` 里的旧值会被文件覆盖；
+/// 想恢复配置值，删除该文件并重启即可。
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/password",
+    tag = "Admin",
+    request_body = ChangeAdminPasswordRequest,
+    responses(
+        (status = 200, description = "Password changed; management sessions revoked", body = ChangeAdminPasswordResponse),
+        (status = 400, description = "Invalid new password", body = easybot_core::types::error::ApiErrorResponse),
+        (status = 403, description = "Current password is incorrect", body = easybot_core::types::error::ApiErrorResponse),
+    )
+)]
+pub async fn change_admin_password(
+    State(state): State<AppState>,
+    Extension(actor): Extension<easybot_core::auth::AuthInfo>,
+    Json(body): Json<ChangeAdminPasswordRequest>,
+) -> Result<Json<ChangeAdminPasswordResponse>, ApiError> {
+    if body.current_password.is_empty() || body.new_password.is_empty() {
+        return Err(ApiError(GatewayError::InvalidRequest(
+            "current_password and new_password are required".into(),
+        )));
     }
-    let mut result: u8 = 0;
-    for (x, y) in a.iter().zip(b.iter()) {
-        result |= x ^ y;
+
+    match state
+        .admin_auth
+        .change(&body.current_password, &body.new_password)
+    {
+        Ok(()) => {}
+        Err(crate::admin_auth::ChangePasswordError::WrongPassword) => {
+            state
+                .auth_manager
+                .record_audit(
+                    &actor.id,
+                    "admin.password.change_failed",
+                    "admin",
+                    serde_json::json!({"reason": "wrong_current_password"}),
+                )
+                .await
+                .ok();
+            return Err(ApiError(GatewayError::Forbidden("当前密码不正确".into())));
+        }
+        Err(crate::admin_auth::ChangePasswordError::Weak(detail)) => {
+            return Err(ApiError(GatewayError::InvalidRequest(detail)));
+        }
+        Err(error) => return Err(ApiError(GatewayError::Internal(error.to_string()))),
     }
-    result == 0
+
+    // 改密后所有管理会话失效（含当前会话）：前端据此跳回登录页，用新密码登录。
+    let revoked = state.auth_manager.revoke_all_ephemeral_keys().await;
+    state
+        .auth_manager
+        .record_audit(
+            &actor.id,
+            "admin.password.changed",
+            "admin",
+            serde_json::json!({"revoked_sessions": revoked}),
+        )
+        .await
+        .map_err(|error| ApiError(GatewayError::Internal(error)))?;
+    tracing::info!(revoked, "AUDIT: Admin password changed via management UI");
+
+    Ok(Json(ChangeAdminPasswordResponse {
+        success: true,
+        source: state.admin_auth.source().to_string(),
+        revoked_sessions: revoked,
+        message: "密码已更新，请使用新密码重新登录".to_string(),
+    }))
 }
 
 // ─── API Key 管理 ──────────────────────────────────────────

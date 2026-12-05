@@ -209,10 +209,22 @@ async fn test_e2e_qq_auth_failure() {
     // start 可能返回 200 但 ok=false，或 500
     let ok = json["ok"].as_bool().unwrap_or(true);
     if ok {
+        // `/start` 是异步的（后台 connect）：等这次尝试结束再断言，
+        // 否则会与后台任务赛跑（mock 还没收到请求测试就结束了）。
+        for _ in 0..100 {
+            let (_, status_json) = auth_get(&router, "/api/v1/adapters/qq/status", &key).await;
+            let state = status_json["state"].as_str().unwrap_or_default();
+            if !status_json["connected"].as_bool().unwrap_or(false) && state != "Connecting" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
         // connect 应该失败 → 状态不是 Connected
         let (_, status_json) = auth_get(&router, "/api/v1/adapters/qq/status", &key).await;
         assert_ne!(status_json["connected"], true);
     }
+    // 必须真的尝试过鉴权
+    mock_server.verify().await;
 }
 
 // ── 媒体消息 ──

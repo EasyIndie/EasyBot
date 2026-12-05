@@ -97,6 +97,10 @@ pub struct InstallOutcome {
     pub needs_trust: bool,
     /// 是否为升级（覆盖已安装版本）
     pub upgraded: bool,
+    /// 安装后立即加载成功的平台名（`None` = 未加载：插件被禁用或加载失败）
+    pub platform: Option<String>,
+    /// 安装后加载失败的原因（**安装本身成功**，只是没跑起来）
+    pub load_error: Option<String>,
 }
 
 /// 更新选项
@@ -133,7 +137,16 @@ pub struct PluginManager {
     load_failures: RwLock<HashMap<String, String>>,
     /// 串行化安装/卸载/启停/更新（与启动 `load_all` 互斥）
     op_lock: Arc<Mutex<()>>,
+    /// 验签结果缓存：插件目录 → (入口 mtime, 入口大小, 结果)。
+    ///
+    /// `list_installed()` 每次都要读入口文件并做 ed25519 验签（单插件 ~100ms，
+    /// 多插件线性增长）。文件没变就不必重算 —— 用 mtime+size 作为指纹，安装/更新
+    /// 会替换文件，指纹随之变化。
+    signature_cache: RwLock<HashMap<PathBuf, (u64, u64, SignatureStatus)>>,
 }
+
+/// 验签结果：`(有签名, 签名是否有效, 发布者)`
+type SignatureStatus = (bool, Option<bool>, Option<String>);
 
 impl PluginManager {
     /// 创建插件管理器
@@ -182,6 +195,7 @@ impl PluginManager {
             platforms: RwLock::new(HashMap::new()),
             load_failures: RwLock::new(HashMap::new()),
             op_lock: Arc::new(Mutex::new(())),
+            signature_cache: RwLock::new(HashMap::new()),
         }
     }
 
@@ -240,6 +254,41 @@ impl PluginManager {
     }
 
     /// 列出已安装插件（含签名状态与加载失败原因，不启动插件进程）
+    /// 读入口文件做验签，结果按 (mtime, size) 缓存（文件变了才重算）。
+    async fn cached_signature_status(
+        &self,
+        dir: &Path,
+        manifest: &PluginManifest,
+    ) -> SignatureStatus {
+        let entry = manifest.command_path(dir).ok();
+        let fingerprint = entry
+            .as_deref()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map(|meta| {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(0);
+                (mtime, meta.len())
+            })
+            .unwrap_or((0, 0));
+
+        if let Some((mtime, size, status)) = self.signature_cache.read().await.get(dir).cloned()
+            && (mtime, size) == fingerprint
+        {
+            return status;
+        }
+
+        let status = inspect_signature(dir, manifest);
+        self.signature_cache.write().await.insert(
+            dir.to_path_buf(),
+            (fingerprint.0, fingerprint.1, status.clone()),
+        );
+        status
+    }
+
     pub async fn list_installed(&self) -> Vec<InstalledPlugin> {
         let mut out = Vec::new();
         let entries = match std::fs::read_dir(&self.plugins_dir) {
@@ -289,8 +338,9 @@ impl PluginManager {
                 }
             };
 
-            // 签名状态（读入口文件验签，不启动插件进程）
-            let (signed, signature_valid, publisher) = inspect_signature(&path, &manifest);
+            // 签名状态（读入口文件验签，不启动插件进程；结果按文件指纹缓存）
+            let (signed, signature_valid, publisher) =
+                self.cached_signature_status(&path, &manifest).await;
 
             // 平台/加载失败映射：`load_all` 按**目录名**记录，市场安装目录名 ==
             // manifest.name；手动放置插件目录名可能与 manifest.name 不一致 →
@@ -448,13 +498,19 @@ impl PluginManager {
     /// 卸载插件（停止+注销运行中的适配器后删除目录）
     pub async fn uninstall(&self, name: &str) -> Result<(), PluginManagerError> {
         let _guard = self.op_lock.lock().await;
+        self.signature_cache.write().await.clear();
         validate_name(name)?;
         let dir = self.plugins_dir.join(name);
         if !dir.exists() {
             return Err(PluginManagerError::NotFound(name.to_string()));
         }
 
-        if let Some(platform) = self.platforms.read().await.get(name).cloned() {
+        // 注意：不能写成 `if let Some(p) = self.platforms.read().await.get(name).cloned() {…}` ——
+        // `if let` 的临时值（读锁守卫）会活到整个 body，而 `stop_adapter` 里要取
+        // **写锁**，于是「卸载一个正在运行的插件」会永久死锁（`DELETE /plugins/{name}` 挂住，
+        // 并把 `op_lock` 一起占死，之后所有插件操作都无响应）。
+        let platform = { self.platforms.read().await.get(name).cloned() };
+        if let Some(platform) = platform {
             self.stop_adapter(name, &platform).await?;
         }
         std::fs::remove_dir_all(&dir)?;
@@ -701,6 +757,8 @@ impl PluginManager {
                     version: manifest.version.clone(),
                     needs_trust: true,
                     upgraded: false,
+                    platform: None,
+                    load_error: None,
                 });
             }
             // 一次性确认：不写入 `.trust`（显式 `plugin trust <publisher>` 才写）
@@ -756,12 +814,16 @@ impl PluginManager {
         }
         result?;
 
+        // 与市场安装一致：落位后立即加载（离线 `--file` 安装也无需重启）
+        let (platform, load_error) = self.activate_after_install(&manifest.name).await;
         Ok(InstallOutcome {
             name: manifest.name.clone(),
             publisher: manifest.author.clone().unwrap_or_default(),
             version: manifest.version.clone(),
             needs_trust: false,
             upgraded: installed.is_some(),
+            platform,
+            load_error,
         })
     }
 
@@ -857,6 +919,8 @@ impl PluginManager {
                     version: meta.version.clone(),
                     needs_trust: true,
                     upgraded: installed.is_some(),
+                    platform: None,
+                    load_error: None,
                 });
             }
             signature = Some(build_signature(
@@ -899,13 +963,56 @@ impl PluginManager {
         }
         result?;
 
+        self.signature_cache.write().await.clear();
+        // 安装只是把文件落位；不加载的话用户在「插件」页看到的是「已启用但未加载」，
+        // 必须重启网关才生效 —— 与 `plugin enable` 的「立即生效」语义不一致。
+        let (platform, load_error) = self.activate_after_install(&name).await;
+
         Ok(InstallOutcome {
             name,
             publisher: source.publisher.clone(),
             version: meta.version.clone(),
             needs_trust: false,
             upgraded: installed.is_some(),
+            platform,
+            load_error,
         })
+    }
+
+    /// 安装/更新后的即时加载：清单 `enabled: true` 时执行与 `plugin enable` 相同的
+    /// 「加载 → 验签 → 注册工厂 → 启动该平台下已配置的 bot」流程。
+    ///
+    /// 返回 `(平台名, 失败原因)`；两者互斥。加载失败**不回滚安装**（文件已通过
+    /// 校验并落位，用户可在页面上看到原因后重试/禁用）。
+    async fn activate_after_install(&self, name: &str) -> (Option<String>, Option<String>) {
+        let dir = self.plugins_dir.join(name);
+        let manifest_path = dir.join("plugin.yaml");
+        let manifest = match std::fs::read_to_string(&manifest_path)
+            .ok()
+            .and_then(|content| parse_manifest_yaml(&content).ok())
+        {
+            Some(manifest) => manifest,
+            None => {
+                return (
+                    None,
+                    Some("安装完成但读不到 plugin.yaml，无法立即加载".to_string()),
+                );
+            }
+        };
+        if !manifest.enabled.unwrap_or(true) {
+            return (None, None);
+        }
+
+        match self.enable_now(name, &dir).await {
+            Ok(()) => {
+                let platform = self.platforms.read().await.get(name).cloned();
+                (platform, None)
+            }
+            Err(error) => {
+                tracing::warn!(plugin = name, %error, "plugin installed but failed to load");
+                (None, Some(error.to_string()))
+            }
+        }
     }
 
     /// 发布者是否受信任：配置 `trusted_publishers`（公钥精确匹配） ∪ 用户 `.trust`

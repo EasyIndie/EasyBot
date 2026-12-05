@@ -171,6 +171,9 @@ impl Server {
             (method, _p) if matches_adapter_action(method, route_path) => {
                 Permission::AdaptersManage
             }
+            // 改管理后台密码属于「管理配置」级别操作：要求 ConfigWrite，
+            // 且 handler 内部还会校验当前密码。
+            (&Method::POST, _) if route_path == "/admin/password" => Permission::ConfigWrite,
             (&Method::PUT, _) if route_path == "/config" => Permission::ConfigWrite,
             (&Method::GET, _) if route_path == "/config" => Permission::ConfigRead,
             (&Method::POST, _) if route_path == "/messages/send" => Permission::MessagesSend,
@@ -539,6 +542,10 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/messages", get(routes::messages::message_history))
         .route("/admin/logout", post(routes::admin::admin_logout))
+        .route(
+            "/admin/password",
+            post(routes::admin::change_admin_password).layer(RequestBodyLimitLayer::new(4 * 1024)),
+        )
         // 会话
         .route("/sessions", get(routes::sessions::list_sessions))
         .route("/sessions/{key}", get(routes::sessions::get_session))

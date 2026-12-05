@@ -223,6 +223,16 @@ async fn test_e2e_feishu_auth_failure() {
         .await;
 
     let (status, _) = auth_post(&router, "/api/v1/adapters/feishu/start", &key, None).await;
+    // `/start` 是异步的（后台 connect），必须等这次连接尝试结束再断言，
+    // 否则会与后台任务赛跑（mock 还没收到请求测试就结束了）。
+    for _ in 0..100 {
+        let (_, json) = auth_get(&router, "/api/v1/adapters/feishu/status", &key).await;
+        let state = json["state"].as_str().unwrap_or_default();
+        if !json["connected"].as_bool().unwrap_or(false) && state != "Connecting" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     // connect 应该失败，adapter 不应标记为 connected
     let (_, json) = auth_get(&router, "/api/v1/adapters/feishu/status", &key).await;
     assert!(
@@ -230,6 +240,9 @@ async fn test_e2e_feishu_auth_failure() {
         "auth 失败时 adapter 不应连接: {}",
         json
     );
+    // 必须真的尝试过鉴权（把「没请求」从 drop 时的隐晦报错变成显式断言）
+    // wiremock 0.6 的 verify() 内部会断言已挂载的 expect()；失败即在这里报错
+    mock_server.verify().await;
     // API 应返回有效响应
     assert!(status.is_success() || status.is_server_error());
 }

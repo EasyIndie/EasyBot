@@ -153,7 +153,17 @@ async function doInstall(name, button) {
       if (!ok) { showToast('已取消安装', 'info'); return; }
       resp = await api('/api/v1/plugins/install', { method: 'POST', body: { name, channel: 'stable', trust: true } });
     }
-    showToast(resp.upgraded ? `已升级 ${resp.name} v${resp.version}` : `已安装 ${resp.name} v${resp.version}`, 'success');
+    const what = resp.upgraded
+      ? `已升级 ${resp.name} v${resp.version}`
+      : `已安装 ${resp.name} v${resp.version}`;
+    if (resp.load_error) {
+      // 安装成功但没跑起来：把原因直说（此前只显示「已安装」，用户以为坏了）
+      showToast(`${what}，但加载失败：${resp.load_error}`, 'error');
+    } else if (resp.platform) {
+      showToast(`${what}，已加载平台 ${resp.platform}（可直接在 Bots 页创建实例）`, 'success');
+    } else {
+      showToast(`${what}（插件处于禁用状态，启用后生效）`, 'info');
+    }
   } catch (e) {
     showToast(e.message, 'error');
   } finally {
@@ -193,7 +203,7 @@ async function pluginAction(action, name, button) {
       showToast(`已卸载 ${name}`, 'success');
     } else if (action === 'enable') {
       await api(`/api/v1/plugins/${encodeURIComponent(name)}/enable`, { method: 'POST' });
-      showToast(`已启用 ${name}（下次启动生效）`, 'success');
+      showToast(`已启用 ${name}（已重新加载并连接）`, 'success');
     } else if (action === 'disable') {
       await api(`/api/v1/plugins/${encodeURIComponent(name)}/disable`, { method: 'POST' });
       showToast(`已禁用 ${name}`, 'success');

@@ -191,6 +191,8 @@ function initAuth() {
     api('/api/v1/bots?limit=1').then(() => {
       document.getElementById('login-overlay').style.display = 'none';
       document.getElementById('logout-btn').style.display = 'block';
+      const passwordBtn = document.getElementById('admin-password-btn');
+      if (passwordBtn) passwordBtn.style.display = 'inline-flex';
       restoreTab();
       connectWebSocket();
     }).catch(() => {
@@ -222,6 +224,8 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
     setKey(data.key);
     document.getElementById('login-overlay').style.display = 'none';
     document.getElementById('logout-btn').style.display = 'block';
+    const passwordBtn = document.getElementById('admin-password-btn');
+    if (passwordBtn) passwordBtn.style.display = 'inline-flex';
     restoreTab();
     connectWebSocket();
   } catch (e) {
@@ -234,6 +238,60 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
     btn.textContent = '登录';
   }
 });
+
+// ─── 修改管理后台密码 ──────────────────────────
+function openAdminPasswordModal() {
+  const modal = document.getElementById('admin-password-modal');
+  if (!modal) return;
+  for (const id of ['admin-password-current', 'admin-password-new', 'admin-password-confirm']) {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  }
+  const error = document.getElementById('admin-password-error');
+  if (error) error.textContent = '';
+  modal.style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+  document.getElementById('admin-password-current')?.focus();
+}
+
+function closeAdminPasswordModal() {
+  const modal = document.getElementById('admin-password-modal');
+  if (!modal) return;
+  modal.style.display = 'none';
+  document.body.style.overflow = '';
+}
+
+async function submitAdminPassword(button) {
+  const current = document.getElementById('admin-password-current').value;
+  const next = document.getElementById('admin-password-new').value;
+  const confirm = document.getElementById('admin-password-confirm').value;
+  const errorEl = document.getElementById('admin-password-error');
+  const fail = msg => { if (errorEl) errorEl.textContent = msg; };
+
+  if (!current) return fail('请输入当前密码');
+  if (next.length < 8) return fail('新密码至少 8 个字符');
+  if (next !== confirm) return fail('两次输入的新密码不一致');
+  if (next === current) return fail('新密码不能与当前密码相同');
+
+  const key = 'admin:password';
+  if (!beginAction(key, button, '保存中…')) return;
+  try {
+    await api('/api/v1/admin/password', {
+      method: 'POST',
+      body: { current_password: current, new_password: next },
+    });
+    closeAdminPasswordModal();
+    showToast('密码已更新，请用新密码重新登录', 'success');
+    // 后端已注销所有管理会话：前端回到登录页
+    clearKey();
+    document.querySelectorAll('#ov-stats, #bots-content, #sessions-content').forEach(e => { e.innerHTML = ''; });
+    setTimeout(showLogin, 600);
+  } catch (e) {
+    fail(e.message || '修改失败');
+  } finally {
+    endAction(key, button);
+  }
+}
 
 document.getElementById('logout-btn').addEventListener('click', async () => {
   try { await api('/api/v1/admin/logout', { method: 'POST' }); } catch (_) { /* local logout still proceeds */ }
@@ -255,3 +313,15 @@ window.addEventListener('unhandledrejection', e => {
 // ─── Initialize ────────────────────────────────
 document.getElementById('metrics-refresh').addEventListener('click', () => loadMetrics(true));
 initAuth();
+
+// 改密弹窗事件（元素在 DOM 末尾，脚本执行时已存在）
+document.getElementById('admin-password-btn')?.addEventListener('click', openAdminPasswordModal);
+document.getElementById('admin-password-close')?.addEventListener('click', closeAdminPasswordModal);
+document.getElementById('admin-password-cancel')?.addEventListener('click', closeAdminPasswordModal);
+document.getElementById('admin-password-modal')?.addEventListener('click', e => {
+  if (e.target.id === 'admin-password-modal') closeAdminPasswordModal();
+});
+document.getElementById('admin-password-save')?.addEventListener('click', e => submitAdminPassword(e.currentTarget));
+document.getElementById('admin-password-confirm')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') submitAdminPassword(document.getElementById('admin-password-save'));
+});

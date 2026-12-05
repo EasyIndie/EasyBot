@@ -407,7 +407,22 @@ impl ApiKeyManager {
             keys.get(&index_hash).cloned()
         };
         if let Some(stored) = indexed {
-            let auth = Self::verify_and_build_auth(&stored, key).await?;
+            // 1) 缓存命中（持久 Key 的 Argon2 结果，TTL 内复用）
+            if let Some(auth) = self.cached_auth(&index_hash).await {
+                self.record_successful_use(&auth.id).await;
+                return Ok(auth);
+            }
+            // 2) 临时管理会话：随机 256bit、仅存内存、短 TTL。
+            //    SHA-256 索引命中本身即证明持有原始密钥（碰撞概率可忽略），
+            //    再跑一次 Argon2 只会给每个请求加 ~450ms。
+            let auth = if stored.manageable {
+                Self::verify_and_build_auth(&stored, key).await?
+            } else {
+                Self::auth_from_stored(&stored)?
+            };
+            if stored.manageable {
+                self.remember_verified(&index_hash, &auth).await;
+            }
             self.record_successful_use(&auth.id).await;
             return Ok(auth);
         }
@@ -450,8 +465,9 @@ impl ApiKeyManager {
 
                 if verified.is_ok() {
                     let auth_info = self
-                        .promote_verified_loaded_key(index_hash, &stored.info.id)
+                        .promote_verified_loaded_key(index_hash.clone(), &stored.info.id)
                         .await?;
+                    self.remember_verified(&index_hash, &auth_info).await;
                     self.record_successful_use(&auth_info.id).await;
                     return Ok(auth_info);
                 }
@@ -641,6 +657,55 @@ impl ApiKeyManager {
     }
 
     /// Argon2 验证并构建 AuthInfo
+    /// 从已索引的条目构造 AuthInfo（**不**验证 Argon2）。
+    ///
+    /// 仅用于「SHA-256 索引已命中」的场景：持有者必须给出原始密钥才能算出索引。
+    fn auth_from_stored(stored: &StoredKey) -> Result<AuthInfo, String> {
+        if stored.info.revoked {
+            return Err("Invalid API key".to_string());
+        }
+        if let Some(expires) = stored.info.expires_at
+            && chrono::Utc::now().timestamp_millis() > expires
+        {
+            return Err("Invalid API key".to_string());
+        }
+        Ok(AuthInfo {
+            id: stored.info.id.clone(),
+            subject_id: stored.info.subject_id.clone(),
+            name: stored.info.name.clone(),
+            permissions: stored.info.permissions.clone(),
+            requests_per_minute: stored.info.requests_per_minute,
+        })
+    }
+
+    /// 读校验缓存（过期即丢弃）。
+    async fn cached_auth(&self, index_hash: &str) -> Option<AuthInfo> {
+        let cached = {
+            let cache = self.verify_cache.read().await;
+            cache.get(index_hash).cloned()
+        };
+        let (auth, verified_at) = cached?;
+        if verified_at.elapsed() > VERIFY_CACHE_TTL {
+            self.verify_cache.write().await.remove(index_hash);
+            return None;
+        }
+        Some(auth)
+    }
+
+    /// 写入校验缓存（容量超限时整体清空，避免无界增长）。
+    async fn remember_verified(&self, index_hash: &str, auth: &AuthInfo) {
+        let mut cache = self.verify_cache.write().await;
+        if cache.len() >= VERIFY_CACHE_MAX && !cache.contains_key(index_hash) {
+            cache.clear();
+        }
+        cache.insert(index_hash.to_string(), (auth.clone(), Instant::now()));
+    }
+
+    /// 清空校验缓存（任何吊销/删除/轮换后调用，保证即时生效）。
+    async fn clear_verify_cache(&self) {
+        self.verify_cache.write().await.clear();
+    }
+
     async fn verify_and_build_auth(stored: &StoredKey, key: &str) -> Result<AuthInfo, String> {
         // SECURITY: Use unified error message to prevent user enumeration
         // (distinguishing revoked vs invalid keys leaks information)
@@ -680,6 +745,8 @@ impl ApiKeyManager {
     /// 吊销 API Key
     pub async fn revoke_key(&self, key_id: &str) -> Result<bool, String> {
         let _lifecycle = self.key_lifecycle_lock.lock().await;
+        // 先清缓存：吊销后下一请求必须走完整校验，避免 TTL 内仍能通过
+        self.clear_verify_cache().await;
         // Persist first. A failed durable revocation must never be reported as
         // successful while the key could become active again after restart.
         if let Some(pool) = &self.pool {
@@ -734,6 +801,17 @@ impl ApiKeyManager {
         Ok(true)
     }
 
+    /// Revoke **all** memory-only management sessions (returns how many were revoked).
+    ///
+    /// 用于「管理后台改密」：改密后旧会话必须立即失效，否则已登录的浏览器仍能操作。
+    /// 只清理临时（`manageable == false`）会话，纯内存进程的持久 Key 不受影响。
+    pub async fn revoke_all_ephemeral_keys(&self) -> usize {
+        let mut keys = self.keys.write().await;
+        let before = keys.len();
+        keys.retain(|_, stored| stored.manageable);
+        before - keys.len()
+    }
+
     /// Revoke a memory-only session without consulting the durable API Key table.
     pub async fn revoke_ephemeral_key(&self, key_id: &str) -> bool {
         let mut keys = self.keys.write().await;
@@ -747,6 +825,7 @@ impl ApiKeyManager {
     /// 仅允许删除已吊销的 Key，防止误删活跃 Key。
     pub async fn delete_key(&self, key_id: &str) -> Result<bool, String> {
         let _lifecycle = self.key_lifecycle_lock.lock().await;
+        self.clear_verify_cache().await;
         if let Some(pool) = &self.pool {
             let deleted = sqlx::query("DELETE FROM api_keys WHERE id = ?1 AND revoked = 1")
                 .bind(key_id)

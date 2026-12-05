@@ -518,3 +518,35 @@ label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom
   max-width: 380px;
 }
 .login-steps li { margin-bottom: 2px; }
+
+/* 操作列固定右侧：表格横向滚动时按钮不会滚出视野（曾出现「操作列看起来是空的」） */
+.col-actions {
+  position: sticky; right: 0; z-index: 1;
+  background: var(--bg-secondary);
+  white-space: nowrap;
+}
+th.col-actions { background: var(--bg-tertiary); z-index: 2; }
+tr:hover td.col-actions { background: #1c1e2e; }
+
+/* ── Metrics：实例状态徽章 / HTTP 错误计数 ─────────────────── */
+.instance-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 6px;
+  background: var(--bg-tertiary); border: 1px solid var(--border-muted);
+  font-size: 13px; color: var(--text-secondary);
+}
+.instance-chip strong { font-weight: 600; color: var(--text-primary); }
+.http-err { font-size: 11px; font-variant-numeric: tabular-nums; }
+.http-err-4xx { color: var(--warning); }
+.http-err-5xx { color: var(--danger); font-weight: 600; }
+
+/* 顶栏次要按钮（改密码）与登出按钮同风格 */
+.btn-header {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; margin-right: 8px;
+  font-size: 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border-default); background: transparent;
+  color: var(--text-muted); transition: all .15s;
+}
+.btn-header:hover { color: var(--text-primary); border-color: var(--text-faint); background: var(--border-muted); }
+.modal-sm { width: 420px; }

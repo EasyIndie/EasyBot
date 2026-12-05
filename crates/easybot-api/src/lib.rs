@@ -17,6 +17,7 @@ use easybot_core::types::event::event_types;
 use std::sync::Arc;
 use tokio::sync::{Semaphore, broadcast};
 
+pub mod admin_auth;
 pub mod config_manager;
 #[cfg(debug_assertions)]
 pub mod dev_assets;
@@ -103,8 +104,8 @@ pub struct AppState {
     pub storage_ephemeral: bool,
     /// 内存日志收集器（供管理后台日志查看使用）
     pub log_collector: Arc<log_collector::LogCollector>,
-    /// 管理后台登录密码
-    pub admin_password: String,
+    /// 管理后台密码校验器（配置明文 / 改密后的 Argon2 哈希文件）
+    pub admin_auth: Arc<admin_auth::AdminAuth>,
     /// 插件管理器（市场安装/管理；plugin-system 特性启用时可用）。
     /// `None` 表示插件系统未启用或尚未注入。
     #[cfg(feature = "plugin-system")]
@@ -121,6 +122,19 @@ impl AppState {
             bots_file,
             self.adapter_manager.clone(),
         ));
+    }
+
+    /// 指定管理后台密码哈希文件路径（`{config_dir}/secrets/admin_password.hash`）。
+    ///
+    /// `AppState::new` 只能用默认 home 猜测；真实路径来自 `--dir` / `EASYBOT_HOME`，
+    /// 必须由启动流程显式注入，否则「在页面上改的密码」会写到别的目录。
+    pub fn set_admin_auth_path(&mut self, hash_path: std::path::PathBuf) {
+        let relocated = self.admin_auth.relocate(hash_path);
+        tracing::debug!(
+            source = relocated.source(),
+            "admin password source after path injection"
+        );
+        self.admin_auth = Arc::new(relocated);
     }
 
     /// 创建新的应用状态
@@ -220,7 +234,12 @@ impl AppState {
             started_at: std::time::Instant::now(),
             storage_ephemeral: false,
             log_collector,
-            admin_password,
+            admin_auth: Arc::new(admin_auth::AdminAuth::load(
+                admin_password,
+                easybot_core::config::resolve_home(None)
+                    .join("secrets")
+                    .join("admin_password.hash"),
+            )),
             #[cfg(feature = "plugin-system")]
             plugin_manager: None,
         }

@@ -244,6 +244,7 @@ init(config) → connect() → send()/... → disconnect()
 | `/api-keys/types` | GET | List API key types |
 | `/api-keys/{id}` | DELETE | Revoke API key |
 | `/api-keys/{id}/purge` | DELETE | Purge API key entirely |
+| `/admin/password` | POST | 修改管理后台密码（Argon2id 落盘 + 注销所有管理会话） |
 | `/plugins` | GET | Installed plugins（含加载失败清单与原因） |
 | `/plugins/catalog` | GET | Market catalog（`?query=`，5min 缓存） |
 | `/plugins/install` | POST | Install（body: `publisher/name` + `channel`；首次未信任发布者返回 `needsTrustConfirmation`） |
@@ -297,6 +298,10 @@ init(config) → connect() → send()/... → disconnect()
 | 平台凭据形态 | Telegram/Discord：单个 `token`；飞书/QQ：`extra.app_id` + `token`（= App Secret）；微信个人号：无凭据（扫码登录，凭据存 `dataDir`）。前端 `BOT_CREDENTIAL_SPECS` 是唯一真值，弹窗字段与导入说明都由它生成。API 请求体字段为 **snake_case 为准 + camelCase 别名**（`app_id`/`appId`、`dry_run`/`dryRun`、`clear_token`/`clearToken`…），避免前端静默丢字段。 |
 | 指标路径归一化 | 用 axum 的 **`MatchedPath`**（路由模板，如 `/api/v1/bots/{id}`）作为 `path` label；启发式归一化只作未命中路由的兜底。早先只按 UUID/数字猜测，`/api/v1/bots/flow-probe` 这类 id 会各自生成一串 series（无界基数）。1xx（WebSocket 101）不计入 `http_*` / `api_key_requests_total`。 |
 | 扫码登录（微信） | 二维码**画在管理后台**，不要求用户读日志。链路：`AdapterInstance.login`（宿主在 `AdapterManager::start()` 里按 bot 创建的共享单元格）← 微信适配器的 QR 轮询写入 → `GET /api/v1/bots/{id}/login`（服务端把内容渲染成纯 `<rect>` 的 SVG，不引前端库）→ 页面 2s 轮询。**必须是连接前就存在的单元格**：扫码发生在 `connect()` 内部，此时适配器尚未进入 `adapters` map，直接查适配器拿不到。`PlatformAdapter::login_challenge()` 仍保留（插件可用），manager 优先读单元格。 |
+| 认证性能（Argon2 缓存） | 每次请求都跑 Argon2id 校验（~450ms/次）曾让**所有** API 的耗时下限变成半秒。现在：临时管理会话（随机 256bit、仅内存、短 TTL）在 SHA-256 索引命中后直接通过；持久 Key 首次 Argon2 成功后写入 `verify_cache`（TTL 300s / 4096 条），吊销/删除时 `clear_verify_cache()` 保证即时失效。**新增认证路径时不要在请求热路径上做 Argon2。** |
+| 插件热加载 | 安装/更新只落盘**不够**：用户会看到「已启用但未加载」，必须重启。`PluginManager::install*` 落位后调用 `activate_after_install()`（= `plugin enable` 的加载→验签→注册工厂→启动实例），结果写进 `InstallOutcome{platform, load_error}` 并出现在 `POST /plugins/install` 响应里。安装/卸载/启停 API 都有超时（180s/30s/60s），避免内部阻塞把请求永久挂住。 |
+| 插件操作死锁陷阱 | `if let Some(x) = self.map.read().await.get(k).cloned() { ... await ... }` 会让**读锁活到整个 if-let body**；body 里再取同一把写锁即死锁（`DELETE /plugins/{name}` 曾因此永久挂住并占死 `op_lock`）。正确写法：先把值取到局部变量（`let v = { ... };`）再 `if let`。`set_enabled` / `uninstall` 都是这个模式。 |
+| 管理后台密码 | `AdminAuth`（`crates/easybot-api/src/admin_auth.rs`）：默认用配置/env 明文（常数时间比较），在页面改过后读 `{config_dir}/secrets/admin_password.hash`（Argon2id PHC、0600，**优先于配置**）。`POST /api/v1/admin/password` 需要 `ConfigWrite` 权限且校验当前密码，成功后 `revoke_all_ephemeral_keys()` 注销所有管理会话。启动流程通过 `AppState::set_admin_auth_path()` 注入真实配置目录。 |
 | QQ chat type routing | QQ 适配器通过 `chat_types: Arc<Mutex<HashMap<String, ChatType>>>` 记录已知会话类型（由入站 Gateway 事件自动填充）。`try_send()` 优先查表直接路由到正确端点（`/channels/`, `/v2/groups/`, `/v2/users/`），仅在 chat type 未知时回退到三级级联。**改 media 发送时必须按 chat type 区分 msg_type，不可统一使用同一值。** |
 | QQ media msg_type | **Channel**: `msg_type:2` (rich media, image+text)。**Dm (C2C)**: `msg_type:1` (image embed, v2 API 不支持 msg_type:2)。**Group**: 必须走文件上传 + `msg_type:7` (media)，v2 群聊端点的 `msg_type:1/2` 均不可用——`content` 字段被 QQ API 统一按 markdown 解析，msg_type:2 触发 `40034011`/`40034127`。上传使用 JSON body + base64 `file_data`（非 multipart）。详见 `send_media()` / `send_group_media_upload()`。 |
 | QQ file upload | `/v2/{users\|groups}/{id}/files` — JSON body: `{"file_type": 1|2|3, "srv_send_msg": bool, "file_data": "<base64>"}`。`srv_send_msg=true` 上传后自动发送（不含文本）；`srv_send_msg=false` 仅获取 `file_info`，再通过 `msg_type:7` + `media.file_info` 手动发送。 |

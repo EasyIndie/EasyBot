@@ -169,7 +169,7 @@ async function loadApiKeys() {
       html += '<div class="card"><p style="color:var(--text-muted)">暂无 API Key</p></div>';
     } else {
       html += '<div class="table-wrapper"><table><thead><tr>' +
-        '<th>名称</th><th>Key</th><th>权限</th><th>分钟配额</th><th>状态</th><th>创建时间</th><th>操作</th>' +
+        '<th>名称</th><th>Key</th><th>权限</th><th>分钟配额</th><th>状态</th><th>创建时间</th><th class="col-actions">操作</th>' +
         '</tr></thead><tbody>';
       for (const k of keys) {
         const masked = String(k.prefix ? k.prefix + '****' : '****');
@@ -192,7 +192,7 @@ async function loadApiKeys() {
         const revokeBtn = k.revoked
           ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}">${icon('trash', { size: 12 })}删除</button>`
           : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}">${icon('ban', { size: 12 })}吊销</button>`;
-        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}">${icon('shield', { size: 12 })}Target 授权</button>`;
+        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}" title="配置该 Key 可访问的平台/会话（Target 授权）">${icon('shield', { size: 12 })}授权</button>`;
         html += `<tr>
           <td style="white-space:nowrap"><strong>${keyName}</strong></td>
           <td style="font-family:monospace;font-size:12px">${escapeHtml(masked)}</td>
@@ -200,7 +200,7 @@ async function loadApiKeys() {
           <td style="font-size:12px">${k.requests_per_minute ?? '无限制'}</td>
           <td>${statusHtml}</td>
           <td style="font-size:12px;color:var(--text-muted)">${created}</td>
-          <td><div class="row-actions">${grantsBtn}${debugBtn}${rotateBtn}${revokeBtn}</div></td>
+          <td class="col-actions"><div class="row-actions">${grantsBtn}${debugBtn}${rotateBtn}${revokeBtn}</div></td>
         </tr>`;
       }
       html += '</tbody></table></div>';

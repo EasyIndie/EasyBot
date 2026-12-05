@@ -188,6 +188,7 @@ macro_rules! openapi_attrs {
                 routes::billing::list_billing_events,
                 routes::admin::admin_login,
                 routes::admin::admin_logout,
+                routes::admin::change_admin_password,
                 // System
                 routes::system::system_info,
                 // Version update check
@@ -223,6 +224,8 @@ macro_rules! openapi_attrs {
                     routes::billing::BillingEventsResponse,
                     easybot_core::auth::BillingEvent,
                     routes::admin::LoginRequest,
+                    routes::admin::ChangeAdminPasswordRequest,
+                    routes::admin::ChangeAdminPasswordResponse,
                     routes::admin::LoginResponse,
                     // Health
                     routes::health::HealthResponse,

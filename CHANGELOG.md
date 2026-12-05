@@ -7,6 +7,7 @@
   - Bots 页包含配置管理（新建/编辑/删除/复制/批量导入/凭据/dataDir）+ 运行态
     （状态徽章、重试次数、**下次重试倒计时**、最近错误、最近消息时间）；
   - 删除 `Adapters` 标签页与 `templates/js/23-adapters.js`，倒计时逻辑迁到 Bots 行内。
+
 - **API 收敛（BREAKING）**：
   - `GET /api/v1/adapters`（实例列表）**移除** —— 它与 `GET /api/v1/bots` 完全重复；
     请改用 `GET /api/v1/bots`（分页字段 `bots/total/limit/offset` 语义不变）。
@@ -24,11 +25,13 @@
     页码用等宽数字（`tabular-nums`）与固定最小宽度，翻页时不左右跳动、与表格右缘对齐；
   - 删除 Bots 页顶部「bot 定义的唯一真值是 bots.yaml…」说明段落（信息已在弹窗与文档里）；
   - 工具栏按钮与表格操作列统一为 **图标 + 文字**（新建/导入/刷新、启动/停止/编辑/复制/删除）。
+
 - **新建 bot / 批量导入弹窗重做**：
   - 新建：图标化标题 + 副标题、平台与 Bot ID 两列并排、字段说明就近显示、
     `baseUrl` / `dataDir` 收进「高级选项」折叠区、启用开关做成整行卡片、底部固定操作栏；
   - 导入：左侧 YAML 编辑器 + 右侧字段速查（`id`/`platform`/`token`/`enabled`）、
     「填充示例」一键插入、错误逐条列出（等宽字体）、进度与错误分区显示。
+
 - **图标体系：emoji → 内联 SVG**（跨平台外观一致）：
   - 新增 `templates/js/01-icons.js`：Feather 风格线性图标（24×24 / 2px stroke /
     `currentColor`）与 `icon()` / `platformHtml()` / `iconNames()`；
@@ -54,10 +57,12 @@
   - 批量导入：示例覆盖**全部 5 个平台**（含飞书/QQ 的 `app_id` + App Secret、微信无凭据），
     新增「覆盖已存在的同 ID bot」开关（**默认跳过，绝不静默改写现有配置**），
     完成时分别报告 新建 / 覆盖 / 跳过 数量。
+
 - **凭据不再要求 `${VAR}`**：页面直接填 Token / AppSecret，服务端落成
   `secrets/bot-<id>.token`（目录 0700、文件 0600），`bots.yaml` 只写
   `tokenFile: secrets/bot-<id>.token`。用户不必理解环境变量语法，配置文件也能安全备份/截图。
   删除实例或清空凭据时会一并清理托管密钥文件（用户自带的 `tokenFile` 不动）。
+
 - **前端组件化**：新增 `js/02-ui.js`（`uiButton` / `uiField` / `uiNote` / `uiEmptyState`）；
   `.btn` 统一 `inline-flex + gap` 控制图标与文字间距，删掉各处手写 margin —— 间距只在一处定义。
 
@@ -70,6 +75,28 @@
   - 终端仍会打印二维码（无头部署可用），但提示语改为指向管理后台。
   - 实现要点：`AdapterInstance` 增加 `login` 共享单元格，由 `AdapterManager` 在 **connect 之前**
     创建 —— 扫码发生在 `connect()` 内部，此时适配器还没进 `adapters` map，否则页面永远查不到二维码。
+
+- **`bot_id` 规范化**（安全/一致性）：
+  - 必须**小写** `[a-z0-9_-]{1,32}`（大写会被拒绝并提示）——`bot_id` 是会话 key 前缀、
+    `target` 前缀、指标 label 与授权粒度，大小写混用会导致「看起来同一个 bot、实际两个实例」；
+  - 唯一性判定改为**大小写不敏感**：`Telegram` 与 `telegram` 视为冲突（创建 409、加载报错）；
+  - **创建后不可修改**：`PATCH /api/v1/bots/{id}` 现在显式拒绝 `id` 字段（400，含修复提示），
+    不再静默忽略；传相同值视为幂等；
+  - 后台「Bots」表单与 `easybot bots add --help` 同步说明这三条规则。
+  - 迁移：若已有大写 `id`，启动会报错并指出具体条目；改成小写后旧会话按 TTL 自然过期
+    （改名等价于新建实例）。
+
+- **管理后台支持改密码**（顶栏「改密码」）：校验当前密码 → Argon2id 哈希 →
+  写入 `{config_dir}/secrets/admin_password.hash`（0600，优先于配置/env）→
+  立即生效并**注销所有管理会话**（回到登录页，用新密码登录）。
+  新增 `POST /api/v1/admin/password`（需 `ConfigWrite` 权限）。
+
+- **Metrics 页可区分同平台多实例**：「实例状态」原先只取 `platform` 标签，
+  `discord-prod` 与 `discord-test` 都显示成「discord 在线」；现在用 `bot` 标签
+  （实例 id）+ 平台图标，并按平台/实例排序。
+
+- **Metrics 页区分客户端与服务端错误**：HTTP 明细不再笼统显示「N err」，
+  改为 `N×4xx`（黄：方法不对/未授权/不存在）与 `N×5xx`（红：服务端故障）。
 
 ### Added
 
@@ -90,57 +117,12 @@
     `adapter_status` / `easybot_adapters_connected` 指标、`adapter.*` 事件名。
     详见 `CLAUDE.md`「术语与命名」。
 
-### Fixed
-
-- **在管理后台新建/编辑 bot 直接报 400**（用户可见：「invalid type: string
-  \"{\\\"id\\\":...\"", expected struct CreateBotRequest」）：`api()` 无条件
-  `JSON.stringify(body)`，而部分调用点传的是**已序列化**的字符串 → 双重编码，服务端收到
-  的是一个 JSON 字符串而不是对象。同一 bug 也让「发送测试消息」「安装插件」失败。
-  现在 `api()` 同时接受对象与字符串（字符串不再二次编码），调用点统一传对象；
-  新增 `tests/api.test.js` 守这条（含真实服务端的 UI 路径联调）。
-- **API Key 页按钮显示成代码文本**：图标拼接写进了模板字符串
-  （页面上出现 `' + icon('shield', { size: 12 }) + 'Target 授权`）。
-  已修，并加了一条守卫测试：按字符追踪模板字符串状态，禁止在模板字符串里用 `' + icon(...)`
-  （单引号字符串里的同样写法是正确的，所以不能只做文本匹配）。
-- **日志里的告警收敛**：
-  - 「`bots.yaml` 含明文凭据」只在**每进程每文件**提示一次（此前每次加载都打一次）；
-  - QQ 的 `invalid session before READY` 属于**自愈**（intent 不匹配时自动切换），
-    降级为 INFO 并写明原因，不再看起来像故障；
-  - 静置观察 60s：`WARN`/`ERROR` 数量为 **0**（限流与管理员登录失败仍保留 WARN —— 它们是安全审计记录）。
-- **`bots.yaml` 会把密钥明文写回**（安全）：`BotsFile::load()` 把 `tokenFile` 的内容解析进
-  内存的 `token` 字段，而任何一次 CRUD（创建/更新/清理）都会把内存模型序列化回文件 ——
-  于是 `secrets/*.token` 的明文被复制进 `bots.yaml`。现在序列化时**有 `tokenFile` 就不写 `token``**，
-  并加了回归测试（`save_does_not_leak_resolved_token_file_secret`）。
-  「`bots.yaml` 里有明文凭据」的警告也从「每次加载都打」改成每进程每文件一次。
-- **指标 `path` 标签基数会随 bot id / 任意路径无界增长**：改用 axum `MatchedPath`
-  路由模板（`/api/v1/bots/{id}`），未命中路由才走启发式归一化；WebSocket 的 101
-  不再计入 `http_requests_total` / `api_key_requests_total`（此前出现 `status_class="1xx"`）。
-- **QQ 连续被 `invalid session` 踢下线时无限重试且不可见**：连续 5 次后把原因写进
-  `last_error`（多半是同一 AppID 被另一实例同时使用，或 intent/权限被平台收回），
-  退避拉长到 60s 起，日志收敛为前 3 次 + 每 10 次一条。
-- **请求体 camelCase 字段被静默忽略**：`tokenFile` / `baseUrl` / `dataDir` / `clearToken`
-  之类写法此前不会生效（复选框点了没反应）。现在服务端同时接受 snake_case（含别名），
-  前端统一发 snake_case，并有往返测试覆盖 `app_id` / `dry_run`。
-- **空闲 bot 被显示成「Degraded / 传输异常」**（状态语义误导）：默认 `health_status()`
-  把「120 秒没收到消息」判为 `Degraded`，于是 Discord / 飞书 / QQ 这类安静平台在管理后台
-  长时间显示「传输异常」，看起来像坏了。现在：
-  - `Degraded` 只在**确实有失败记录（`heartbeat.record_failure()`）且仍在重试**时出现；
-    空闲 = `Healthy`；后台任务心跳过期仍是 `Down`（健康监测器介入）；
-  - 运行时错误（如 `Discord 网关接收失败：…`）写入 `heartbeat.record_error()`，
-    `/adapters`、`/bots` 的 `last_error` 与健康报告都能看到**原因**，不再是空字符串；
-  - 管理后台统一状态语义（`adapterStatusView`）：**运行中 / 重试中 / 重连中 / 已停止 / 异常**，
-    悬停有解释，不再直接透出 `Connected` / `Degraded` 等英文枚举；
-  - Adapters 卡片把「传输异常 / 传输断开」换成可执行的说明（"传输层近期有失败，正在重试" /
-    "后台任务无心跳，健康监测将自动重连"），且只在真异常时显示。
-- **表格操作列按钮大小不齐**：API Key 页禁用态按钮丢了图标导致同列宽度跳变；
-  新增 `.row-actions`（等宽 `min-width`、统一间距、图标占位），Bots 页操作列一并套用。
-
-### Added
-
 - **Bots 表单「建议 id」**：新建时按平台自动生成未占用 id（`telegram` → `telegram-2` → …，
   大小写不敏感跳过已占用），用户不用自己猜名字；切换平台且 id 为空时自动刷新。
+
 - **`GET /api/v1/bots/{id}`**：补齐单实例读取（此前只有 PATCH/DELETE），返回脱敏视图，
   与其它资源对称；OpenAPI 同步。
+
 - **管理后台全功能验收**（`make testenv-web` / `bash scripts/testenv.sh web`）：
   - `web_audit.py`：5 个页面 200、JS 里 129 个 `getElementById` 与 admin.html 的 DOM 契约、
     UI 调用的 25 个端点无 5xx、**`server.rs` 路由 ↔ OpenAPI 双向比对**（0 缺 / 0 悬空）、
@@ -150,20 +132,6 @@
   - 期间补齐 9 个 operation 的 `summary`，`/ws` 的 101 与 `PUT /config` 的 409 纳入判定
   - **接入发版预检**：`release-preflight.sh` 在有 `~/.easybot-test` 时自动跑 `testenv.sh web`，
     只停掉本次预检启动的实例；CI 无凭据时打印跳过，不阻断发版（`EASYBOT_PREFLIGHT_SKIP_WEB=1` 可关）
-
-### Changed
-
-- **`bot_id` 规范化**（安全/一致性）：
-  - 必须**小写** `[a-z0-9_-]{1,32}`（大写会被拒绝并提示）——`bot_id` 是会话 key 前缀、
-    `target` 前缀、指标 label 与授权粒度，大小写混用会导致「看起来同一个 bot、实际两个实例」；
-  - 唯一性判定改为**大小写不敏感**：`Telegram` 与 `telegram` 视为冲突（创建 409、加载报错）；
-  - **创建后不可修改**：`PATCH /api/v1/bots/{id}` 现在显式拒绝 `id` 字段（400，含修复提示），
-    不再静默忽略；传相同值视为幂等；
-  - 后台「Bots」表单与 `easybot bots add --help` 同步说明这三条规则。
-  - 迁移：若已有大写 `id`，启动会报错并指出具体条目；改成小写后旧会话按 TTL 自然过期
-    （改名等价于新建实例）。
-
-### Added
 
 - **测试环境凭据配置与验收 SOP（`bash scripts/testenv.sh`）**：把「配凭据 → 起测试实例 →
   多平台多 bot 隔离验收 → 泄漏自检」收敛成 3 条命令，便于每次迭代快速复跑：
@@ -175,7 +143,93 @@
   - 文档：`docs/other/test-env-sop.md`；`make testenv` / `testenv-verify` / `testenv-stop`
   - 脚本内置脱敏，所有输出（含 `--verify`）只含文件名/权限/状态，可直接分享
 
+- **安全地用真实凭据做本机多平台多 bot 测试**（`docs/other/local-multi-bot-testing.md`）：
+  - `scripts/setup-test-secrets.sh`：不回显、不进 shell 历史地录入凭据，写到仓库外
+    `~/.easybot-test/secrets/`（目录 0700、文件 0600）；`--verify` 只打印文件名/大小/权限，
+    `--print-bots-yaml` 生成只含 `tokenFile:` 引用的配置模板
+  - `scripts/check-secrets.sh`：扫描已跟踪 / 暂存 / 未跟踪文件中的 token 形态
+    （Telegram / Discord / Slack / GitHub / AWS / JWT / 私钥），命中即失败；
+    只输出 `文件:行号`，**从不输出匹配内容**。已接入 `verify-push.sh` 与
+    `release-preflight.sh`（推送与发版前自动运行）
+  - `scripts/test-tokenfile-secrets.sh`：端到端断言 `tokenFile` 链路可用且不泄漏
+    （`bots list` / `GET /bots` / 日志 / 报错都不含密钥；0644 与符号链接被拒）
+  - `.gitignore`：`bots.yaml`、`**/secrets/`、`.easybot-test/`、`*.token`、`*.secret`、
+    `*.pem`、`*.key`
+
+- **管理后台本地开发循环**（`make ui` / `make ui-smoke`）：debug 构建下设置
+  `EASYBOT_DEV_ASSETS=1` 后，`GET /admin` 每次请求从 `templates/` 重新拼装，
+  改 `js/*.js`、`css/*.css`、`admin_layout.html` **保存即生效**（页面轮询
+  `/admin/_dev/revision` 自动刷新），不必重新编译；`scripts/test-admin-ui.sh`
+  用真二进制 + 真 HTTP 覆盖「0 bot 也能建 bot」、下拉数据源语义与热模板生效，
+  已接入 `release-preflight`。
+
+- **`make ui` 端口占用不再直接失败**：优先端口被占用（Docker / 已运行网关很常见）时
+  自动顺延到下一个空闲端口并提示；`EASYBOT_DEV_STRICT_PORT=1` 改为直接报错。
+  数据目录默认放到 Linux 侧（`~/.cache/easybot-dev-ui`），避免 `/mnt/e`（9p/drvfs）
+  上 `chmod` 不持久导致 `bots.yaml` 的 0600 校验拒绝启动。
+
+- **`EASYBOT_PORT` 环境变量**：覆盖 `server.port`，并在**绑定监听之前**生效
+  （此前只影响 `/config` 的报告值，实际监听仍是配置文件端口）。绑定失败时的错误
+  改为可操作提示（端口 + 占用排查命令 / 权限不足），不再只有 `os error 98`。
+
+- **插件安装后立即加载**（不必再重启网关）：
+  - 安装/更新落位后自动执行「加载 → 验签 → 注册工厂 → 启动该平台已配置的实例」；
+  - `POST /plugins/install` 响应新增 `platform`（已加载的平台）与 `load_error`（失败原因），
+    页面据此提示「已加载平台 X」或「安装成功但加载失败：…」；
+  - 离线 `install --file` 同样立即生效。
+
 ### Fixed
+
+- **在管理后台新建/编辑 bot 直接报 400**（用户可见：「invalid type: string
+  \"{\\\"id\\\":...\"", expected struct CreateBotRequest」）：`api()` 无条件
+  `JSON.stringify(body)`，而部分调用点传的是**已序列化**的字符串 → 双重编码，服务端收到
+  的是一个 JSON 字符串而不是对象。同一 bug 也让「发送测试消息」「安装插件」失败。
+  现在 `api()` 同时接受对象与字符串（字符串不再二次编码），调用点统一传对象；
+  新增 `tests/api.test.js` 守这条（含真实服务端的 UI 路径联调）。
+
+- **API Key 页按钮显示成代码文本**：图标拼接写进了模板字符串
+  （页面上出现 `' + icon('shield', { size: 12 }) + 'Target 授权`）。
+  已修，并加了一条守卫测试：按字符追踪模板字符串状态，禁止在模板字符串里用 `' + icon(...)`
+  （单引号字符串里的同样写法是正确的，所以不能只做文本匹配）。
+
+- **日志里的告警收敛**：
+  - 「`bots.yaml` 含明文凭据」只在**每进程每文件**提示一次（此前每次加载都打一次）；
+  - QQ 的 `invalid session before READY` 属于**自愈**（intent 不匹配时自动切换），
+    降级为 INFO 并写明原因，不再看起来像故障；
+  - 静置观察 60s：`WARN`/`ERROR` 数量为 **0**（限流与管理员登录失败仍保留 WARN —— 它们是安全审计记录）。
+
+- **`bots.yaml` 会把密钥明文写回**（安全）：`BotsFile::load()` 把 `tokenFile` 的内容解析进
+  内存的 `token` 字段，而任何一次 CRUD（创建/更新/清理）都会把内存模型序列化回文件 ——
+  于是 `secrets/*.token` 的明文被复制进 `bots.yaml`。现在序列化时**有 `tokenFile` 就不写 `token``**，
+  并加了回归测试（`save_does_not_leak_resolved_token_file_secret`）。
+  「`bots.yaml` 里有明文凭据」的警告也从「每次加载都打」改成每进程每文件一次。
+
+- **指标 `path` 标签基数会随 bot id / 任意路径无界增长**：改用 axum `MatchedPath`
+  路由模板（`/api/v1/bots/{id}`），未命中路由才走启发式归一化；WebSocket 的 101
+  不再计入 `http_requests_total` / `api_key_requests_total`（此前出现 `status_class="1xx"`）。
+
+- **QQ 连续被 `invalid session` 踢下线时无限重试且不可见**：连续 5 次后把原因写进
+  `last_error`（多半是同一 AppID 被另一实例同时使用，或 intent/权限被平台收回），
+  退避拉长到 60s 起，日志收敛为前 3 次 + 每 10 次一条。
+
+- **请求体 camelCase 字段被静默忽略**：`tokenFile` / `baseUrl` / `dataDir` / `clearToken`
+  之类写法此前不会生效（复选框点了没反应）。现在服务端同时接受 snake_case（含别名），
+  前端统一发 snake_case，并有往返测试覆盖 `app_id` / `dry_run`。
+
+- **空闲 bot 被显示成「Degraded / 传输异常」**（状态语义误导）：默认 `health_status()`
+  把「120 秒没收到消息」判为 `Degraded`，于是 Discord / 飞书 / QQ 这类安静平台在管理后台
+  长时间显示「传输异常」，看起来像坏了。现在：
+  - `Degraded` 只在**确实有失败记录（`heartbeat.record_failure()`）且仍在重试**时出现；
+    空闲 = `Healthy`；后台任务心跳过期仍是 `Down`（健康监测器介入）；
+  - 运行时错误（如 `Discord 网关接收失败：…`）写入 `heartbeat.record_error()`，
+    `/adapters`、`/bots` 的 `last_error` 与健康报告都能看到**原因**，不再是空字符串；
+  - 管理后台统一状态语义（`adapterStatusView`）：**运行中 / 重试中 / 重连中 / 已停止 / 异常**，
+    悬停有解释，不再直接透出 `Connected` / `Degraded` 等英文枚举；
+  - Adapters 卡片把「传输异常 / 传输断开」换成可执行的说明（"传输层近期有失败，正在重试" /
+    "后台任务无心跳，健康监测将自动重连"），且只在真异常时显示。
+
+- **表格操作列按钮大小不齐**：API Key 页禁用态按钮丢了图标导致同列宽度跳变；
+  新增 `.row-actions`（等宽 `min-width`、统一间距、图标占位），Bots 页操作列一并套用。
 
 - **凭据经错误日志泄漏（SECURITY）**：`reqwest` 的错误文本带完整 URL，Telegram 的 bot token
   就在路径里（`https://api.telegram.org/bot<token>/getMe`），因此网络抖动时 token 会进入
@@ -198,46 +252,19 @@
   - Gateway 日志加 `bot_id` 前缀（多实例下才能区分是哪个 bot 在重连）。
   实测：2 个 QQ 实例（公域 + 私域）均稳定 READY，180 秒内 0 ERROR / 0 断连。
 
-### Added
-
-- **安全地用真实凭据做本机多平台多 bot 测试**（`docs/other/local-multi-bot-testing.md`）：
-  - `scripts/setup-test-secrets.sh`：不回显、不进 shell 历史地录入凭据，写到仓库外
-    `~/.easybot-test/secrets/`（目录 0700、文件 0600）；`--verify` 只打印文件名/大小/权限，
-    `--print-bots-yaml` 生成只含 `tokenFile:` 引用的配置模板
-  - `scripts/check-secrets.sh`：扫描已跟踪 / 暂存 / 未跟踪文件中的 token 形态
-    （Telegram / Discord / Slack / GitHub / AWS / JWT / 私钥），命中即失败；
-    只输出 `文件:行号`，**从不输出匹配内容**。已接入 `verify-push.sh` 与
-    `release-preflight.sh`（推送与发版前自动运行）
-  - `scripts/test-tokenfile-secrets.sh`：端到端断言 `tokenFile` 链路可用且不泄漏
-    （`bots list` / `GET /bots` / 日志 / 报错都不含密钥；0644 与符号链接被拒）
-  - `.gitignore`：`bots.yaml`、`**/secrets/`、`.easybot-test/`、`*.token`、`*.secret`、
-    `*.pem`、`*.key`
-- **管理后台本地开发循环**（`make ui` / `make ui-smoke`）：debug 构建下设置
-  `EASYBOT_DEV_ASSETS=1` 后，`GET /admin` 每次请求从 `templates/` 重新拼装，
-  改 `js/*.js`、`css/*.css`、`admin_layout.html` **保存即生效**（页面轮询
-  `/admin/_dev/revision` 自动刷新），不必重新编译；`scripts/test-admin-ui.sh`
-  用真二进制 + 真 HTTP 覆盖「0 bot 也能建 bot」、下拉数据源语义与热模板生效，
-  已接入 `release-preflight`。
-- **`make ui` 端口占用不再直接失败**：优先端口被占用（Docker / 已运行网关很常见）时
-  自动顺延到下一个空闲端口并提示；`EASYBOT_DEV_STRICT_PORT=1` 改为直接报错。
-  数据目录默认放到 Linux 侧（`~/.cache/easybot-dev-ui`），避免 `/mnt/e`（9p/drvfs）
-  上 `chmod` 不持久导致 `bots.yaml` 的 0600 校验拒绝启动。
-- **`EASYBOT_PORT` 环境变量**：覆盖 `server.port`，并在**绑定监听之前**生效
-  （此前只影响 `/config` 的报告值，实际监听仍是配置文件端口）。绑定失败时的错误
-  改为可操作提示（端口 + 占用排查命令 / 权限不足），不再只有 `os error 98`。
-
-### Fixed
-
 - **新建 bot 的平台下拉为空（无法创建第一个 bot）**：下拉数据源误用
   `GET /api/v1/adapters`（运行**实例**列表），0 个 bot 时必然为空。新增
   `GET /api/v1/adapters/types`（返回**已注册类型** + 每类型实例数），后台下拉、
   过滤栏与「已注册但无实例」提示卡统一改用它；编辑中的 bot 若类型已被卸载，
   下拉会保留并标注「未注册」，不会被静默改成第一个平台。
+
 - **管理后台 checkbox 错位**：全局 `input { width: 100% }` 把复选框也拉满整行，
   导致「清空已有凭据 / 启用」的方框居中、文字换行。新增 `.checkbox-row` 与
   `input[type=checkbox] { width: auto }` 修复；「清空已有凭据」仅编辑时显示。
+
 - **`/admin` 被登录限流误伤**：严格限流（5 次/分钟、burst 2）原先挂在整条
   `/admin` 路由上，刷新几次页面就 429。现只作用于 `POST /admin/login`。
+
 - **`easybot-version.json` 漏报升级迁移**：release 工作流把 `requires_db_migration` /
   `migrations` / `requires_config_migration` 硬编码为空，v0.0.48（schema 4→5 +
   `bots.yaml` BREAKING）发布出去的清单因此显示「无需迁移」，`easybot check-update`
@@ -246,6 +273,24 @@
   `### Breaking Changes` 段与 `**BREAKING` 条目得出破坏性变更），并附回归测试
   `scripts/test-version-manifest.sh`（已接入 release-preflight）。
   v0.0.48 的 release 资产已按新逻辑重新生成并覆盖。
+
+- **每个 API 请求都要跑一次 Argon2（所有接口慢 8 倍）**：认证对**每个**请求做
+  Argon2id 校验（~450ms），导致 `/bots` 1.1s、其余接口 ≥450ms。
+  现在临时管理会话（随机 256bit / 仅内存 / 短 TTL）在 SHA-256 索引命中后直接通过；
+  持久 Key 首次校验成功后写入有界 TTL 缓存（300s / 4096 条），吊销/删除时清空。
+  实测：`/bots` 1157ms → 66ms，其余接口 440ms → 约 60ms（剩余为每请求的持久化计量写入）。
+
+- **卸载运行中的插件会永久卡死**：`uninstall` 把 `platforms` 读锁持有到整个
+  `if let` body，而 `stop_adapter` 内部要取同一把写锁 → 死锁（`DELETE /plugins/{name}`
+  挂住并占死 `op_lock`，之后所有插件操作都无响应）。已改为先把值取到局部变量；
+  插件安装/卸载/启停 API 同时加超时（180s / 30s / 60s），内部再卡住只返回错误而不挂死请求。
+
+- **`/plugins` 列表每次请求都重新验签**：改为按入口文件 `(mtime, size)` 缓存验签结果
+  （安装/卸载/更新时失效），单插件场景 107ms → 66ms。
+
+- **e2e 测试竞态**：`feishu` / `qq` 的 auth-failure 用例在 `start` 后立即校验 mock
+  调用次数；认证加速后请求变快，暴露了「后台 connect 还没跑到」的竞态。改为轮询等待
+  连接尝试结束后再断言，并显式 `verify()`。
 
 ## [0.0.48] - 2026-12-03
 

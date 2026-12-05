@@ -29,6 +29,7 @@
   <h1 style="font-size:16px;display:flex;align-items:center;gap:8px"><img src="__LOGO__" alt="" width="20" height="20" style="display:block;border-radius:3px"> EasyBot 管理后台</h1>
   <div class="right">
     <a href="/" class="header-link"><span data-icon="arrowLeft" data-icon-size="14"></span>首页</a>
+    <button class="btn-header" id="admin-password-btn" style="display:none" title="修改管理后台密码"><span data-icon="key" data-icon-size="13"></span>改密码</button>
     <button class="btn-logout" id="logout-btn" style="display:none">登出</button>
   </div>
 </header>
@@ -347,6 +348,42 @@
     <div class="modal-footer">
       <button class="btn" type="button" id="bots-cleanup-cancel">取消</button>
       <button class="btn btn-danger" type="button" id="bots-cleanup-run" disabled><span data-icon="trash"></span>删除这些实例</button>
+    </div>
+  </div>
+</div>
+
+<!-- 修改管理后台密码 -->
+<div class="modal-overlay" id="admin-password-modal" style="display:none">
+  <div class="modal-card modal-sm">
+    <div class="modal-header">
+      <div class="modal-head-line">
+        <span class="modal-icon"><span data-icon="key" data-icon-size="16"></span></span>
+        <div>
+          <h3>修改管理后台密码</h3>
+          <p class="modal-subtitle">改完会退出所有管理会话，请用新密码重新登录</p>
+        </div>
+      </div>
+      <button class="modal-close" type="button" id="admin-password-close" aria-label="关闭">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="admin-password-current">当前密码</label>
+        <input type="password" id="admin-password-current" autocomplete="current-password" spellcheck="false">
+      </div>
+      <div class="form-group">
+        <label for="admin-password-new">新密码</label>
+        <input type="password" id="admin-password-new" autocomplete="new-password" spellcheck="false" placeholder="至少 8 个字符">
+      </div>
+      <div class="form-group">
+        <label for="admin-password-confirm">确认新密码</label>
+        <input type="password" id="admin-password-confirm" autocomplete="new-password" spellcheck="false">
+      </div>
+      <div class="field-hint">密码以 Argon2id 哈希保存到 <code>secrets/admin_password.hash</code>（0600），明文不落盘。</div>
+      <div id="admin-password-error" class="form-error"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" type="button" id="admin-password-cancel">取消</button>
+      <button class="btn btn-primary" type="button" id="admin-password-save"><span data-icon="check"></span>修改密码</button>
     </div>
   </div>
 </div>

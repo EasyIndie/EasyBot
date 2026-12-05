@@ -851,6 +851,7 @@ async fn main() -> anyhow::Result<()> {
     app_state.storage_ephemeral = storage_ephemeral;
     // bot CRUD 必须读写真实的配置目录（`--dir` / EASYBOT_HOME 解析结果）
     app_state.set_bots_file(paths.bots_file.clone());
+    app_state.set_admin_auth_path(paths.secrets_dir.join("admin_password.hash"));
 
     // 注入插件管理器（/api/v1/plugins* 路由与市场管理用）
     #[cfg(feature = "plugin-system")]

@@ -181,7 +181,19 @@ pub struct ApiKeyManager {
     metering_healthy: AtomicBool,
     quota_healthy: AtomicBool,
     quota_windows: Mutex<HashMap<String, VecDeque<Instant>>>,
+    /// 校验结果缓存：`sha256(raw_key)` → (AuthInfo, 校验时间)。
+    ///
+    /// 动机：Argon2id 单次校验约 400–500ms（内存硬），而此前**每个** API 请求都
+    /// 重新校验一次，导致所有接口的耗时下限就是一次 Argon2（实测 /bots 1.1s、
+    /// 其余 ≥450ms）。缓存键是呈现密钥的 SHA-256 —— 只有持有者能算出，不泄露秘密；
+    /// 条目有 TTL 与容量上限，吊销/删除/轮换时整体清空。
+    verify_cache: RwLock<HashMap<String, (AuthInfo, Instant)>>,
 }
+
+/// 校验缓存 TTL：足够摊销 Argon2 成本，又能让吊销在秒级生效（另有清空保证）。
+const VERIFY_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+/// 校验缓存容量上限（防御性；正常部署远小于此）。
+const VERIFY_CACHE_MAX: usize = 4096;
 
 #[derive(Clone)]
 struct StoredKey {
@@ -215,6 +227,7 @@ impl ApiKeyManager {
             metering_healthy: AtomicBool::new(true),
             quota_healthy: AtomicBool::new(true),
             quota_windows: Mutex::new(HashMap::new()),
+            verify_cache: RwLock::new(HashMap::new()),
         }
     }
 

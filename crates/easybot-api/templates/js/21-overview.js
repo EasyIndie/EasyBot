@@ -83,6 +83,27 @@ let metricsView = 'visual'; // 'visual' | 'raw'
 
 // （parsePrometheus / mbar 见 utils.js）
 
+/**
+ * 从指标里收集「实例状态」（`adapter_status{bot,platform}`）。
+ *
+ * 同平台可以有多个 bot 实例（RFC-0002），所以**必须用 `bot` 标签**（实例 id）
+ * 区分；早先只取 `platform`，页面上会渲染成一排一模一样的「discord 在线」。
+ * 老版本/第三方 exporter 可能没有 `bot` 标签，此时回退到 platform。
+ */
+function collectInstanceStatuses(values) {
+  const items = [];
+  for (const v of values) {
+    if (v.name !== 'adapter_status') continue;
+    items.push({
+      bot: v.labels.bot || v.labels.platform || 'unknown',
+      platform: v.labels.platform || 'unknown',
+      connected: v.value > 0,
+    });
+  }
+  items.sort((a, b) => a.platform.localeCompare(b.platform) || a.bot.localeCompare(b.bot));
+  return items;
+}
+
 function renderMetricsVisual(parsed) {
   const values = Object.values(parsed);
   let httpTotal = 0, wsConn = 0;
@@ -90,17 +111,17 @@ function renderMetricsVisual(parsed) {
   let adaptersConnected = 0, adaptersTotal = 0;
   const httpByPath = {};
   const msgByPlatform = {};
-  const adapterList = [];
 
   for (const v of values) {
     if (v.name === 'http_requests_total') {
       httpTotal += v.value;
       const key = (v.labels.method||'') + ' ' + (v.labels.path||'');
       const status = v.labels.status || '';
-      if (!httpByPath[key]) httpByPath[key] = { method: v.labels.method || '', path: v.labels.path || '', ok: 0, err: 0, total: 0 };
+      if (!httpByPath[key]) httpByPath[key] = { method: v.labels.method || '', path: v.labels.path || '', ok: 0, clientErr: 0, serverErr: 0, total: 0 };
       httpByPath[key].total += v.value;
       if (status.startsWith('2') || status.startsWith('3') || status === '101') httpByPath[key].ok += v.value;
-      else httpByPath[key].err += v.value;
+      else if (status.startsWith('4')) httpByPath[key].clientErr += v.value;
+      else httpByPath[key].serverErr += v.value;
     }
     if (v.name === 'active_websocket_connections') wsConn = v.value;
     if (v.name === 'messages_inbound_total') {
@@ -113,12 +134,13 @@ function renderMetricsVisual(parsed) {
       if (!msgByPlatform[p]) msgByPlatform[p] = { inbound:0, outbound:0 };
       msgByPlatform[p].outbound += v.value;
     }
-    if (v.name === 'adapter_status') {
-      adaptersTotal++;
-      if (v.value > 0) adaptersConnected++;
-      adapterList.push({ platform: v.labels.platform||'unknown', connected: v.value > 0 });
+    if (v.name === 'adapter_status' && v.value > 0) {
+      adaptersConnected++;
     }
   }
+
+  const instanceStatuses = collectInstanceStatuses(values);
+  adaptersTotal = instanceStatuses.length;
 
   document.getElementById('metrics-cards').innerHTML = `
     <div class="stat"><div class="val">${httpTotal.toFixed(0)}</div><div class="lbl">HTTP 请求总量</div></div>
@@ -136,12 +158,19 @@ function renderMetricsVisual(parsed) {
     detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('globe') + ' HTTP 请求明细</h3><div style="font-size:12px">';
     for (const [, h] of httpEntries) {
       const w = (h.total/maxHttp*100).toFixed(0);
-      const c = h.err>0 && h.err/h.total>0.1 ? 'red' : 'blue';
+      const errs = h.clientErr + h.serverErr;
+      const c = h.serverErr > 0 ? 'red' : (errs > 0 && errs/h.total > 0.1 ? 'yellow' : 'blue');
+      // 4xx 多为客户端/探测行为（如对 POST-only 端点发 GET → 405），
+      // 与 5xx（服务端故障）分开显示，避免混成一个「err」看不出严重性。
+      const errBadges = [
+        h.serverErr > 0 ? `<span class="http-err http-err-5xx" title="服务端错误（5xx）">${h.serverErr.toFixed(0)}×5xx</span>` : '',
+        h.clientErr > 0 ? `<span class="http-err http-err-4xx" title="客户端错误（4xx，例如方法不对/未授权/不存在）">${h.clientErr.toFixed(0)}×4xx</span>` : '',
+      ].join('');
       detail += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
         <span style="width:60px;flex-shrink:0;color:var(--text-muted)">${escapeHtml(h.method)}</span>
         <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-primary)">${escapeHtml(h.path)}</span>
         ${mbar(w,c)}<span style="width:50px;text-align:right;font-variant-numeric:tabular-nums">${h.total.toFixed(0)}</span>
-        ${h.err>0 ? `<span style="width:40px;text-align:right;color:var(--danger);font-size:11px">${h.err.toFixed(0)} err</span>` : '<span style="width:40px"></span>'}</div>`;
+        <span style="width:96px;text-align:right;display:inline-flex;gap:4px;justify-content:flex-end">${errBadges}</span></div>`;
     }
     detail += '</div></div>';
   }
@@ -164,10 +193,15 @@ function renderMetricsVisual(parsed) {
   }
 
   // 实例状态（指标名仍是 adapter_status，属对外契约，不改）
-  if (adapterList.length) {
+  if (instanceStatuses.length) {
     detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('zap') + ' 实例状态</h3><div style="display:flex;gap:8px;flex-wrap:wrap">';
-    for (const a of adapterList) {
-      detail += `<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:var(--bg-tertiary);border-radius:6px;border:1px solid var(--border-muted);font-size:13px"><span style="color:${a.connected?'var(--success)':'var(--danger)'}">${icon('dot', { size: 9 })}</span> ${escapeHtml(String(a.platform || ''))} <span style="color:var(--text-muted);font-size:11px">${a.connected?'在线':'离线'}</span></span>`;
+    for (const a of instanceStatuses) {
+      detail += `<span class="instance-chip" title="${escapeHtml(String(a.platform))} · ${a.connected ? '在线' : '离线'}">
+        <span style="color:${a.connected?'var(--success)':'var(--danger)'}">${icon('dot', { size: 9 })}</span>
+        ${platformHtml(a.platform, { size: 13 })}
+        <strong>${escapeHtml(String(a.bot))}</strong>
+        <span style="color:var(--text-muted);font-size:11px">${a.connected?'在线':'离线'}</span>
+      </span>`;
     }
     detail += '</div></div>';
   }

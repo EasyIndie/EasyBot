@@ -137,6 +137,10 @@ pub struct PluginInstallResponse {
     pub upgraded: bool,
     /// 需要用户确认发布者信任（非错误；UI 弹确认后带 `trust: true` 重试）
     pub needs_trust_confirmation: bool,
+    /// 安装后立即加载成功的平台名（`null` = 未加载：插件被禁用或加载失败）
+    pub platform: Option<String>,
+    /// 安装后加载失败的原因（安装成功但没跑起来）
+    pub load_error: Option<String>,
 }
 
 /// 获取已安装插件列表
@@ -222,7 +226,21 @@ pub async fn install_plugin(
         trust: req.trust,
         ..Default::default()
     };
-    match manager.install(core_req).await {
+    // 安装包含市场下载（GitHub）；给一个上限，避免网络/子进程问题把请求永久挂住
+    let install_result = match tokio::time::timeout(
+        std::time::Duration::from_secs(180),
+        manager.install(core_req),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => {
+            return Err(ApiError(GatewayError::Internal(
+                "插件安装超时（180s）：请检查网络或查看日志".into(),
+            )));
+        }
+    };
+    match install_result {
         Ok(outcome) => {
             state
                 .auth_manager
@@ -246,6 +264,8 @@ pub async fn install_plugin(
                 version: outcome.version,
                 upgraded: outcome.upgraded,
                 needs_trust_confirmation: outcome.needs_trust,
+                platform: outcome.platform,
+                load_error: outcome.load_error,
             }))
         }
         Err(e) => Err(plugin_error(e)),
@@ -271,7 +291,15 @@ pub async fn uninstall_plugin(
     Path(name): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let manager = plugin_manager(&state)?;
-    manager.uninstall(&name).await.map_err(plugin_error)?;
+    // 卸载要停子进程 + 删目录；加超时，避免任何内部阻塞让请求永远挂住
+    match tokio::time::timeout(std::time::Duration::from_secs(30), manager.uninstall(&name)).await {
+        Ok(result) => result.map_err(plugin_error)?,
+        Err(_) => {
+            return Err(ApiError(GatewayError::Internal(
+                "插件卸载超时（30s）：插件进程可能未响应，请查看日志".into(),
+            )));
+        }
+    }
     state
         .auth_manager
         .record_audit(
@@ -339,10 +367,23 @@ async fn set_enabled(
     } else {
         "plugin.disable.completed"
     };
-    manager
-        .set_enabled(&name, enabled)
-        .await
-        .map_err(plugin_error)?;
+    // 启用包含「加载插件 → 注册工厂 → 启动实例」，加超时避免卡死请求
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        manager.set_enabled(&name, enabled),
+    )
+    .await
+    {
+        Ok(result) => {
+            result.map_err(plugin_error)?;
+        }
+        Err(_) => {
+            return Err(ApiError(GatewayError::Internal(format!(
+                "插件{}超时（60s）：请查看日志",
+                if enabled { "启用" } else { "禁用" }
+            ))));
+        }
+    }
     state
         .auth_manager
         .record_audit(

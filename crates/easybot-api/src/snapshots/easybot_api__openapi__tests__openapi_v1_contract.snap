@@ -1,6 +1,6 @@
 ---
 source: crates/easybot-api/src/openapi.rs
-assertion_line: 421
+assertion_line: 424
 expression: "ApiDoc::openapi()"
 ---
 {
@@ -348,6 +348,98 @@ expression: "ApiDoc::openapi()"
           },
           "403": {
             "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/password": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "修改管理后台密码",
+        "description": "校验当前密码 → Argon2id 哈希 → 写入 `{config_dir}/secrets/admin_password.hash`\n（0600）→ 立即生效，并注销所有管理会话（前端跳回登录页）。\n\n环境变量 `EASYBOT_ADMIN_PASSWORD` / `gateway.yaml` 里的旧值会被文件覆盖；\n想恢复配置值，删除该文件并重启即可。",
+        "operationId": "change_admin_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeAdminPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Password changed; management sessions revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeAdminPasswordResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid new password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Current password is incorrect",
             "content": {
               "application/json": {
                 "schema": {
@@ -6157,6 +6249,51 @@ expression: "ApiDoc::openapi()"
           }
         }
       },
+      "ChangeAdminPasswordRequest": {
+        "type": "object",
+        "description": "修改管理后台密码请求",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "description": "当前密码（必须正确，防会话被盗后直接改密）"
+          },
+          "new_password": {
+            "type": "string",
+            "description": "新密码（≥8 字符）"
+          }
+        }
+      },
+      "ChangeAdminPasswordResponse": {
+        "type": "object",
+        "description": "修改管理后台密码响应",
+        "required": [
+          "success",
+          "source",
+          "revoked_sessions",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "revoked_sessions": {
+            "type": "integer",
+            "description": "已注销的会话数（改密会让旧管理会话全部失效，需用新密码重新登录）",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "description": "生效来源：`file`（页面改过，落盘哈希）/ `config`（配置或环境变量）"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ChatFilter": {
         "type": "object",
         "description": "聊天过滤器",
@@ -7562,6 +7699,13 @@ expression: "ApiDoc::openapi()"
           "needs_trust_confirmation"
         ],
         "properties": {
+          "load_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "安装后加载失败的原因（安装成功但没跑起来）"
+          },
           "name": {
             "type": "string"
           },
@@ -7571,6 +7715,13 @@ expression: "ApiDoc::openapi()"
           },
           "ok": {
             "type": "boolean"
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "安装后立即加载成功的平台名（`null` = 未加载：插件被禁用或加载失败）"
           },
           "publisher": {
             "type": "string"
