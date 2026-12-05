@@ -93,9 +93,13 @@ BREAKING_JSON=$(awk -v ver="$VERSION" '
   END { flush() }
 ' "$CHANGELOG")
 
-# 配置迁移：破坏性变更里点名了配置文件 / 实例定义的，才提示需要改配置
+# 配置迁移：破坏性变更里点名了配置文件 / 实例定义的，才提示需要改配置。
+# 先剔除否定句（「不依赖 `bots.yaml`」「无需改配置」），否则「不依赖」也会被
+# 当成「要改配置」，让 check-update 给出多余的操作提示。
+CONFIG_HINT=$(printf '%s' "$BREAKING_JSON" \
+  | sed -E 's/(不依赖|无需|不需要|不必|不用)[^，。；,;]*//g')
 REQUIRES_CONFIG_MIGRATION=false
-if printf '%s' "$BREAKING_JSON" | grep -qiE 'bots\.yaml|adapters:|配置|gateway\.yaml'; then
+if printf '%s' "$CONFIG_HINT" | grep -qiE 'bots\.yaml|adapters:|配置|gateway\.yaml'; then
   REQUIRES_CONFIG_MIGRATION=true
 fi
 

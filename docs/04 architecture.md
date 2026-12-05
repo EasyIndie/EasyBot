@@ -6,8 +6,8 @@
 
 > **术语**：本文写于早期，沿用「适配器（adapter）」指代连接某个 IM 平台的实现模块；
 > 产品界面现在统一叫「**平台**」（transport 类型）与「**bot 实例**」（`bots.yaml` 的一条记录）。
-> 文中 `/adapters` 路由清单同样已过时 —— 实例管理走 `/api/v1/bots`，
-> `/api/v1/adapters/{platform}/...` 仅保留按类型启停/查询。
+> 路由清单已在 v0.0.49 按实现更新：实例管理走 `/api/v1/bots`，
+> `/api/v1/adapters/{platform}/...` 仅保留按类型启停/查询（`GET /adapters` 已移除）。
 
 --- 
 
@@ -64,7 +64,7 @@ EasyBot 是连接 **IM 平台**与**业务系统**之间的独立中间层服务
 | **消息** | 在聊天中传递的内容单元 |
 | **会话** | 以 `platform:chatId` 标识的持久化对话上下文 |
 | **外部客户端** | 调用网关 API 的第三方业务系统 |
-| **目标** | 消息投递的目的地描述 `platform:chatId` |
+| **目标** | 消息投递的目的地描述 `<bot_id>:<chatId>`（单实例时 bot_id == platform） |
 
 ---
 
@@ -81,10 +81,16 @@ EasyBot 是连接 **IM 平台**与**业务系统**之间的独立中间层服务
 | 方法 | 路径 | 说明 | 认证 |
 |------|------|------|------|
 | GET | `/health` | 健康检查 | ❌ |
-| GET | `/adapters` | 适配器状态列表 | ✅ |
-| POST | `/adapters/{platform}/start` | 启动适配器 | ✅ |
-| POST | `/adapters/{platform}/stop` | 停止适配器 | ✅ |
-| GET | `/adapters/{platform}/status` | 适配器详细状态 | ✅ |
+| GET | `/bots` | bot 实例列表（配置 + 运行状态，分页） | ✅ |
+| GET | `/bots/platforms` | 已注册的 transport 类型（含实例数、来源插件） | ✅ |
+| POST | `/bots` | 新建 bot 实例 | ✅ |
+| GET/PATCH/DELETE | `/bots/{id}` | 单实例读取 / 修改 / 删除 | ✅ |
+| POST | `/bots/{id}/start`、`/bots/{id}/stop` | 启停实例（`start` 幂等） | ✅ |
+| POST | `/bots/{id}/repair` | 重读配置并重连 | ✅ |
+| GET | `/bots/{id}/login` | 扫码登录进度（含服务端渲染二维码） | ✅ |
+| POST | `/bots/cleanup` | 清理已停用/缺凭据实例（默认 dry-run） | ✅ |
+| POST | `/adapters/{platform}/start`、`/stop` | 按 transport 类型启停（不依赖 `bots.yaml`，脚本/诊断用） | ✅ |
+| GET | `/adapters/{platform}/status` | 该 transport 的运行时状态 | ✅ |
 | POST | `/messages/send` | 发送消息 | ✅ |
 | POST | `/messages/batch-send` | 批量发送 | ✅ |
 | PUT | `/messages/{message_id}` | 编辑消息 | ✅ |

@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+## [0.0.49] - 2026-12-05
+
+### Breaking Changes
+
+- **API 收敛（BREAKING）**：
+  - `GET /api/v1/adapters`（实例列表）**移除** —— 它与 `GET /api/v1/bots` 完全重复；
+    请改用 `GET /api/v1/bots`（分页字段 `bots/total/limit/offset` 语义不变）。
+  - `GET /api/v1/adapters/types` **迁移**为 `GET /api/v1/bots/platforms`
+    （响应结构不变，仅路径/类型名变化）。
+  - 保留 `POST /api/v1/adapters/{platform}/start|stop` 与
+    `GET /api/v1/adapters/{platform}/status`：它们按 **transport 类型**控制，
+    不依赖 `bots.yaml`（e2e 测试与运维脚本在用），与 `/bots/{id}/...` 不是重复能力。
+  - 升级提示：外部脚本把 `/adapters` 列表换成 `/bots` 即可；`/adapters/types` 换成
+    `/bots/platforms`。
+- **请求体字段以 snake_case 为准**：`PATCH/POST /bots` 现在同时接受
+  `token_file`/`app_id`/`dry_run` 与 `tokenFile`/`appId`/`dryRun`（此前 camelCase
+  被**静默忽略**，复选框点了没反应）。新代码请用 snake_case；camelCase 作为别名保留。
+
 ### Changed
 
 - **`POST /bots/{id}/start` 幂等**：已在运行/正在连接时返回 200/202 而不是
@@ -26,17 +44,6 @@
   - Bots 页包含配置管理（新建/编辑/删除/复制/批量导入/凭据/dataDir）+ 运行态
     （状态徽章、重试次数、**下次重试倒计时**、最近错误、最近消息时间）；
   - 删除 `Adapters` 标签页与 `templates/js/23-adapters.js`，倒计时逻辑迁到 Bots 行内。
-
-- **API 收敛（BREAKING）**：
-  - `GET /api/v1/adapters`（实例列表）**移除** —— 它与 `GET /api/v1/bots` 完全重复；
-    请改用 `GET /api/v1/bots`（分页字段 `bots/total/limit/offset` 语义不变）。
-  - `GET /api/v1/adapters/types` **迁移**为 `GET /api/v1/bots/platforms`
-    （响应结构不变，仅路径/类型名变化）。
-  - 保留 `POST /api/v1/adapters/{platform}/start|stop` 与
-    `GET /api/v1/adapters/{platform}/status`：它们按 **transport 类型**控制，
-    不依赖 `bots.yaml`（e2e 测试与运维脚本在用），与 `/bots/{id}/...` 不是重复能力。
-  - 升级提示：外部脚本把 `/adapters` 列表换成 `/bots` 即可；`/adapters/types` 换成
-    `/bots/platforms`。
 
 - **管理后台 UI 重做（Bots 页）**：
   - 翻页区独立成 `table-footer`：左侧统计（`共 N 个实例 · 第 a–b 条 · 已连接 c`），

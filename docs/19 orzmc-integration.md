@@ -45,7 +45,7 @@ EasyBot 的鉴权模型分两层（详见 [01 user-guide.md §7.1](01%20user-gui
 1. **接口权限**：API Key 必须拥有 `messages:send`、`websocket:connect` 等接口权限。
    OrzMC 需要的最小接口权限：`MessagesSend`（send/batch-send）+ `WebSocketConnect`（事件流）；
    建议加 `MessagesRead`（投递查询/对账）。
-2. **Target 授权（数据范围）**：对每个要收发的会话 `platform:chatId` 授予对应 action。
+2. **Target 授权（数据范围）**：对每个要收发的会话 `<bot_id>:<chatId>` 授予对应 action。
    OrzMC 的 `admin_group / player_group / admin_dm` 指向的每个会话都需要出现在授权列表，
    否则对应方向的收发会被服务端以 `403` 拒绝（WS 侧则静默丢弃事件）。
 
@@ -82,7 +82,9 @@ platforms:
 
 `admin_group / player_group / admin_dm` 的值**不是** EasyBot 分配的别名，而是
 **平台可直接投递的会话标识**——服务端拿到 `target` 后只按首个冒号拆分
-`platform:chatId`，`chatId` 原样交给对应平台投递。各平台取值：
+`<bot_id>:<chatId>`（首段是实例路由身份；**单实例部署时 bot_id 与平台名相同**，
+原有配置无需修改），`chatId` 原样交给对应平台投递。多实例部署（同平台多个 bot）时
+首段必须写 bot id，写成平台名会得到 400 并提示该平台下的实例列表。各平台取值：
 
 | 平台 | target 格式 | 说明 |
 |:--|:--|:--|

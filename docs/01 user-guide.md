@@ -896,6 +896,8 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 
 | 路径 | 方法 | 说明 |
 |------|------|------|
+| `/admin/login` | POST | 管理后台登录（返回临时管理会话 key，仅内存、短 TTL） |
+| `/admin/password` | POST | 修改管理员密码（Argon2id → `secrets/admin_password.hash`，旧会话全部失效） |
 | `/health` | GET | 健康检查（无需认证） |
 | `/live` | GET | 进程存活探针（无需认证，不检查外部平台） |
 | `/ready` | GET | 就绪探针（无需认证；检查存储与 bot 连接，未就绪返回 503） |
@@ -909,7 +911,7 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/bots/{id}/start`、`/bots/{id}/stop` | POST | 按实例启停（需 `bots.yaml` 有定义） |
 | `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按 **transport 类型**启停（不依赖 `bots.yaml`，供脚本/诊断） |
 | `/adapters/{platform}/status` | GET | 该 transport 的运行时状态（脚本/诊断） |
-| `/messages/send` | POST | 发送消息 |
+| `/messages/send` | POST | 发送消息（`target: "<bot_id>:<chatId>"`；单实例时 bot_id 与平台名相同） |
 | `/messages/batch-send` | POST | 批量发送 |
 | `/messages/{id}` | PUT | 编辑消息 |
 | `/messages/{id}` | DELETE | 删除消息 |

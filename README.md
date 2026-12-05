@@ -300,6 +300,8 @@ QQ_CLIENT_SECRET=your_secret
 
 | 路径 | 方法 | 说明 |
 |------|------|------|
+| `/admin/login` | POST | 管理后台登录（返回临时管理会话 key） |
+| `/admin/password` | POST | 修改管理员密码（Argon2id 落 `secrets/admin_password.hash`，旧会话全部失效） |
 | `/health` | GET | 健康检查（已连接实例数、会话数） |
 | `/bots` | GET | bot 实例列表（配置 + 运行状态，分页 / `?platform=`） |
 | `/bots/platforms` | GET | 已注册的平台类型（新建 bot 的下拉数据源） |
@@ -310,7 +312,7 @@ QQ_CLIENT_SECRET=your_secret
 | `/bots/cleanup` | POST | 清理已停用 / 缺凭据的实例（默认 dry-run 预览） |
 | `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按平台类型启停（脚本/诊断用） |
 | `/adapters/{platform}/status` | GET | 平台运行时状态（脚本/诊断用） |
-| `/messages/send` | POST | 发送消息（`target: "platform:chatId"`） |
+| `/messages/send` | POST | 发送消息（`target: "<bot_id>:<chatId>"`；单实例时 bot_id 与平台名相同） |
 | `/messages/batch-send` | POST | 批量发送 |
 | `/messages/{message_id}` | PUT | 编辑消息 |
 | `/messages/{message_id}` | DELETE | 删除消息 |
@@ -333,6 +335,11 @@ QQ_CLIENT_SECRET=your_secret
 | `/api-keys/types` | GET | 查看 API Key 类型 |
 | `/api-keys/{id}` | DELETE | 吊销 API Key |
 | `/api-keys/{id}/purge` | DELETE | 彻底删除 API Key |
+| `/plugins` | GET | 已安装插件（含加载失败清单与原因） |
+| `/plugins/catalog` | GET | 插件市场目录（`?query=`，5 分钟缓存） |
+| `/plugins/install` | POST | 安装插件（落位后**立即**加载并注册平台） |
+| `/plugins/{name}` | DELETE | 卸载插件 |
+| `/plugins/{name}/enable`、`/plugins/{name}/disable` | POST | 启停插件（立即生效） |
 | `/swagger` | GET | Swagger UI (OpenAPI 文档浏览器) |
 | `/openapi.json` | GET | OpenAPI 3.1 JSON schema |
 
@@ -461,6 +468,14 @@ cargo build -p ipc-mock-plugin && cargo test -p integration-tests
 
 # 配置/环境相关测试
 cargo test -p easybot-core config::tests
+```
+
+端到端验收（需要已安装的插件 / 已启动的网关）：
+
+```bash
+bash scripts/test-hello-plugin.sh   # hello 样例 13 项冒烟（无需凭据）
+bash scripts/testenv.sh web         # 管理后台全功能验收（DOM 契约 + OpenAPI 双向比对 + UI 流程）
+bash scripts/check-secrets.sh --all # 推送/发版前的凭据泄漏扫描（只输出位置，不输出内容）
 ```
 
 开发反馈分层、性能基线与安全磁盘清理见
