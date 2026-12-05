@@ -55,6 +55,10 @@ impl crate::QqAdapter {
         // 仅在首次连接 / 鉴权失败 / 连续连接失败时才重新获取。
         let mut cached_gw_url: Option<String> = None;
         let mut failed_connects: u32 = 0;
+        // 已建立会话后被 op 9 踢掉的次数：连续多次说明凭据被另一实例占用
+        // （QQ 不允许同一 AppID 双连），或权限/intent 被平台收回。不再无限重复
+        // 同样的 WARN，而是把原因写进 last_error 让管理后台能看见。
+        let mut session_conflicts: u32 = 0;
         // 默认订阅保守集（群/C2C + 私域频道消息）；公域机器人可通过
         // config.extra["intents"] 覆盖为 PUBLIC_GUILD_MESSAGES | GROUP_AND_C2C_EVENT。
         //
@@ -320,6 +324,11 @@ impl crate::QqAdapter {
                                             tracing::info!("QQ[{}] Gateway resumed", bot_id);
                                             continue;
                                         }
+                                        // 收到 READY/dispatch 即视为会话正常，清空冲突计数
+                                        if payload.t.as_deref() == Some("READY") {
+                                            session_conflicts = 0;
+                                            heartbeat.beat_success();
+                                        }
                                         if let Some(ref et) = payload.t {
                                             tracing::trace!("QQ dispatch event: {}", et);
                                             Self::handle_dispatch(
@@ -355,17 +364,41 @@ impl crate::QqAdapter {
                                         }
                                         reconnect_attempts = reconnect_attempts.saturating_add(1);
                                         failed_connects = failed_connects.saturating_add(1);
-                                        let delay = easybot_core::util::backoff_with_jitter(
+                                        session_conflicts = session_conflicts.saturating_add(1);
+                                        // 连续被踢：退避拉长到 60s 起（避免反复 identify 触发限流）
+                                        let mut delay = easybot_core::util::backoff_with_jitter(
                                             reconnect_attempts,
                                         );
-                                        tracing::warn!(
-                                            "QQ[{}] invalid session — re-identify in {:?} \
-                                             (attempt {}, url cached: {})",
-                                            bot_id,
-                                            delay,
-                                            reconnect_attempts,
-                                            cached_gw_url.is_some(),
-                                        );
+                                        if session_conflicts >= SESSION_CONFLICT_THRESHOLD {
+                                            delay = delay.max(Duration::from_secs(60));
+                                            // 把根因暴露给管理后台（/bots 的 last_error + 健康状态）
+                                            heartbeat.record_error(format!(
+                                                "QQ 会话被连续踢下线 {session_conflicts} 次：\
+                                                 同一 AppID 可能被另一个实例同时使用\
+                                                 （QQ 不允许双连），或机器人权限/intent 被平台收回"
+                                            ));
+                                        }
+                                        // 日志收敛：前 3 次 + 之后每 10 次一条，其余降级为 debug
+                                        if session_conflicts <= 3
+                                            || session_conflicts.is_multiple_of(10)
+                                        {
+                                            tracing::warn!(
+                                                "QQ[{}] invalid session — re-identify in {:?} \
+                                                 (attempt {}, conflict #{}, url cached: {})",
+                                                bot_id,
+                                                delay,
+                                                reconnect_attempts,
+                                                session_conflicts,
+                                                cached_gw_url.is_some(),
+                                            );
+                                        } else {
+                                            tracing::debug!(
+                                                "QQ[{}] invalid session (conflict #{}) — retry in {:?}",
+                                                bot_id,
+                                                session_conflicts,
+                                                delay,
+                                            );
+                                        }
                                         heartbeat.beat(); // 后台任务仍在运行（liveness）
                                         tokio::time::sleep(delay).await;
                                         break;
@@ -405,6 +438,9 @@ impl crate::QqAdapter {
         }
     }
 }
+
+/// 连续被 `invalid session` 踢下线的次数阈值：超过后拉长退避并把原因写入 last_error。
+const SESSION_CONFLICT_THRESHOLD: u32 = 5;
 
 /// Gateway URL 获取结果
 pub(crate) enum FetchGatewayResult {

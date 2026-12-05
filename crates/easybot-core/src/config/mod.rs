@@ -8,7 +8,7 @@ pub use home::*;
 
 /// Bot 实例配置（`bots.yaml`）—— bot 定义的唯一真值（RFC-0002 D1/D2/D3）。
 pub mod bots;
-pub use bots::{BOTS_FILE_NAME, BotConfig, BotsError, BotsFile};
+pub use bots::{BOTS_FILE_NAME, BotConfig, BotsError, BotsFile, SECRETS_DIR};
 
 pub mod service;
 pub use service::*;

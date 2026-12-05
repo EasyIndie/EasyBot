@@ -14,7 +14,7 @@ use axum::{
     extract::{Extension, Path, Query, State},
     http::StatusCode,
 };
-use easybot_core::adapter::{BotPatch, BotView};
+use easybot_core::adapter::{BotPatch, BotView, CleanupOptions, CleanupReport};
 use easybot_core::config::BotConfig;
 use easybot_core::types::error::GatewayError;
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,9 @@ pub struct BotItem {
     pub enabled: bool,
     /// 是否已配置主凭据（值永不回显）
     pub token_configured: bool,
+    /// 平台标识（`extra.app_id`：飞书/QQ 的 AppID；其它平台为 null）
+    #[schema(example = "102345678")]
+    pub app_id: Option<String>,
     /// 实例级数据目录
     pub data_dir: String,
     /// 标签（预留：按标签批量授权）
@@ -98,11 +101,16 @@ pub async fn get_bot(
 
 impl From<BotView> for BotItem {
     fn from(view: BotView) -> Self {
+        // 先取出复合字段，避免部分 move 后再借用 config
+        let app_id = view.config.extra_identifier("app_id");
         Self {
             id: view.config.id,
             platform: view.config.platform,
             enabled: view.config.enabled,
-            token_configured: view.config.token.is_some(),
+            // tokenFile 同样是「已配置」：加载时会解析成 token，但刚写完文件的
+            // 视图里 token 可能是空的（值只在文件里），不能因此显示「缺凭据」。
+            token_configured: view.config.token.is_some() || view.config.token_file.is_some(),
+            app_id,
             data_dir: view.data_dir.display().to_string(),
             tags: view.config.tags,
             state: format!("{:?}", view.state),
@@ -218,15 +226,27 @@ pub struct CreateBotRequest {
     /// 是否立即启动（默认 true）
     #[serde(default)]
     pub enabled: Option<bool>,
-    /// 主凭据（写入 `bots.yaml`，权限 0600；建议用 `${VAR}` 引用）
+    /// 主凭据（Bot Token / App Secret）。
+    ///
+    /// 服务端会把它落成独立密钥文件 `secrets/bot-<id>.token`（0600），
+    /// `bots.yaml` 里只留 `tokenFile` —— 配置文件可以安全备份/截图。
     pub token: Option<String>,
+    /// 平台标识（飞书/QQ 的 AppID），写入 `extra.app_id`
+    #[serde(alias = "appId")]
+    pub app_id: Option<String>,
     /// 从文件读取主凭据（Docker secrets 场景，优先于 `token`）
+    ///
+    /// 兼容 `tokenFile`（历史前端/脚本用 camelCase，服务端原先静默忽略）。
+    #[serde(alias = "tokenFile")]
     pub token_file: Option<String>,
+    #[serde(alias = "apiKey")]
     pub api_key: Option<String>,
+    #[serde(alias = "baseUrl")]
     pub base_url: Option<String>,
     /// 平台特有参数
     pub extra: Option<serde_json::Value>,
     /// 实例级数据目录（相对配置根目录；缺省 `bots/{id}`）
+    #[serde(alias = "dataDir")]
     pub data_dir: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -234,6 +254,20 @@ pub struct CreateBotRequest {
 
 impl CreateBotRequest {
     fn into_config(self) -> BotConfig {
+        let mut extra = self.extra.unwrap_or(serde_json::Value::Null);
+        if let Some(app_id) = self.app_id.as_deref().map(str::trim)
+            && !app_id.is_empty()
+        {
+            if !extra.is_object() {
+                extra = serde_json::Value::Object(serde_json::Map::new());
+            }
+            if let Some(map) = extra.as_object_mut() {
+                map.insert(
+                    "app_id".to_string(),
+                    serde_json::Value::String(app_id.to_string()),
+                );
+            }
+        }
         BotConfig {
             id: self.id,
             platform: self.platform,
@@ -242,7 +276,7 @@ impl CreateBotRequest {
             token_file: self.token_file,
             api_key: self.api_key,
             base_url: self.base_url,
-            extra: self.extra.unwrap_or(serde_json::Value::Null),
+            extra,
             data_dir: self.data_dir,
             tags: self.tags,
         }
@@ -259,16 +293,23 @@ pub struct UpdateBotRequest {
     pub enabled: Option<bool>,
     /// 新的主凭据；不传 = 保持原值
     pub token: Option<String>,
-    /// 新的 tokenFile（`clear_token` 也会清空它）
+    /// 新的 tokenFile（`clearToken` 也会清空它）
+    #[serde(alias = "tokenFile")]
     pub token_file: Option<String>,
     /// 显式清空主凭据
-    #[serde(default)]
+    #[serde(default, alias = "clearToken")]
     pub clear_token: bool,
+    #[serde(alias = "apiKey")]
     pub api_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "clearApiKey")]
     pub clear_api_key: bool,
+    #[serde(alias = "baseUrl")]
     pub base_url: Option<String>,
+    /// 平台标识（飞书/QQ 的 AppID）；传空串 = 删除
+    #[serde(alias = "appId")]
+    pub app_id: Option<String>,
     pub extra: Option<serde_json::Value>,
+    #[serde(alias = "dataDir")]
     pub data_dir: Option<String>,
     pub tags: Option<Vec<String>>,
 }
@@ -285,6 +326,7 @@ impl UpdateBotRequest {
             clear_api_key: self.clear_api_key,
             base_url: self.base_url,
             extra: self.extra,
+            app_id: self.app_id,
             data_dir: self.data_dir,
             tags: self.tags,
         }
@@ -517,4 +559,115 @@ pub async fn stop_bot(
         .await
         .ok();
     Ok(Json(BotItem::from(stopped)))
+}
+
+/// 清理请求（默认 dry-run：只返回候选清单，不动文件）
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CleanupBotsRequest {
+    /// 只统计不删除（默认 true）
+    #[serde(default, alias = "dryRun")]
+    pub dry_run: Option<bool>,
+    /// 清理 `enabled: false` 的实例（默认 true）
+    #[serde(default)]
+    pub disabled: Option<bool>,
+    /// 清理需要凭据却从未配置凭据的实例（默认 true；微信用扫码登录，不算）
+    #[serde(default, alias = "missingCredentials")]
+    pub missing_credentials: Option<bool>,
+}
+
+/// 一条清理候选
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CleanupCandidateItem {
+    pub id: String,
+    pub platform: String,
+    /// `disabled` = 已停用；`missing_credentials` = 缺凭据
+    #[schema(example = "disabled")]
+    pub reason: String,
+}
+
+/// 清理结果
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CleanupBotsResponse {
+    /// 命中的实例（dry-run 时即「将要删除」）
+    pub candidates: Vec<CleanupCandidateItem>,
+    /// 实际删除数量（dry-run 恒为 0）
+    pub removed: usize,
+    pub dry_run: bool,
+}
+
+impl CleanupBotsResponse {
+    /// `dry_run` 由调用方显式传入：不能用 `removed == 0` 推断
+    /// （真实执行时若没有候选，removed 也是 0，会被误报成预览）。
+    fn from_report(report: CleanupReport, dry_run: bool) -> Self {
+        Self {
+            candidates: report
+                .candidates
+                .into_iter()
+                .map(|candidate| CleanupCandidateItem {
+                    id: candidate.id,
+                    platform: candidate.platform,
+                    reason: candidate.reason.as_str().to_string(),
+                })
+                .collect(),
+            removed: report.removed,
+            dry_run,
+        }
+    }
+}
+
+/// 修复单个 bot（重读磁盘配置 → 停止 → 重新初始化并连接）
+///
+/// 用于「改了凭据没生效 / 运行态卡住 / 永久失败后想再试一次」。
+#[utoipa::path(
+    post,
+    path = "/api/v1/bots/{id}/repair",
+    tag = "Bots",
+    params(("id" = String, Path, description = "bot id（路由身份）")),
+    responses(
+        (status = 200, description = "Bot repaired (restarted with on-disk config)", body = BotItem),
+        (status = 400, description = "Configuration rejected by the adapter", body = easybot_core::types::error::ApiErrorResponse),
+        (status = 404, description = "Bot not found", body = easybot_core::types::error::ApiErrorResponse),
+    )
+)]
+pub async fn repair_bot(
+    State(state): State<AppState>,
+    Extension(actor): Extension<easybot_core::auth::AuthInfo>,
+    Path(id): Path<String>,
+) -> Result<Json<BotItem>, ApiError> {
+    let _ = &actor;
+    let view = state.bot_admin.repair(&id).await.map_err(backend_error)?;
+    Ok(Json(BotItem::from(view)))
+}
+
+/// 清理无用的 bot 实例（默认 dry-run）
+///
+/// 只处理两类确定无用的实例：`enabled: false`、需要凭据却从未配置凭据。
+/// 会话/消息按 TTL 保留，不级联删除。
+#[utoipa::path(
+    post,
+    path = "/api/v1/bots/cleanup",
+    tag = "Bots",
+    request_body = CleanupBotsRequest,
+    responses(
+        (status = 200, description = "Cleanup preview or result", body = CleanupBotsResponse),
+    )
+)]
+pub async fn cleanup_bots(
+    State(state): State<AppState>,
+    Extension(actor): Extension<easybot_core::auth::AuthInfo>,
+    Json(request): Json<CleanupBotsRequest>,
+) -> Result<Json<CleanupBotsResponse>, ApiError> {
+    let _ = &actor;
+    let options = CleanupOptions {
+        disabled: request.disabled.unwrap_or(true),
+        missing_credentials: request.missing_credentials.unwrap_or(true),
+        dry_run: request.dry_run.unwrap_or(true),
+    };
+    let dry_run = options.dry_run;
+    let report = state
+        .bot_admin
+        .cleanup(options)
+        .await
+        .map_err(backend_error)?;
+    Ok(Json(CleanupBotsResponse::from_report(report, dry_run)))
 }

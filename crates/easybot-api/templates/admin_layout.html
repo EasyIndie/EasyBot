@@ -110,6 +110,7 @@
     <button class="btn btn-primary" id="bots-new-btn"><span data-icon="plus"></span>新建 bot</button>
     <button class="btn" id="bots-import-btn"><span data-icon="upload"></span>批量导入</button>
     <button class="btn" id="bots-refresh"><span data-icon="refresh"></span>刷新</button>
+    <button class="btn" id="bots-cleanup-btn" title="删除已停用 / 缺凭据的实例"><span data-icon="trash"></span>清理</button>
     <select id="bots-platform-filter" class="toolbar-select">
       <option value="">所有平台</option>
     </select>
@@ -230,36 +231,28 @@
         <div class="form-group">
           <label for="bot-form-id">Bot ID <span class="label-tag">不可修改</span></label>
           <div class="input-with-action">
-            <input type="text" id="bot-form-id" placeholder="telegram-work" autocomplete="off" spellcheck="false">
+            <input type="text" id="bot-form-id" placeholder="telegram" autocomplete="off" spellcheck="false">
             <button type="button" class="btn btn-sm btn-ghost" id="bot-form-id-suggest" title="按平台生成一个未占用的 id"><span data-icon="wand"></span>建议</button>
           </div>
         </div>
       </div>
-      <p class="field-hint">小写字母、数字、<code>-</code>、<code>_</code>，最长 32 位。会话 key 与发送目标前缀都由它派生。</p>
+      <p class="field-hint">小写字母、数字、<code>-</code>、<code>_</code>，最长 32 位；会话 key 与发送目标前缀都由它派生。</p>
 
-      <div class="form-group">
-        <label for="bot-form-token">凭据</label>
-        <input type="password" id="bot-form-token" placeholder="留空 = 不设置" autocomplete="new-password" spellcheck="false">
-        <div class="field-hint">只写不回显。推荐填 <code>${VAR}</code> 引用环境变量，或用 <code>tokenFile</code> 指向 Docker secret。</div>
+      <div class="section-label" id="bot-form-credential-title">凭据</div>
+      <div class="form-group" id="bot-form-app-id-group">
+        <label for="bot-form-app-id" id="bot-form-app-id-label">App ID</label>
+        <input type="text" id="bot-form-app-id" placeholder="" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="form-group" id="bot-form-token-group">
+        <label for="bot-form-token" id="bot-form-token-label">Bot Token</label>
+        <input type="password" id="bot-form-token" placeholder="" autocomplete="new-password" spellcheck="false">
         <div class="checkbox-row" id="bot-form-clear-token-row" style="margin-top:8px">
           <input type="checkbox" id="bot-form-clear-token">
-          <label for="bot-form-clear-token">清空已保存的凭据</label>
+          <label for="bot-form-clear-token">清除已保存的凭据</label>
         </div>
       </div>
-
-      <details class="form-advanced" id="bot-form-advanced">
-        <summary>高级选项</summary>
-        <div class="form-advanced-body">
-          <div class="form-group">
-            <label for="bot-form-base-url">Base URL</label>
-            <input type="text" id="bot-form-base-url" placeholder="默认官方地址；测试/代理场景可覆盖" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="form-group">
-            <label for="bot-form-data-dir">Data Dir</label>
-            <input type="text" id="bot-form-data-dir" placeholder="bots/&lt;id&gt;" autocomplete="off" spellcheck="false">
-          </div>
-        </div>
-      </details>
+      <p class="field-hint" id="bot-form-credential-hint"></p>
+      <div id="bot-form-credential-note"></div>
 
       <label class="switch-row" for="bot-form-enabled">
         <input type="checkbox" id="bot-form-enabled" checked>
@@ -275,7 +268,7 @@
   </div>
 </div>
 
-<!-- Bot 批量导入（粘贴 YAML 数组） -->
+<!-- Bot 批量导入（粘贴 YAML） -->
 <div class="modal-overlay" id="bots-import-modal" style="display:none">
   <div class="modal-card modal-lg">
     <div class="modal-header">
@@ -283,7 +276,7 @@
         <span class="modal-icon"><span data-icon="upload" data-icon-size="16"></span></span>
         <div>
           <h3>批量导入 bot</h3>
-          <p class="modal-subtitle">粘贴 <code>bots.yaml</code> 片段；逐条创建，失败项单独列出</p>
+          <p class="modal-subtitle">粘贴 YAML；逐条创建，同 ID 默认跳过（可勾选覆盖）</p>
         </div>
       </div>
       <button class="modal-close" type="button" id="bots-import-close" aria-label="关闭">&times;</button>
@@ -292,28 +285,68 @@
       <div class="import-editor">
         <div class="import-editor-head">
           <span class="import-editor-title">YAML</span>
-          <button class="btn btn-sm btn-ghost" type="button" id="bots-import-sample">填充示例</button>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-sm btn-ghost" type="button" id="bots-import-sample">填充五个平台示例</button>
+            <button class="btn btn-sm btn-ghost" type="button" id="bots-import-clear">清空</button>
+          </div>
         </div>
-        <textarea id="bots-import-text" rows="14" spellcheck="false"
-          placeholder="bots:
-  - id: telegram-work
+        <textarea id="bots-import-text" rows="16" spellcheck="false" placeholder="bots:
+  - id: telegram
     platform: telegram
-    token: ${TELEGRAM_WORK_TOKEN}
-  - id: wechat
-    platform: wechat"></textarea>
+    token: 123456789:AAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></textarea>
       </div>
       <aside class="import-guide">
-        <div class="import-guide-item"><span class="import-guide-key">id</span><span>小写，唯一，创建后不可改</span></div>
+        <div class="import-guide-item"><span class="import-guide-key">id</span><span>小写、唯一、创建后不可改</span></div>
         <div class="import-guide-item"><span class="import-guide-key">platform</span><span>telegram / discord / feishu / qq / wechat</span></div>
-        <div class="import-guide-item"><span class="import-guide-key">token</span><span>建议写 <code>${VAR}</code> 引用，密钥留在 secrets</span></div>
-        <div class="import-guide-item"><span class="import-guide-key">enabled</span><span>缺省为启用；无凭据建议先写 <code>false</code></span></div>
+        <div class="import-guide-item"><span class="import-guide-key">token</span><span>Telegram/Discord：Bot Token；飞书/QQ：<b>App Secret</b></span></div>
+        <div class="import-guide-item"><span class="import-guide-key">app_id</span><span>飞书 / QQ 必填（AppID）</span></div>
+        <div class="import-guide-item"><span class="import-guide-key">enabled</span><span>缺省启用；先填 false 可稍后再连</span></div>
+        <div class="import-guide-item import-guide-tip"><span>微信无需凭据：保存后按日志里的二维码扫码登录。</span></div>
       </aside>
+      <label class="switch-row import-overwrite" for="bots-import-overwrite">
+        <input type="checkbox" id="bots-import-overwrite">
+        <span>覆盖已存在的同 ID bot（默认跳过，不修改现有配置）</span>
+      </label>
       <div id="bots-import-error" class="form-error"></div>
       <div id="bots-import-progress" class="import-progress"></div>
     </div>
     <div class="modal-footer">
       <button class="btn" type="button" id="bots-import-cancel">取消</button>
       <button class="btn btn-primary" type="button" id="bots-import-run"><span data-icon="check"></span>导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- Bot 清理（先预览再执行） -->
+<div class="modal-overlay" id="bots-cleanup-modal" style="display:none">
+  <div class="modal-card modal-md">
+    <div class="modal-header">
+      <div class="modal-head-line">
+        <span class="modal-icon modal-icon-warn"><span data-icon="trash" data-icon-size="16"></span></span>
+        <div>
+          <h3>清理 bot</h3>
+          <p class="modal-subtitle">只处理确定无用的实例；会话与消息按 TTL 保留</p>
+        </div>
+      </div>
+      <button class="modal-close" type="button" id="bots-cleanup-close" aria-label="关闭">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="cleanup-options">
+        <label class="switch-row" for="bots-cleanup-disabled">
+          <input type="checkbox" id="bots-cleanup-disabled" checked>
+          <span>已停用的实例（<code>enabled: false</code>）</span>
+        </label>
+        <label class="switch-row" for="bots-cleanup-missing">
+          <input type="checkbox" id="bots-cleanup-missing" checked>
+          <span>从未配置凭据的实例（微信扫码登录不计）</span>
+        </label>
+      </div>
+      <div id="bots-cleanup-preview" class="cleanup-preview"></div>
+      <div id="bots-cleanup-error" class="form-error"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" type="button" id="bots-cleanup-cancel">取消</button>
+      <button class="btn btn-danger" type="button" id="bots-cleanup-run" disabled><span data-icon="trash"></span>删除这些实例</button>
     </div>
   </div>
 </div>

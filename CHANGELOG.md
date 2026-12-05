@@ -39,6 +39,28 @@
   - 新增 `templates/tests/icons.test.js` 守卫：布局里禁止 emoji、每个
     `data-icon="x"` 必须在 `ICON_PATHS` 中存在（防拼错静默丢图标）、CSS 里不得有 emoji 伪元素。
 
+- **Bot 管理全部可在 Web 完成（新建 / 编辑 / 删除 / 修复 / 批量导入 / 清理）**：
+  - 新建弹窗按平台切换凭据字段：Telegram、Discord 只填 **Bot Token**；
+    飞书、QQ 填 **App ID + App Secret**；微信个人号不用填（扫码登录）。
+    每个字段都带「从哪里拿」的说明，不再让人猜。
+  - 平台下拉去掉重复文案（此前显示成 `Telegram · Telegram`、`QQ · QQ`）。
+  - 新建时 **Bot ID 随平台自动跟随**（`telegram` → `telegram-2` …）；手动改过即停止跟随，
+    「建议」按钮可重新生成。
+  - 删除「高级选项」折叠区（`baseUrl` / `dataDir`）：新建只收必要信息，目录自动派生。
+  - 新增 **修复** 操作（`POST /api/v1/bots/{id}/repair`）：重读 `bots.yaml` → 停止 →
+    重新初始化并连接，用于「改完凭据没生效 / 运行态卡住 / 永久失败后想再试一次」。
+  - 新增 **清理**（`POST /api/v1/bots/cleanup`）：默认 `dry_run` 预览，列出
+    「已停用」「缺凭据」两类实例，确认后才删除（微信扫码登录不计入缺凭据）。
+  - 批量导入：示例覆盖**全部 5 个平台**（含飞书/QQ 的 `app_id` + App Secret、微信无凭据），
+    新增「覆盖已存在的同 ID bot」开关（**默认跳过，绝不静默改写现有配置**），
+    完成时分别报告 新建 / 覆盖 / 跳过 数量。
+- **凭据不再要求 `${VAR}`**：页面直接填 Token / AppSecret，服务端落成
+  `secrets/bot-<id>.token`（目录 0700、文件 0600），`bots.yaml` 只写
+  `tokenFile: secrets/bot-<id>.token`。用户不必理解环境变量语法，配置文件也能安全备份/截图。
+  删除实例或清空凭据时会一并清理托管密钥文件（用户自带的 `tokenFile` 不动）。
+- **前端组件化**：新增 `js/02-ui.js`（`uiButton` / `uiField` / `uiNote` / `uiEmptyState`）；
+  `.btn` 统一 `inline-flex + gap` 控制图标与文字间距，删掉各处手写 margin —— 间距只在一处定义。
+
 ### Added
 
 - **Bots 表格新增「最近消息」列**：显示 `3 分钟前 / 2 小时前 / 3 天前`（悬停看绝对时间，
@@ -48,6 +70,20 @@
 
 ### Fixed
 
+- **`bots.yaml` 会把密钥明文写回**（安全）：`BotsFile::load()` 把 `tokenFile` 的内容解析进
+  内存的 `token` 字段，而任何一次 CRUD（创建/更新/清理）都会把内存模型序列化回文件 ——
+  于是 `secrets/*.token` 的明文被复制进 `bots.yaml`。现在序列化时**有 `tokenFile` 就不写 `token``**，
+  并加了回归测试（`save_does_not_leak_resolved_token_file_secret`）。
+  「`bots.yaml` 里有明文凭据」的警告也从「每次加载都打」改成每进程每文件一次。
+- **指标 `path` 标签基数会随 bot id / 任意路径无界增长**：改用 axum `MatchedPath`
+  路由模板（`/api/v1/bots/{id}`），未命中路由才走启发式归一化；WebSocket 的 101
+  不再计入 `http_requests_total` / `api_key_requests_total`（此前出现 `status_class="1xx"`）。
+- **QQ 连续被 `invalid session` 踢下线时无限重试且不可见**：连续 5 次后把原因写进
+  `last_error`（多半是同一 AppID 被另一实例同时使用，或 intent/权限被平台收回），
+  退避拉长到 60s 起，日志收敛为前 3 次 + 每 10 次一条。
+- **请求体 camelCase 字段被静默忽略**：`tokenFile` / `baseUrl` / `dataDir` / `clearToken`
+  之类写法此前不会生效（复选框点了没反应）。现在服务端同时接受 snake_case（含别名），
+  前端统一发 snake_case，并有往返测试覆盖 `app_id` / `dry_run`。
 - **空闲 bot 被显示成「Degraded / 传输异常」**（状态语义误导）：默认 `health_status()`
   把「120 秒没收到消息」判为 `Degraded`，于是 Discord / 飞书 / QQ 这类安静平台在管理后台
   长时间显示「传输异常」，看起来像坏了。现在：

@@ -483,6 +483,11 @@ pub fn create_router(state: AppState) -> Router {
                 .post(routes::bots::create_bot)
                 .layer(RequestBodyLimitLayer::new(16 * 1024)),
         )
+        // 清理（默认 dry-run，先给清单再执行）
+        .route(
+            "/bots/cleanup",
+            post(routes::bots::cleanup_bots).layer(RequestBodyLimitLayer::new(4 * 1024)),
+        )
         .route(
             "/bots/{id}",
             get(routes::bots::get_bot)
@@ -490,6 +495,7 @@ pub fn create_router(state: AppState) -> Router {
                 .delete(routes::bots::delete_bot)
                 .layer(RequestBodyLimitLayer::new(16 * 1024)),
         )
+        .route("/bots/{id}/repair", post(routes::bots::repair_bot))
         .route("/bots/{id}/start", post(routes::bots::start_bot))
         .route("/bots/{id}/stop", post(routes::bots::stop_bot))
         .route(

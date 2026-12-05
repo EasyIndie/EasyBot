@@ -145,6 +145,8 @@ macro_rules! openapi_attrs {
                 routes::bots::list_bots,
                 routes::bots::create_bot,
                 routes::bots::get_bot,
+                routes::bots::repair_bot,
+                routes::bots::cleanup_bots,
                 routes::bots::update_bot,
                 routes::bots::delete_bot,
                 routes::bots::start_bot,
@@ -229,6 +231,9 @@ macro_rules! openapi_attrs {
                     routes::health::ReadinessResponse,
                     // Adapters
                     routes::bots::BotPlatformsResponse,
+                    routes::bots::CleanupBotsRequest,
+                    routes::bots::CleanupBotsResponse,
+                    routes::bots::CleanupCandidateItem,
                     routes::bots::BotPlatformItem,
                     // Messages
                     routes::messages::SendMessageRequest,

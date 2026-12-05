@@ -69,6 +69,90 @@ pub struct BotView {
     pub data_dir: PathBuf,
 }
 
+/// 清理候选原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CleanupReason {
+    /// `enabled: false`（保留配置但不启动）。
+    Disabled,
+    /// 从未配置凭据，且该平台需要凭据（微信走扫码，不算缺凭据）。
+    MissingCredentials,
+}
+
+impl CleanupReason {
+    /// 稳定的对外字符串（API/前端用）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CleanupReason::Disabled => "disabled",
+            CleanupReason::MissingCredentials => "missing_credentials",
+        }
+    }
+}
+
+/// 一条清理候选。
+#[derive(Debug, Clone)]
+pub struct CleanupCandidate {
+    pub id: String,
+    pub platform: String,
+    pub reason: CleanupReason,
+}
+
+/// 清理选项（默认两者都清理，且默认是 **dry-run**）。
+#[derive(Debug, Clone, Copy)]
+pub struct CleanupOptions {
+    /// 删除 `enabled: false` 的实例。
+    pub disabled: bool,
+    /// 删除需要凭据但从未配置凭据的实例。
+    pub missing_credentials: bool,
+    /// 只统计不删除（默认 true：先给用户看清单再执行）。
+    pub dry_run: bool,
+}
+
+impl Default for CleanupOptions {
+    fn default() -> Self {
+        Self {
+            disabled: true,
+            missing_credentials: true,
+            dry_run: true,
+        }
+    }
+}
+
+/// 清理结果。
+#[derive(Debug, Clone)]
+pub struct CleanupReport {
+    /// 命中的实例（dry-run 时 = 将要删除的）。
+    pub candidates: Vec<CleanupCandidate>,
+    /// 实际删除的数量（dry-run 时恒为 0）。
+    pub removed: usize,
+}
+
+/// 在 `extra` 上设置/删除一个字符串键（保留其它键）。
+fn set_extra_string(extra: &mut serde_json::Value, key: &str, value: &str) {
+    if !extra.is_object() {
+        *extra = serde_json::Value::Object(serde_json::Map::new());
+    }
+    let Some(map) = extra.as_object_mut() else {
+        return;
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        map.remove(key);
+    } else {
+        map.insert(
+            key.to_string(),
+            serde_json::Value::String(trimmed.to_string()),
+        );
+    }
+    if map.is_empty() {
+        *extra = serde_json::Value::Null;
+    }
+}
+
+/// 该平台是否必须有凭据才能启动（微信用扫码登录，不需要预置凭据）。
+fn platform_requires_credentials(platform: &str) -> bool {
+    !matches!(platform, "wechat")
+}
+
 /// 更新时的局部变更（`None` = 保持不变）。
 #[derive(Debug, Clone, Default)]
 pub struct BotPatch {
@@ -83,6 +167,8 @@ pub struct BotPatch {
     pub clear_api_key: bool,
     pub base_url: Option<String>,
     pub extra: Option<serde_json::Value>,
+    /// 平台标识（`extra.app_id`）：`Some("")` = 删除该键；只动这一个键，不影响其它 extra。
+    pub app_id: Option<String>,
     pub data_dir: Option<String>,
     pub tags: Option<Vec<String>>,
 }
@@ -205,10 +291,23 @@ impl BotAdmin {
         }
 
         let previous = model.clone();
+        let mut bot = bot;
         model.bots.push(bot.clone());
+
+        // 明文凭据落成独立密钥文件（0600），`bots.yaml` 只留 `tokenFile`：
+        // 用户不需要理解 `${VAR}`，配置文件也能安全备份/截图。
+        self.materialize(&mut model)
+            .await
+            .map_err(|error| BotAdminError::Invalid(vec![error.to_string()]))?;
+        // 物化后以文件版本为准（token 已搬进 secrets/）
+        if let Some(stored) = model.get(&bot.id) {
+            bot = stored.clone();
+        }
+
         // 校验（id 唯一/凭据唯一/字符集）在 save() 内部执行，失败即不改文件
         self.persist(&model).await.map_err(|error| {
             // 内存模型已被 persist 更新过 → 回滚到操作前
+            let _ = self.remove_managed_secret(&bot.id);
             BotAdminError::Invalid(vec![error.to_string()])
         })?;
 
@@ -269,6 +368,9 @@ impl BotAdmin {
         if let Some(extra) = patch.extra {
             bot.extra = extra;
         }
+        if let Some(app_id) = patch.app_id {
+            set_extra_string(&mut bot.extra, "app_id", &app_id);
+        }
         if let Some(data_dir) = patch.data_dir {
             bot.data_dir = Some(data_dir);
         }
@@ -276,6 +378,17 @@ impl BotAdmin {
             bot.tags = tags;
         }
         let desired = bot.clone();
+
+        // 明文 token → secrets/ 文件（`${VAR}` 引用保持原样）
+        self.materialize(&mut model)
+            .await
+            .map_err(|error| BotAdminError::Invalid(vec![error.to_string()]))?;
+        if patch.clear_token {
+            // 只删自己托管的那份（用户的 tokenFile 不碰）
+            if previous.get(id).is_some_and(|bot| bot.has_managed_secret()) {
+                let _ = self.remove_managed_secret(id);
+            }
+        }
 
         // 运行中：先停，改完再起（失败则恢复旧配置并重启）
         let was_running = self.manager.is_active(id).await;
@@ -301,6 +414,112 @@ impl BotAdmin {
         Ok(self.view_of(&desired).await)
     }
 
+    /// 托管密钥目录（`{config_dir}/secrets`）。
+    fn secrets_dir(&self) -> PathBuf {
+        self.bots_file
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(crate::config::SECRETS_DIR)
+    }
+
+    /// 托管密钥文件路径。
+    fn managed_secret_file(&self, id: &str) -> PathBuf {
+        self.secrets_dir().join(format!("bot-{id}.token"))
+    }
+
+    /// 把字面量凭据搬进 `secrets/`（幂等；`${VAR}` 引用保持原样）。
+    async fn materialize(&self, model: &mut BotsFile) -> Result<(), BotsError> {
+        model.materialize_secrets(&self.bots_file).map(|_| ())
+    }
+
+    /// 删除托管密钥文件（不存在视为成功）。
+    fn remove_managed_secret(&self, id: &str) -> std::io::Result<()> {
+        match std::fs::remove_file(self.managed_secret_file(id)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 修复实例：重读文件（含手改的凭据）→ 停止 → 重新初始化并连接。
+    ///
+    /// 用于「运行态卡住 / 改完凭据没生效 / 永久失败后想再试一次」的场景，
+    /// 等价于 CLI 的停+起，但会先重新加载磁盘配置并顺带清理托管密钥的权限问题。
+    /// 失败时返回带原因的 `InitFailed`（前端直接显示给用户）。
+    pub async fn repair(&self, id: &str) -> Result<BotView, BotAdminError> {
+        let _guard = self.lock.lock().await;
+        let model = self.load_model().await?;
+        let bot = model
+            .get(id)
+            .ok_or_else(|| BotAdminError::NotFound(id.to_string()))?
+            .clone();
+
+        // 先停（幂等），再按磁盘上的最新配置重新初始化
+        let _ = self.manager.stop(id).await;
+        if !bot.enabled {
+            return Ok(self.view_of(&bot).await);
+        }
+        self.start_locked(id).await
+    }
+
+    /// 清理实例：默认 dry-run，只返回候选清单。
+    ///
+    /// 只处理「确定无用」的两类（不做启发式猜测）：
+    /// - `enabled: false`：保留着但从不启动；
+    /// - 需要凭据的平台却从未配置凭据（微信扫码登录，不算）。
+    pub async fn cleanup(&self, options: CleanupOptions) -> Result<CleanupReport, BotAdminError> {
+        let _guard = self.lock.lock().await;
+        let mut model = self.load_model().await?;
+
+        let mut candidates = Vec::new();
+        for bot in &model.bots {
+            let reason = if options.disabled && !bot.enabled {
+                Some(CleanupReason::Disabled)
+            } else if options.missing_credentials
+                && platform_requires_credentials(&bot.platform)
+                && bot.token.is_none()
+                && bot.token_file.is_none()
+            {
+                Some(CleanupReason::MissingCredentials)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                candidates.push(CleanupCandidate {
+                    id: bot.id.clone(),
+                    platform: bot.platform.clone(),
+                    reason,
+                });
+            }
+        }
+
+        if options.dry_run || candidates.is_empty() {
+            return Ok(CleanupReport {
+                candidates,
+                removed: 0,
+            });
+        }
+
+        let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
+        let previous = model.clone();
+        for id in &ids {
+            let managed = model.get(id).is_some_and(|bot| bot.has_managed_secret());
+            let _ = self.manager.stop(id).await;
+            if managed {
+                let _ = self.remove_managed_secret(id);
+            }
+        }
+        model.bots.retain(|bot| !ids.contains(&bot.id.as_str()));
+        if let Err(error) = self.persist(&model).await {
+            self.manager.set_bots(previous).await;
+            return Err(BotAdminError::Backend(error.to_string()));
+        }
+        Ok(CleanupReport {
+            removed: ids.len(),
+            candidates,
+        })
+    }
+
     /// 删除 bot：停止实例 → 从文件/模型移除。会话与消息按 TTL 保留（不级联删除）。
     pub async fn delete(&self, id: &str) -> Result<(), BotAdminError> {
         let _guard = self.lock.lock().await;
@@ -310,8 +529,14 @@ impl BotAdmin {
         }
         let previous = model.clone();
 
+        // 只删自己托管的密钥文件（用户自带的 tokenFile 不动）
+        let managed = model.get(id).is_some_and(|bot| bot.has_managed_secret());
         let _ = self.manager.stop(id).await;
         model.bots.retain(|bot| bot.id != id);
+        if managed {
+            // 托管密钥随实例一起删除，避免 secrets/ 里留下孤儿文件
+            let _ = self.remove_managed_secret(id);
+        }
         if let Err(error) = self.persist(&model).await {
             // 恢复模型，避免"文件没改但内存少了"的错位
             self.manager.set_bots(previous).await;

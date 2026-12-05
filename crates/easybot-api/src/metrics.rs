@@ -264,7 +264,13 @@ impl MetricsRegistry {
     }
 
     /// Record one authenticated request using only the server-generated key ID.
+    ///
+    /// 1xx（WebSocket 升级的 101）不计入：它不是完成的请求，计入只会产生
+    /// 无意义的 `status_class="1xx"` 序列（WS 连接数另有 active_websocket_connections）。
     pub fn record_api_key_request(&self, key_id: &str, status: u16) {
+        if status < 200 {
+            return;
+        }
         let status_class = format!("{}xx", status / 100);
         self.api_key_requests_total
             .with_label_values(&[key_id, &status_class])
@@ -400,21 +406,38 @@ impl MetricsRegistry {
 /// HTTP 指标收集中间件
 ///
 /// 记录每个 HTTP 请求的 method、path、status 和耗时。
-/// 动态路径段（如 UUID、数字 ID）会被归一化以避免标签基数爆炸。
+///
+/// `path` 取值优先级：
+/// 1. **路由模板**（`MatchedPath`，如 `/api/v1/bots/{id}`）—— 精确且天然有界：
+///    bot id、插件名、会话 key 等任意用户输入都不会变成 label；
+/// 2. 未命中路由时归一化后的原始路径（`/foo/{id}` 之类），避免 404 扫描造成爆炸。
+///
+/// 历史教训：早先只按「像不像 UUID/数字」做启发式归一化，`/api/v1/bots/flow-probe`
+/// 这类带连字符的 id 会被原样记录，`{id}` 变成一个无界 label 集合（每个 bot 一串
+/// series，还能被外部构造出任意 label）。
 pub async fn http_metrics_middleware(
     State(state): State<AppState>,
     req: axum::http::Request<axum::body::Body>,
     next: axum::middleware::Next,
 ) -> impl IntoResponse {
     let method = req.method().to_string();
-    let path = normalize_path_for_metrics(req.uri().path());
+    let matched = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|matched| matched.as_str().to_string());
+    let raw_path = req.uri().path().to_string();
+    let path = matched.unwrap_or_else(|| normalize_path_for_metrics(&raw_path));
 
     let start = std::time::Instant::now();
     let response = next.run(req).await;
     let duration = start.elapsed().as_secs_f64();
     let status = response.status().as_u16();
 
-    if let Some(ref metrics) = state.metrics {
+    // 1xx（典型是 WebSocket 的 101 Switching Protocols）不是「完成的请求」：
+    // 记录它会污染 status_class 分布，并与 WS 专用指标重复统计。
+    if (200..=599).contains(&status)
+        && let Some(ref metrics) = state.metrics
+    {
         metrics.record_http_request(&method, &path, status, duration);
     }
 

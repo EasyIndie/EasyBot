@@ -201,6 +201,8 @@ init(config) → connect() → send()/... → disconnect()
 | `/bots` | GET | 实例列表（配置 + 运行状态，分页/`?platform=`） |
 | `/bots/platforms` | GET | 已注册 transport 类型（下拉数据源） |
 | `/bots/{id}` | GET/PATCH/DELETE | 单实例读/改/删 |
+| `/bots/{id}/repair` | POST | 重读配置 → 停止 → 重新初始化（改完凭据没生效/永久失败后重试） |
+| `/bots/cleanup` | POST | 清理已停用/缺凭据的实例（`dry_run` 默认 true，先预览） |
 | `/adapters/{p}/start\|stop\|status` | POST/GET | 按 transport 类型启停/状态（脚本/诊断） |
 | `/bots` | GET/POST | bot 实例列表（分页 `limit`/`offset`/`total`）/ 新建（写 `bots.yaml` 并热启动） |
 | `/bots/{id}` | PATCH/DELETE | 修改（运行中先停后起）/ 删除（停实例，会话按 TTL 保留） |
@@ -273,6 +275,9 @@ init(config) → connect() → send()/... → disconnect()
 | Env loading | `load_env()` before `load_config()` in `bin/main.rs`; `.env` at `{config_dir}/.env` |
 | Config precedence | YAML → `.local.yaml` → `${VAR_NAME}` substitution; export/Docker > `.env` |
 | Raw payload passthrough | 各适配器在解析字段前将平台原始 payload 序列化存入 `InboundMessage.metadata`，**仅调试用，不做任何二次处理/消费**。由 `api.raw_payload_enabled`（默认 `false`）控制 WebSocket 事件中是否透传该字段——关闭时 `ws.rs:172-178` 在广播前剥离 `metadata`；可通过配置或 `EASYBOT_RAW_PAYLOAD_ENABLED` 环境变量开启。 |
+| 凭据落盘（Web 入口） | 管理界面收**明文** Token/AppSecret，`BotAdmin` 立即物化为 `{config_dir}/secrets/bot-<id>.token`（目录 0700 / 文件 0600），`bots.yaml` 只写 `tokenFile: secrets/bot-<id>.token`。**用户不需要理解 `${VAR}`**（引用形式仍支持，供迁移/高级用法）。`BotsFile::to_yaml()` 在 `token_file` 存在时**丢弃内存里的 token** —— `load()` 会把文件解析进 `token`，否则任何一次 CRUD 都会把全部密钥明文写回 `bots.yaml`（v0.0.49 前真出现过）。删除 bot / `clear_token` 只删**自己托管**的密钥文件。 |
+| 平台凭据形态 | Telegram/Discord：单个 `token`；飞书/QQ：`extra.app_id` + `token`（= App Secret）；微信个人号：无凭据（扫码登录，凭据存 `dataDir`）。前端 `BOT_CREDENTIAL_SPECS` 是唯一真值，弹窗字段与导入说明都由它生成。API 请求体字段为 **snake_case 为准 + camelCase 别名**（`app_id`/`appId`、`dry_run`/`dryRun`、`clear_token`/`clearToken`…），避免前端静默丢字段。 |
+| 指标路径归一化 | 用 axum 的 **`MatchedPath`**（路由模板，如 `/api/v1/bots/{id}`）作为 `path` label；启发式归一化只作未命中路由的兜底。早先只按 UUID/数字猜测，`/api/v1/bots/flow-probe` 这类 id 会各自生成一串 series（无界基数）。1xx（WebSocket 101）不计入 `http_*` / `api_key_requests_total`。 |
 | QQ chat type routing | QQ 适配器通过 `chat_types: Arc<Mutex<HashMap<String, ChatType>>>` 记录已知会话类型（由入站 Gateway 事件自动填充）。`try_send()` 优先查表直接路由到正确端点（`/channels/`, `/v2/groups/`, `/v2/users/`），仅在 chat type 未知时回退到三级级联。**改 media 发送时必须按 chat type 区分 msg_type，不可统一使用同一值。** |
 | QQ media msg_type | **Channel**: `msg_type:2` (rich media, image+text)。**Dm (C2C)**: `msg_type:1` (image embed, v2 API 不支持 msg_type:2)。**Group**: 必须走文件上传 + `msg_type:7` (media)，v2 群聊端点的 `msg_type:1/2` 均不可用——`content` 字段被 QQ API 统一按 markdown 解析，msg_type:2 触发 `40034011`/`40034127`。上传使用 JSON body + base64 `file_data`（非 multipart）。详见 `send_media()` / `send_group_media_upload()`。 |
 | QQ file upload | `/v2/{users\|groups}/{id}/files` — JSON body: `{"file_type": 1|2|3, "srv_send_msg": bool, "file_data": "<base64>"}`。`srv_send_msg=true` 上传后自动发送（不含文本）；`srv_send_msg=false` 仅获取 `file_info`，再通过 `msg_type:7` + `media.file_info` 手动发送。 |

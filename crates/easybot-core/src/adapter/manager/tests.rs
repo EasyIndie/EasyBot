@@ -1227,6 +1227,134 @@ async fn bot_admin_rolls_back_when_duplicate_credential() {
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
 }
 
+/// 通过 API 传明文 token 时，bots.yaml 里只落 tokenFile（secrets/ 0600）。
+#[cfg(unix)]
+#[tokio::test]
+async fn bot_admin_materializes_literal_token_into_secret_file() {
+    use crate::adapter::BotAdmin;
+    use std::os::unix::fs::PermissionsExt;
+
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+    let path = bots_path("materialize");
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+
+    let mut config = bot_config("mock-a", "test-mock", false);
+    config.token = Some("literal-secret-token".into());
+    admin.create(config).await.unwrap();
+
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        !raw.contains("literal-secret-token"),
+        "明文凭据不能进 bots.yaml:\n{raw}"
+    );
+    assert!(raw.contains("tokenFile: secrets/bot-mock-a.token"), "{raw}");
+
+    let secret = path.parent().unwrap().join("secrets/bot-mock-a.token");
+    assert_eq!(
+        std::fs::metadata(&secret).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::read_to_string(&secret).unwrap().trim(),
+        "literal-secret-token"
+    );
+
+    // 删除实例 → 托管密钥一起清掉（不留孤儿）
+    admin.delete("mock-a").await.unwrap();
+    assert!(!secret.exists(), "managed secret must be removed");
+
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+/// repair = 重读磁盘配置 + 重新初始化；返回最新状态。
+#[tokio::test]
+async fn bot_admin_repair_restarts_stopped_bot() {
+    use crate::adapter::BotAdmin;
+
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+    let path = bots_path("repair");
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+
+    admin
+        .create(bot_config("mock-a", "test-mock", true))
+        .await
+        .unwrap();
+    wait_connected(&manager, "mock-a").await;
+
+    admin.stop("mock-a").await.unwrap();
+    let view = admin.repair("mock-a").await.unwrap();
+    assert_eq!(view.config.id, "mock-a");
+    wait_connected(&manager, "mock-a").await;
+
+    // 不存在的实例 → NotFound
+    assert!(matches!(
+        admin.repair("ghost").await.unwrap_err(),
+        crate::adapter::BotAdminError::NotFound(_)
+    ));
+
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+/// cleanup 默认 dry-run（只给清单），确认后才真的删除。
+#[tokio::test]
+async fn bot_admin_cleanup_previews_then_removes() {
+    use crate::adapter::{BotAdmin, CleanupOptions};
+
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+    let path = bots_path("cleanup");
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+
+    // 一个启用 + 一个停用 + 一个缺凭据
+    let mut good = bot_config("mock-good", "test-mock", true);
+    good.token = Some("good-token".into());
+    admin.create(good).await.unwrap();
+    admin
+        .create(bot_config("mock-disabled", "test-mock", false))
+        .await
+        .unwrap();
+    admin
+        .create(bot_config("mock-no-creds", "test-mock", false))
+        .await
+        .unwrap();
+
+    // dry-run：只返回候选，不动文件
+    let preview = admin
+        .cleanup(CleanupOptions {
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(preview.removed, 0);
+    let ids: Vec<&str> = preview
+        .candidates
+        .iter()
+        .map(|candidate| candidate.id.as_str())
+        .collect();
+    assert!(ids.contains(&"mock-disabled"), "{ids:?}");
+    assert!(ids.contains(&"mock-no-creds"), "{ids:?}");
+    assert!(!ids.contains(&"mock-good"), "启用的实例不能被清理");
+    assert_eq!(admin.list(None, 10, 0).await.unwrap().1, 3);
+
+    // 执行：删除候选，保留启用实例
+    let report = admin
+        .cleanup(CleanupOptions {
+            dry_run: false,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(report.removed, 2);
+    let (items, total) = admin.list(None, 10, 0).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(items[0].config.id, "mock-good");
+
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
 // ── 4b：完整重连有界并发（RFC-0002 §6.3 #2） ──────────────
 
 /// 多个 bot 同时需要完整重连时，一轮健康检查应把全部实例都推进到终态

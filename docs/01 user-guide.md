@@ -280,7 +280,7 @@ vim ~/.easybot/.env
 ```
 easybot --init  ──→  管理后台「Bots」页新建 bot  ──→  自动连接
                  └─ 或编辑 bots.yaml（等价，唯一真值）
-                 └─ .env 只放密钥，bots.yaml 用 ${VAR} 引用
+                 └─ 页面里直接填 Token / AppSecret，密钥落到 secrets/（0600）
 ```
 
 **机器人（bot）的唯一真值是 `{配置目录}/bots.yaml`**：
@@ -307,7 +307,7 @@ bots:
 | `gateway.yaml` 里出现 `adapters:` | **启动失败**并提示迁移（避免两套真值漂移） |
 | `enabled: false` | 保留定义但不启动；健康监控不会把它拉起 |
 | 状态与「最近消息」 | 状态列只反映「能否工作」（运行中/重试中/异常）；「最近消息 3 分钟前」独立展示，**长时间无消息属正常**，不是故障 |
-| 凭据 | 建议用 `${VAR}` 引用，`.env` 只放密钥；文件权限必须 `0600` |
+| 凭据 | 页面直接填 Token / AppSecret 即可：服务端落成 `secrets/bot-<id>.token`（0600），`bots.yaml` 只写 `tokenFile`。仍需环境变量时可用 `${VAR}`（可选，非必须） |
 | 热生效 | 管理后台「Bots」页 / `POST /api/v1/bots` 的增删改**立即生效**，无需重启 |
 
 **从旧版本升级（v0.0.47 及更早）**：
@@ -320,6 +320,31 @@ easybot bots list          # 确认结果（凭据只显示「已配置」）
 然后删除 `gateway.yaml` 中的 `adapters:` 段并重启。迁移只写入 `${VAR}` 引用，不会把密钥写进文件。
 
 > 个人微信无凭据（扫码登录），需在 `bots.yaml` 显式声明 `platform: wechat` 的 bot。
+
+#### 各平台要填哪些凭据
+
+管理后台「新建 bot」会**按平台切换字段**，只需要填该平台真正要求的那几项：
+
+| 平台 | 需要填写 | 从哪里拿 |
+|---|---|---|
+| Telegram | **Bot Token**（一整串，形如 `123456789:AA...`） | Telegram 里找 `@BotFather` → `/newbot` |
+| Discord | **Bot Token** | Discord Developer Portal → 应用 → Bot → Reset Token；并开启 Message Content Intent |
+| 飞书 | **App ID** + **App Secret** | 飞书开放平台 → 开发者后台 → 应用 → 凭证与基础信息 |
+| QQ | **App ID** + **App Secret** | QQ 开放平台 → 机器人 → 开发设置（旧的静态 Bot Token 已不可用） |
+| 微信（个人号） | 无需填写 | 启用后按服务端日志里的二维码扫码登录 |
+
+> 凭据只写不回显：保存后页面只显示「凭据已配置」。想确认是否生效，用「修复」按钮重新连接，
+> 或在日志里看该 bot 的连接结果。
+
+#### 密钥存放位置
+
+| 位置 | 内容 | 备份/截图是否安全 |
+|---|---|---|
+| `bots.yaml` | `tokenFile: secrets/bot-<id>.token`（只有路径） | ✅ 可以 |
+| `secrets/bot-<id>.token` | 真正的 Token / AppSecret（目录 0700、文件 0600） | ❌ 需按密钥对待 |
+| `.env` | 仅在你**主动**选择 `${VAR}` 引用时才需要 | ❌ |
+
+删除 bot 时托管密钥文件会一起删除；`tokenFile` 指向你自己维护的文件时不会被删除。
 
 ### 4.3 环境变量（.env）
 
@@ -851,6 +876,8 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/bots` | GET | bot 实例列表（配置 + 运行状态，支持分页/`?platform=`） |
 | `/bots/platforms` | GET | 已注册的 transport 类型（新建 bot 的下拉数据源） |
 | `/bots/{id}` | GET/PATCH/DELETE | 单个实例：读取/修改/删除 |
+| `/bots/{id}/repair` | POST | 重读 `bots.yaml` → 停止 → 重新初始化并连接（改完凭据没生效时用） |
+| `/bots/cleanup` | POST | 清理已停用 / 缺凭据的实例；`{"dry_run": true}` 只预览 |
 | `/bots/{id}/start`、`/bots/{id}/stop` | POST | 按实例启停（需 `bots.yaml` 有定义） |
 | `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按 **transport 类型**启停（不依赖 `bots.yaml`，供脚本/诊断） |
 | `/adapters/{platform}/status` | GET | 该 transport 的运行时状态（脚本/诊断） |

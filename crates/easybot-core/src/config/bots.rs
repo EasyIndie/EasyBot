@@ -40,6 +40,14 @@ pub const MAX_BOT_COUNT: usize = 1024;
 /// 凭据脱敏后的占位符。
 pub const REDACTED_SECRET: &str = "***";
 
+/// 托管密钥目录（相对 `bots.yaml` 所在目录）。
+///
+/// 管理界面收的明文凭据**不写进 `bots.yaml`**，而是落到
+/// `{config_dir}/secrets/bot-<id>.token`（0600），`bots.yaml` 里只留
+/// `tokenFile: secrets/bot-<id>.token` —— 这样配置文件可以安全备份/截图，
+/// 用户也不必理解 `${VAR}` 语法。
+pub const SECRETS_DIR: &str = "secrets";
+
 /// 旧版凭据环境变量 → 平台映射。
 ///
 /// **仅用于一次性迁移**（`easybot bots import`，D2 之后运行期不再读取这些变量）。
@@ -152,6 +160,37 @@ impl BotConfig {
         }
     }
 
+    /// 读取 `extra` 里的标识（字符串或数字）。
+    ///
+    /// QQ / 飞书的 AppID 是纯数字，YAML 里常被写成裸数字（解析成 number），
+    /// 早先只接受 String 导致「明明配了却报未配置」。
+    pub fn extra_identifier(&self, key: &str) -> Option<String> {
+        match self.extra.get(key)? {
+            serde_json::Value::String(value) if !value.trim().is_empty() => {
+                Some(value.trim().to_string())
+            }
+            serde_json::Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        }
+    }
+
+    /// 该凭据是否是 `${VAR}` 引用（迁移/高级用法）。
+    ///
+    /// 引用形式原样保留：由 `BotsFile::load` 在读取时做环境变量替换。
+    pub fn is_env_reference(secret: &str) -> bool {
+        secret.contains("${")
+    }
+
+    /// 托管密钥文件名（`secrets/bot-<id>.token`，相对配置根目录）。
+    pub fn managed_secret_path(id: &str) -> String {
+        format!("{SECRETS_DIR}/bot-{id}.token")
+    }
+
+    /// 该 bot 的 `tokenFile` 是否由本程序托管（可直接删除）。
+    pub fn has_managed_secret(&self) -> bool {
+        self.token_file.as_deref() == Some(Self::managed_secret_path(&self.id).as_str())
+    }
+
     /// 凭据指纹，用于「同一凭据被两个 bot 使用」检测。
     ///
     /// 按 `(platform, 主凭据)` 去重：不同平台共用同一串 token 无害，
@@ -257,7 +296,9 @@ impl BotsFile {
         let resolved =
             crate::config::resolve_env_vars_with(&content, |name| std::env::var(name).ok());
         let mut file = Self::parse_resolved(path, &resolved)?;
-        file.resolve_token_files()?;
+        // tokenFile 的相对路径以**配置根目录**为基准（与 bots.yaml 同目录），
+        // 这样 `tokenFile: secrets/bot-telegram.token` 在 docker / 裸机 / 任意 CWD 下都一致。
+        file.resolve_token_files(path.parent().unwrap_or_else(|| Path::new(".")))?;
         file.validate()?;
         Ok(file)
     }
@@ -292,8 +333,9 @@ impl BotsFile {
 
     /// 把 `tokenFile` 的内容读入 `token`（先做安全校验）。
     ///
-    /// 只读一次、不写回文件：`bots.yaml` 里永远保留的是路径引用。
-    pub fn resolve_token_files(&mut self) -> Result<(), BotsError> {
+    /// `base_dir` 是相对路径的基准（配置根目录）。只读一次、不写回文件：
+    /// `bots.yaml` 里永远保留的是路径引用。
+    pub fn resolve_token_files(&mut self, base_dir: &Path) -> Result<(), BotsError> {
         for bot in &mut self.bots {
             let Some(path) = bot.token_file.as_deref().map(str::trim) else {
                 continue;
@@ -302,13 +344,54 @@ impl BotsFile {
                 bot.token_file = None;
                 continue;
             }
-            let secret = read_secret_file(Path::new(path)).map_err(|detail| BotsError::Io {
-                path: PathBuf::from(path),
+            let candidate = Path::new(path);
+            let resolved = if candidate.is_absolute() {
+                candidate.to_path_buf()
+            } else {
+                base_dir.join(candidate)
+            };
+            let secret = read_secret_file(&resolved).map_err(|detail| BotsError::Io {
+                path: resolved.clone(),
                 source: std::io::Error::new(std::io::ErrorKind::InvalidData, detail),
             })?;
             bot.token = Some(secret);
         }
         Ok(())
+    }
+
+    /// 把**字面量**凭据落成独立密钥文件（0600），`bots.yaml` 只留 `tokenFile`。
+    ///
+    /// 只处理非 `${VAR}` 的值（引用形式原样保留，供迁移/高级用户使用）。
+    /// 返回写入的文件数。写入失败即报错，**不改内存里的 token**（调用方可回滚）。
+    pub fn materialize_secrets(&mut self, bots_file: &Path) -> Result<usize, BotsError> {
+        let base_dir = bots_file.parent().unwrap_or_else(|| Path::new("."));
+        let secrets_dir = base_dir.join(SECRETS_DIR);
+        let mut written = 0usize;
+
+        for bot in &mut self.bots {
+            let Some(raw) = bot.token.clone() else {
+                continue;
+            };
+            let token = raw.trim();
+            if token.is_empty() {
+                bot.token = None;
+                continue;
+            }
+            // `${VAR}` 引用：保持原样，交给加载期替换
+            if BotConfig::is_env_reference(token) {
+                continue;
+            }
+            let relative = BotConfig::managed_secret_path(&bot.id);
+            let target = base_dir.join(&relative);
+            write_secret_file(&secrets_dir, &target, token).map_err(|detail| BotsError::Io {
+                path: target.clone(),
+                source: std::io::Error::new(std::io::ErrorKind::InvalidData, detail),
+            })?;
+            bot.token = None;
+            bot.token_file = Some(relative);
+            written += 1;
+        }
+        Ok(written)
     }
 
     /// 全量校验（一次性收集所有问题，便于 UI/日志一次说清）。
@@ -414,9 +497,20 @@ impl BotsFile {
         }
     }
 
-    /// 序列化为 YAML（含头部说明；**写入真实凭据**，不可直接返回给 API）。
+    /// 序列化为 YAML（含头部说明；不可直接返回给 API）。
+    ///
+    /// **有 `tokenFile` 的实例不写 `token`**：`load()` 会把文件内容解析进
+    /// `token`（内存态），若原样写回就等于把密钥复制进 `bots.yaml` —— 早期版本
+    /// 因此在一次 CRUD 之后把全部 secrets/*.token 的明文倒进了配置文件。
+    /// `tokenFile` 的语义本就是「优先于 token」，所以丢弃内存里的副本是安全的。
     pub fn to_yaml(&self) -> Result<String, BotsError> {
-        let body = serde_yaml::to_string(self).map_err(|error| BotsError::Parse {
+        let mut storable = self.clone();
+        for bot in &mut storable.bots {
+            if bot.token_file.is_some() {
+                bot.token = None;
+            }
+        }
+        let body = serde_yaml::to_string(&storable).map_err(|error| BotsError::Parse {
             path: PathBuf::from(BOTS_FILE_NAME),
             message: format!("failed to serialize: {error}"),
         })?;
@@ -590,8 +684,62 @@ fn read_secret_file(path: &Path) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+/// 原子写入托管密钥文件：目录 0700、文件 0600、先写 `.tmp` 再 `rename`。
+fn write_secret_file(dir: &Path, target: &Path, secret: &str) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    let tmp = target.with_extension("tmp");
+    let result = (|| -> std::io::Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        use std::io::Write;
+        file.write_all(secret.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("cannot write {}: {error}", tmp.display()));
+    }
+    std::fs::rename(&tmp, target)
+        .map_err(|e| format!("cannot finalize {}: {e}", target.display()))?;
+    Ok(())
+}
+
 /// 提示原始 `bots.yaml` 中的字面量凭据（仅提示，不阻断：0600 文件仍是有效选择）。
 fn warn_literal_secrets(path: &Path, raw: &str) {
+    // `load()` 会被每次 API 操作调用：同一个文件反复提示只会刷屏。
+    // 每个进程对每个路径只警告一次（修复动作是「用管理界面保存一次」，会物化成 tokenFile）。
+    static WARNED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    static WARN_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    let _guard = WARN_LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let warned = WARNED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    {
+        let mut seen = warned.lock().unwrap_or_else(|poison| poison.into_inner());
+        if !seen.insert(path.to_path_buf()) {
+            return;
+        }
+    }
+
     let mut literal = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim_start();
@@ -611,8 +759,8 @@ fn warn_literal_secrets(path: &Path, raw: &str) {
         tracing::warn!(
             path = %path.display(),
             fields = ?literal,
-            "bots.yaml contains literal credentials; prefer ${{VAR}} or tokenFile: so secrets \
-             stay out of backups/screenshots"
+            "bots.yaml 里存有明文凭据；在管理后台「Bots」页保存一次即可自动搬进 \
+             secrets/（0600）并改为 tokenFile 引用"
         );
     }
 }
@@ -858,11 +1006,142 @@ mod token_file_tests {
         dir
     }
 
+    fn bot(id: &str, platform: &str, token: Option<&str>) -> BotConfig {
+        BotConfig {
+            id: id.to_string(),
+            platform: platform.to_string(),
+            enabled: true,
+            token: token.map(str::to_string),
+            token_file: None,
+            api_key: None,
+            base_url: None,
+            extra: serde_json::Value::Null,
+            data_dir: None,
+            tags: Vec::new(),
+        }
+    }
+
     #[cfg(unix)]
     fn write_secret(path: &Path, content: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(path, content).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// 明文 token 落成 `secrets/bot-<id>.token`（0600）：`bots.yaml` 只留 tokenFile。
+    #[cfg(unix)]
+    #[test]
+    fn materialize_moves_literal_token_into_secrets_dir() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = dir("materialize");
+        let bots_file = root.join("bots.yaml");
+        let mut file = BotsFile::new(vec![bot("telegram", "telegram", Some("123:ABC"))]);
+
+        let written = file.materialize_secrets(&bots_file).unwrap();
+        assert_eq!(written, 1);
+
+        let stored = &file.bots[0];
+        assert!(stored.token.is_none(), "token 不应留在 bots.yaml");
+        assert_eq!(
+            stored.token_file.as_deref(),
+            Some("secrets/bot-telegram.token")
+        );
+        assert!(stored.has_managed_secret());
+
+        let secret_path = root.join("secrets/bot-telegram.token");
+        let metadata = std::fs::metadata(&secret_path).unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::read_to_string(&secret_path).unwrap().trim(),
+            "123:ABC"
+        );
+
+        // 落盘后再加载：token 从文件读回，写入的 YAML 不含明文
+        file.save(&bots_file).unwrap();
+        let raw = std::fs::read_to_string(&bots_file).unwrap();
+        assert!(!raw.contains("123:ABC"), "bots.yaml 泄漏了明文凭据:\n{raw}");
+        assert!(raw.contains("tokenFile: secrets/bot-telegram.token"));
+        let reloaded = BotsFile::load(&bots_file).unwrap();
+        assert_eq!(reloaded.bots[0].token.as_deref(), Some("123:ABC"));
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `${VAR}` 引用原样保留（不物化成文件）。
+    #[test]
+    fn materialize_keeps_env_references() {
+        let root = dir("materialize-ref");
+        let bots_file = root.join("bots.yaml");
+        let mut file = BotsFile::new(vec![bot(
+            "telegram",
+            "telegram",
+            Some("${TELEGRAM_BOT_TOKEN}"),
+        )]);
+
+        assert_eq!(file.materialize_secrets(&bots_file).unwrap(), 0);
+        assert_eq!(file.bots[0].token.as_deref(), Some("${TELEGRAM_BOT_TOKEN}"));
+        assert!(file.bots[0].token_file.is_none());
+        assert!(!root.join("secrets").exists());
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// tokenFile 的相对路径以配置根目录为基准（与 CWD 无关）。
+    #[cfg(unix)]
+    #[test]
+    fn token_file_relative_path_resolves_against_config_dir() {
+        let root = dir("relative");
+        std::fs::create_dir_all(root.join("secrets")).unwrap();
+        write_secret(
+            &root.join("secrets/bot-telegram.token"),
+            "relative-secret\n",
+        );
+
+        let bots_file = root.join("bots.yaml");
+        std::fs::write(
+            &bots_file,
+            "bots:\n  - id: telegram\n    platform: telegram\n    tokenFile: secrets/bot-telegram.token\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bots_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        let file = BotsFile::load(&bots_file).unwrap();
+        assert_eq!(file.bots[0].token.as_deref(), Some("relative-secret"));
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// 回归：load() 会把 tokenFile 解析进 token，保存时**不能**把它写回文件。
+    #[cfg(unix)]
+    #[test]
+    fn save_does_not_leak_resolved_token_file_secret() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = dir("no-leak");
+        std::fs::create_dir_all(root.join("secrets")).unwrap();
+        write_secret(&root.join("secrets/bot-telegram.token"), "SUPER-SECRET\n");
+        let bots_file = root.join("bots.yaml");
+        std::fs::write(
+            &bots_file,
+            "bots:\n  - id: telegram\n    platform: telegram\n    tokenFile: secrets/bot-telegram.token\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bots_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let file = BotsFile::load(&bots_file).unwrap();
+        assert_eq!(file.bots[0].token.as_deref(), Some("SUPER-SECRET"));
+        file.save(&bots_file).unwrap();
+
+        let raw = std::fs::read_to_string(&bots_file).unwrap();
+        assert!(
+            !raw.contains("SUPER-SECRET"),
+            "保存后 bots.yaml 泄漏了 tokenFile 的明文:\n{raw}"
+        );
+        assert!(raw.contains("tokenFile: secrets/bot-telegram.token"));
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// tokenFile（Docker secrets 场景）优先于 token，且必须是 0600 普通文件。

@@ -120,6 +120,25 @@ function botPlatformLabel(platform) {
   return PLATFORM_NAMES[platform] || platform;
 }
 
+/**
+ * 平台选项的展示名（用于 `<option>`，不能放 SVG）。
+ *
+ * 注册表里 `display_name` 常常与平台名重复（`telegram` → "Telegram"，
+ * `discord` → "Discord"），早先直接拼成 `Telegram · Telegram`，看起来像 bug。
+ * 规则：display 只是平台名的重复/包含形式时只显示一个；
+ * 真正有信息量时（如 `feishu` → "飞书开放平台"）才用括号补上。
+ */
+function botPlatformOptionLabel(platform, displayName) {
+  const name = botPlatformLabel(platform);
+  const display = (displayName || '').trim();
+  if (!display || display === platform) return name;
+  const lowerName = name.toLowerCase();
+  const lowerDisplay = display.toLowerCase();
+  if (lowerDisplay === lowerName) return name;
+  if (lowerDisplay.includes(lowerName) || lowerName.includes(lowerDisplay)) return name;
+  return `${name}（${display}）`;
+}
+
 /** 平台图标 + 名称（HTML；用于表格/卡片/下拉候选） */
 function platformHtml(platform, opts = {}) {
   const spec = PLATFORM_ICON_SPEC[platform] || { icon: 'zap', color: 'var(--text-muted)' };

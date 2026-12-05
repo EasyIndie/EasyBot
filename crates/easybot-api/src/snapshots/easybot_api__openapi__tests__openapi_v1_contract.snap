@@ -1,6 +1,6 @@
 ---
 source: crates/easybot-api/src/openapi.rs
-assertion_line: 414
+assertion_line: 419
 expression: "ApiDoc::openapi()"
 ---
 {
@@ -1571,6 +1571,88 @@ expression: "ApiDoc::openapi()"
         }
       }
     },
+    "/api/v1/bots/cleanup": {
+      "post": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "清理无用的 bot 实例（默认 dry-run）",
+        "description": "只处理两类确定无用的实例：`enabled: false`、需要凭据却从未配置凭据。\n会话/消息按 TTL 保留，不级联删除。",
+        "operationId": "cleanup_bots",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanupBotsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Cleanup preview or result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupBotsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bots/platforms": {
       "get": {
         "tags": [
@@ -1873,6 +1955,109 @@ expression: "ApiDoc::openapi()"
           },
           "404": {
             "description": "Bot not found"
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bots/{id}/repair": {
+      "post": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "修复单个 bot（重读磁盘配置 → 停止 → 重新初始化并连接）",
+        "description": "用于「改了凭据没生效 / 运行态卡住 / 永久失败后想再试一次」。",
+        "operationId": "repair_bot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "bot id（路由身份）",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bot repaired (restarted with on-disk config)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Configuration rejected by the adapter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bot not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "description": "Global, IP, or subject quota exceeded",
@@ -5446,6 +5631,14 @@ expression: "ApiDoc::openapi()"
           "retry_attempt"
         ],
         "properties": {
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "平台标识（`extra.app_id`：飞书/QQ 的 AppID；其它平台为 null）",
+            "example": "102345678"
+          },
           "connected": {
             "type": "boolean"
           },
@@ -5885,6 +6078,81 @@ expression: "ApiDoc::openapi()"
           "Thread"
         ]
       },
+      "CleanupBotsRequest": {
+        "type": "object",
+        "description": "清理请求（默认 dry-run：只返回候选清单，不动文件）",
+        "properties": {
+          "disabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "清理 `enabled: false` 的实例（默认 true）"
+          },
+          "dry_run": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "只统计不删除（默认 true）"
+          },
+          "missing_credentials": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "清理需要凭据却从未配置凭据的实例（默认 true；微信用扫码登录，不算）"
+          }
+        }
+      },
+      "CleanupBotsResponse": {
+        "type": "object",
+        "description": "清理结果",
+        "required": [
+          "candidates",
+          "removed",
+          "dry_run"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CleanupCandidateItem"
+            },
+            "description": "命中的实例（dry-run 时即「将要删除」）"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "removed": {
+            "type": "integer",
+            "description": "实际删除数量（dry-run 恒为 0）",
+            "minimum": 0
+          }
+        }
+      },
+      "CleanupCandidateItem": {
+        "type": "object",
+        "description": "一条清理候选",
+        "required": [
+          "id",
+          "platform",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`disabled` = 已停用；`missing_credentials` = 缺凭据",
+            "example": "disabled"
+          }
+        }
+      },
       "CommandData": {
         "type": "object",
         "description": "斜杠命令",
@@ -6043,6 +6311,13 @@ expression: "ApiDoc::openapi()"
               "null"
             ]
           },
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "平台标识（飞书/QQ 的 AppID），写入 `extra.app_id`"
+          },
           "base_url": {
             "type": [
               "string",
@@ -6087,14 +6362,14 @@ expression: "ApiDoc::openapi()"
               "string",
               "null"
             ],
-            "description": "主凭据（写入 `bots.yaml`，权限 0600；建议用 `${VAR}` 引用）"
+            "description": "主凭据（Bot Token / App Secret）。\n\n服务端会把它落成独立密钥文件 `secrets/bot-<id>.token`（0600），\n`bots.yaml` 里只留 `tokenFile` —— 配置文件可以安全备份/截图。"
           },
           "token_file": {
             "type": [
               "string",
               "null"
             ],
-            "description": "从文件读取主凭据（Docker secrets 场景，优先于 `token`）"
+            "description": "从文件读取主凭据（Docker secrets 场景，优先于 `token`）\n\n兼容 `tokenFile`（历史前端/脚本用 camelCase，服务端原先静默忽略）。"
           }
         }
       },
@@ -8032,6 +8307,13 @@ expression: "ApiDoc::openapi()"
               "null"
             ]
           },
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "平台标识（飞书/QQ 的 AppID）；传空串 = 删除"
+          },
           "base_url": {
             "type": [
               "string",
@@ -8092,7 +8374,7 @@ expression: "ApiDoc::openapi()"
               "string",
               "null"
             ],
-            "description": "新的 tokenFile（`clear_token` 也会清空它）"
+            "description": "新的 tokenFile（`clearToken` 也会清空它）"
           }
         }
       },
