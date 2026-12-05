@@ -20,7 +20,7 @@ base64.workspace = true
 [dev-dependencies]
 wiremock = "0.6"
 serde = { workspace = true, features = ["derive"] }
-rstest = "0.28"
+rstest = "0.29"
 fixtures = { path = "../../tests/fixtures" }
 
 [lints]
