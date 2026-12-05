@@ -769,33 +769,39 @@ curl http://localhost:8080/api/v1/health
 - `adapters.total`: 注册适配器总数
 - `adapters.connected`: 已成功连接的适配器数
 
-### 6.5 查看适配器状态
+### 6.5 查看 bot 实例状态
+
+> 自 v0.0.49 起，实例列表只有 `/bots`（原来的 `/adapters` 列表已移除）；
+> `/adapters` 仅保留按 transport 类型的启停/状态，供脚本与诊断使用。
 
 ```bash
-curl http://localhost:8080/api/v1/adapters \
+curl http://localhost:8080/api/v1/bots \
   -H "Authorization: Bearer $API_KEY"
 ```
 
 ```json
 {
-  "adapters": [
+  "bots": [
     {
+      "id": "telegram-work",
       "platform": "telegram",
-      "display_name": "Telegram",
-      "status": "Connected",
-      "connected": true
-    },
-    {
-      "platform": "discord",
-      "display_name": "Discord",
-      "status": "Failed",
-      "connected": false
+      "state": "Connected",
+      "connected": true,
+      "health": "Healthy",
+      "last_message_at": 1796393669446
     }
-  ]
+  ],
+  "total": 1, "limit": 100, "offset": 0
 }
 ```
 
-详细状态（含统计指标）：
+单个实例的详细状态（含重试次数与最近错误）：
+```bash
+curl http://localhost:8080/api/v1/bots/telegram-work \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+按 transport 类型查看（不依赖 `bots.yaml`，供脚本/诊断）：
 ```bash
 curl http://localhost:8080/api/v1/adapters/telegram/status \
   -H "Authorization: Bearer $API_KEY"
@@ -842,10 +848,12 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/live` | GET | 进程存活探针（无需认证，不检查外部平台） |
 | `/ready` | GET | 就绪探针（无需认证；检查存储与适配器，未就绪返回 503） |
 | `/system` | GET | 系统信息（CPU、内存） |
-| `/adapters` | GET | 适配器列表及状态 |
-| `/adapters/{platform}/start` | POST | 启动适配器 |
-| `/adapters/{platform}/stop` | POST | 停止适配器 |
-| `/adapters/{platform}/status` | GET | 适配器详细状态 |
+| `/bots` | GET | bot 实例列表（配置 + 运行状态，支持分页/`?platform=`） |
+| `/bots/platforms` | GET | 已注册的 transport 类型（新建 bot 的下拉数据源） |
+| `/bots/{id}` | GET/PATCH/DELETE | 单个实例：读取/修改/删除 |
+| `/bots/{id}/start`、`/bots/{id}/stop` | POST | 按实例启停（需 `bots.yaml` 有定义） |
+| `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按 **transport 类型**启停（不依赖 `bots.yaml`，供脚本/诊断） |
+| `/adapters/{platform}/status` | GET | 该 transport 的运行时状态（脚本/诊断） |
 | `/messages/send` | POST | 发送消息 |
 | `/messages/batch-send` | POST | 批量发送 |
 | `/messages/{id}` | PUT | 编辑消息 |
@@ -1246,7 +1254,7 @@ easybot --debug                              # 启用 DEBUG 日志
 easybot plugin inspect <name>                # 检查插件（清单/签名状态/加载错误）
 easybot plugin list                          # 查看已装插件加载状态
 curl http://localhost:8080/api/v1/logs       # 查看实时日志
-curl http://localhost:8080/api/v1/adapters   # 查看适配器状态
+curl http://localhost:8080/api/v1/bots       # 查看 bot 实例状态
 curl http://localhost:8080/api/v1/plugins    # 查看插件加载状态（含失败原因）
 ```
 
@@ -1326,8 +1334,8 @@ curl -X POST http://localhost:8080/api/v1/messages/send \
   -H "Content-Type: application/json" \
   -d '{"target": "telegram:123456", "text": "Hello"}'
 
-# 适配器管理
-curl http://localhost:8080/api/v1/adapters \
+# bot 实例管理（配置 + 运行状态）
+curl http://localhost:8080/api/v1/bots \
   -H "Authorization: Bearer $API_KEY"
 
 # 健康检查

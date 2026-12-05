@@ -6,7 +6,6 @@ const tabRegistry = {
   overview:  { load: loadOverview,        refresh: () => { refreshOverviewStats(); refreshSystemInfo(); }, cleanup: null },
   metrics:   { load: loadMetrics,         refresh: () => loadMetrics(true), cleanup: null },
   logs:      { load: startLogPolling,     refresh: null,               cleanup: stopLogPolling },
-  adapters:  { load: loadAdapters,        refresh: loadAdapters,        cleanup: () => { adapterPollTimers = {}; } },
   bots:      { load: loadBots,            refresh: loadBots,            cleanup: null },
   config:    { load: loadConfig,          refresh: loadConfig,          cleanup: null },
   sessions:  { load: loadSessions,        refresh: () => loadSessions(true), cleanup: null },
@@ -166,9 +165,6 @@ function handleGatewayEvent(msg) {
   // 重新拉取列表可让卡片正确区分"自动重连中"与"已永久停用"并显示重试信息。
   if (t.startsWith('adapter.')) {
     if (currentTab === 'overview') refreshOverviewStats();
-    if (currentTab === 'adapters') {
-      tabRegistry.adapters.refresh();
-    }
   }
   // 入站消息事件 → 直接渲染（避免与 MessagePersister 缓冲写入竞争）
   if (t === 'message.inbound') {
@@ -192,7 +188,7 @@ function handleGatewayEvent(msg) {
 function initAuth() {
   if (apiKey) {
     // 验证已有 key
-    api('/api/v1/adapters').then(() => {
+    api('/api/v1/bots?limit=1').then(() => {
       document.getElementById('login-overlay').style.display = 'none';
       document.getElementById('logout-btn').style.display = 'block';
       restoreTab();
@@ -243,7 +239,7 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
   try { await api('/api/v1/admin/logout', { method: 'POST' }); } catch (_) { /* local logout still proceeds */ }
   clearKey();
   // Reset tab contents
-  document.querySelectorAll('#ov-stats, #adapters-content, #sessions-content').forEach(e => e.innerHTML = '');
+  document.querySelectorAll('#ov-stats, #bots-content, #sessions-content').forEach(e => e.innerHTML = '');
   showLogin();
 });
 

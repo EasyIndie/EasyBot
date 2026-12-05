@@ -144,7 +144,7 @@ def main():
     # ── 只读页面级端点 ──
     for path, name in [
         ("/api/v1/plugins", "plugins 列表"),
-        ("/api/v1/adapters/types", "适配器类型"),
+        ("/api/v1/bots/platforms", "平台类型"),
         ("/api/v1/logs?limit=5", "日志"),
         ("/api/v1/metrics", "指标"),
         ("/api/v1/system", "系统信息"),

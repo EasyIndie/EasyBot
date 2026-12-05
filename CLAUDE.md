@@ -69,8 +69,8 @@ make ui-smoke    # 端到端冒烟：0 bot 建 bot / 下拉数据源 / 热模板
 1. `dev_assets::render_admin(false)` 必须与 `build.rs` 产物**逐字节一致**
    （`dev_assets::tests::dev_assembly_matches_build_output`），否则本地看着对、
    编译进二进制的不一样。
-2. 管理后台的**数据源语义**：`/api/v1/adapters` 是**实例**（bot），
-   `/api/v1/adapters/types` 是**已注册类型**。下拉框必须用后者 —— 用前者会出现
+2. 管理后台的**数据源语义**：`/api/v1/bots` 是**实例**，
+   `/api/v1/bots/platforms` 是**已注册类型**。下拉框必须用后者 —— 用前者会出现
    「0 个 bot → 下拉为空 → 建不了第一个 bot」的死锁（v0.0.48 踩过）。
 
 ### 版本化迁移系统
@@ -193,8 +193,10 @@ init(config) → connect() → send()/... → disconnect()
 | Path | Method | Description |
 |---|---|---|
 | `/health` | GET | Health (connected adapters, session count) |
-| `/adapters` | GET | List all with status |
-| `/adapters/{p}/start\|stop\|status` | POST/GET | Lifecycle |
+| `/bots` | GET | 实例列表（配置 + 运行状态，分页/`?platform=`） |
+| `/bots/platforms` | GET | 已注册 transport 类型（下拉数据源） |
+| `/bots/{id}` | GET/PATCH/DELETE | 单实例读/改/删 |
+| `/adapters/{p}/start\|stop\|status` | POST/GET | 按 transport 类型启停/状态（脚本/诊断） |
 | `/bots` | GET/POST | bot 实例列表（分页 `limit`/`offset`/`total`）/ 新建（写 `bots.yaml` 并热启动） |
 | `/bots/{id}` | PATCH/DELETE | 修改（运行中先停后起）/ 删除（停实例，会话按 TTL 保留） |
 | `/bots/{id}/start\|stop` | POST | 实例启停（热生效） |

@@ -358,7 +358,7 @@ async fn test_protected_route_requires_auth() {
 
     // 不带 Authorization 头
     let resp = client()
-        .get(url(&addr, "/api/v1/adapters"))
+        .get(url(&addr, "/api/v1/bots"))
         .send()
         .await
         .expect("Request failed");
@@ -378,7 +378,7 @@ async fn test_nested_api_routes_enforce_fine_grained_permissions() {
 
     assert_eq!(
         client
-            .get(url(&addr, "/api/v1/adapters"))
+            .get(url(&addr, "/api/v1/bots"))
             .send()
             .await
             .unwrap()
@@ -432,7 +432,7 @@ async fn test_api_key_rotation_revokes_old_key_and_preserves_policy() {
     let original_auth = state.auth_manager.authenticate(original_key).await.unwrap();
     for expected_remaining in [3, 2] {
         let response = authed_client(original_key)
-            .get(url(&addr, "/api/v1/adapters"))
+            .get(url(&addr, "/api/v1/bots"))
             .send()
             .await
             .unwrap();
@@ -490,7 +490,7 @@ async fn test_api_key_rotation_revokes_old_key_and_preserves_policy() {
 
     assert_eq!(
         authed_client(original_key)
-            .get(url(&addr, "/api/v1/adapters"))
+            .get(url(&addr, "/api/v1/bots"))
             .send()
             .await
             .unwrap()
@@ -531,7 +531,7 @@ async fn test_api_key_rotation_revokes_old_key_and_preserves_policy() {
         .unwrap();
     assert_eq!(reconciled.status(), 200);
     let replacement_quota = authed_client(replacement_key)
-        .get(url(&addr, "/api/v1/adapters"))
+        .get(url(&addr, "/api/v1/bots"))
         .send()
         .await
         .unwrap();
@@ -650,7 +650,7 @@ async fn test_invalid_auth_returns_401() {
     let (_state, _key, addr) = test_server().await;
 
     let resp = client()
-        .get(url(&addr, "/api/v1/adapters"))
+        .get(url(&addr, "/api/v1/bots"))
         .header(reqwest::header::AUTHORIZATION, "Bearer invalid-key")
         .send()
         .await
@@ -665,13 +665,13 @@ async fn test_authenticated_requests_are_metered_by_key_id() {
     let key_id = state.auth_manager.list_keys().await[0].id.clone();
 
     let ok = authed_client(&key)
-        .get(url(&addr, "/api/v1/adapters"))
+        .get(url(&addr, "/api/v1/bots"))
         .send()
         .await
         .unwrap();
     assert_eq!(ok.status(), 200);
     let unauthorized = client()
-        .get(url(&addr, "/api/v1/adapters"))
+        .get(url(&addr, "/api/v1/bots"))
         .send()
         .await
         .unwrap();
@@ -725,7 +725,7 @@ async fn test_durable_usage_export_is_reconciled_and_permission_scoped() {
 
     for _ in 0..2 {
         let response = authed_client(&customer_key)
-            .get(url(&addr, "/api/v1/adapters"))
+            .get(url(&addr, "/api/v1/bots"))
             .send()
             .await
             .unwrap();
@@ -753,7 +753,7 @@ async fn test_durable_usage_export_is_reconciled_and_permission_scoped() {
     let replacement_id = replacement["id"].as_str().unwrap().to_string();
     let replacement_key = replacement["key"].as_str().unwrap().to_string();
     let response = authed_client(&replacement_key)
-        .get(url(&addr, "/api/v1/adapters"))
+        .get(url(&addr, "/api/v1/bots"))
         .send()
         .await
         .unwrap();
@@ -956,28 +956,16 @@ async fn test_per_key_quota_returns_headers_and_429() {
         .unwrap();
     let client = authed_client(&quota_key);
 
-    let first = client
-        .get(url(&addr, "/api/v1/adapters"))
-        .send()
-        .await
-        .unwrap();
+    let first = client.get(url(&addr, "/api/v1/bots")).send().await.unwrap();
     assert_eq!(first.status(), 200);
     assert_eq!(first.headers()["x-ratelimit-limit"], "2");
     assert_eq!(first.headers()["x-ratelimit-remaining"], "1");
 
-    let second = client
-        .get(url(&addr, "/api/v1/adapters"))
-        .send()
-        .await
-        .unwrap();
+    let second = client.get(url(&addr, "/api/v1/bots")).send().await.unwrap();
     assert_eq!(second.status(), 200);
     assert_eq!(second.headers()["x-ratelimit-remaining"], "0");
 
-    let limited = client
-        .get(url(&addr, "/api/v1/adapters"))
-        .send()
-        .await
-        .unwrap();
+    let limited = client.get(url(&addr, "/api/v1/bots")).send().await.unwrap();
     assert_eq!(limited.status(), 429);
     assert!(limited.headers().contains_key("retry-after"));
     assert_eq!(limited.headers()["x-ratelimit-remaining"], "0");
@@ -1188,23 +1176,6 @@ async fn test_privacy_export_and_cascade_delete_remove_message_payloads() {
 }
 
 // ── 适配器端点 ──
-
-#[tokio::test]
-async fn test_adapters_list_empty() {
-    let (_state, key, addr) = test_server().await;
-    let client = authed_client(&key);
-
-    let resp = client
-        .get(url(&addr, "/api/v1/adapters"))
-        .send()
-        .await
-        .expect("Request failed");
-
-    assert_eq!(resp.status(), 200);
-    let body: Value = resp.json().await.unwrap();
-    assert!(body["adapters"].is_array(), "adapters should be an array");
-    assert_eq!(body["adapters"].as_array().unwrap().len(), 0);
-}
 
 #[tokio::test]
 async fn test_adapter_status_not_found() {
@@ -1976,19 +1947,19 @@ async fn test_create_bot_rejects_unregistered_platform() {
 }
 
 #[tokio::test]
-async fn test_adapters_list_supports_pagination_fields() {
+async fn test_bots_list_supports_pagination_fields() {
     let (_state, key, addr) = test_server().await;
     let client = authed_client(&key);
 
     let resp = client
-        .get(url(&addr, "/api/v1/adapters?limit=5"))
+        .get(url(&addr, "/api/v1/bots?limit=5"))
         .send()
         .await
         .expect("Request failed");
 
     assert_eq!(resp.status(), 200);
     let body: Value = resp.json().await.unwrap();
-    assert!(body["adapters"].is_array());
+    assert!(body["bots"].is_array());
     assert_eq!(body["limit"], 5);
     assert_eq!(body["offset"], 0);
     assert_eq!(body["total"], 0);

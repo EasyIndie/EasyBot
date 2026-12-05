@@ -162,7 +162,7 @@ async fn test_api_key_history_query_rejects_unbounded_pagination() {
 #[tokio::test]
 async fn test_protected_route_returns_401_without_key() {
     let (state, _) = common::test_app_state().await;
-    let (status, json) = get(state, "/api/v1/adapters", None).await;
+    let (status, json) = get(state, "/api/v1/bots", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(
         json["error"]["message"].is_string()
@@ -176,20 +176,26 @@ async fn test_protected_route_returns_401_without_key() {
 #[tokio::test]
 async fn test_protected_route_returns_401_with_invalid_key() {
     let (state, _) = common::test_app_state().await;
-    let (status, _) =
-        send_request(state, "GET", "/api/v1/adapters", Some("invalid-key"), None).await;
+    let (status, _) = send_request(state, "GET", "/api/v1/bots", Some("invalid-key"), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 // ── 适配器路由 ──
 
 #[tokio::test]
-async fn test_list_adapters_with_valid_key() {
+async fn test_list_bots_with_valid_key_and_platform_types() {
     let (state, key) = common::test_app_state().await;
-    let (status, json) = get(state, "/api/v1/adapters", Some(&key)).await;
+    let (status, json) = get(state.clone(), "/api/v1/bots", Some(&key)).await;
     assert_eq!(status, StatusCode::OK);
-    // 空适配器列表返回数组或对象
-    assert!(json.is_array() || json["adapters"].is_array() || json.as_object().is_some());
+    assert!(json["bots"].is_array(), "bots should be an array");
+
+    // 已注册类型（新建 bot 的下拉数据源）
+    let (status, json) = get(state, "/api/v1/bots/platforms", Some(&key)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        json["types"].is_array(),
+        "platform types should be an array"
+    );
 }
 
 #[tokio::test]

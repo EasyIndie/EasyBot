@@ -56,15 +56,15 @@ key=$(curl -sf -X POST "http://127.0.0.1:$PORT/admin/login" \
   -H 'content-type: application/json' \
   -d "{\"password\":\"$PASSWORD\"}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])')
 
-types=$(curl -sf -H "Authorization: Bearer $key" "http://127.0.0.1:$PORT/api/v1/adapters/types")
+types=$(curl -sf -H "Authorization: Bearer $key" "http://127.0.0.1:$PORT/api/v1/bots/platforms")
 count=$(printf '%s' "$types" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["total"])')
 [ "$count" -ge 5 ] || fail "已注册类型只有 $count 个（应为内置 5 平台）: $types"
 grep -q '"telegram"' <<<"$types" || fail "types 里没有 telegram: $types"
-echo "✓ /api/v1/adapters/types 在 0 bot 时返回 $count 个类型"
+echo "✓ /api/v1/bots/platforms 在 0 bot 时返回 $count 个类型"
 
 # 实例列表此时为空（正是当初下拉为空的根因）
-instances=$(curl -sf -H "Authorization: Bearer $key" "http://127.0.0.1:$PORT/api/v1/adapters")
-printf '%s' "$instances" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["total"]==0, d; print("✓ /api/v1/adapters 仍为 0 个实例（两者语义不同）")'
+instances=$(curl -sf -H "Authorization: Bearer $key" "http://127.0.0.1:$PORT/api/v1/bots")
+printf '%s' "$instances" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["total"]==0, d; print("✓ /api/v1/bots 仍为 0 个实例（类型与实例语义不同）")'
 
 # ── 2) 用 types 里的 telegram 创建 bot（模拟下拉选择） ──
 curl -sf -X POST "http://127.0.0.1:$PORT/api/v1/bots" \
@@ -73,7 +73,7 @@ curl -sf -X POST "http://127.0.0.1:$PORT/api/v1/bots" \
   >/dev/null || fail "创建 bot 失败"
 echo "✓ 通过 types 创建 bot 成功"
 
-types_after=$(curl -sf -H "Authorization: Bearer $key" "http://127.0.0.1:$PORT/api/v1/adapters/types")
+types_after=$(curl -sf -H "Authorization: Bearer $key" "http://127.0.0.1:$PORT/api/v1/bots/platforms")
 printf '%s' "$types_after" | python3 -c '
 import json,sys
 d = json.load(sys.stdin)

@@ -1,6 +1,6 @@
 ---
 source: crates/easybot-api/src/openapi.rs
-assertion_line: 417
+assertion_line: 414
 expression: "ApiDoc::openapi()"
 ---
 {
@@ -67,149 +67,6 @@ expression: "ApiDoc::openapi()"
           }
         },
         "security": []
-      }
-    },
-    "/api/v1/adapters": {
-      "get": {
-        "tags": [
-          "Adapters"
-        ],
-        "summary": "获取适配器列表",
-        "operationId": "list_adapters",
-        "responses": {
-          "200": {
-            "description": "List of all registered adapters",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdapterListResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired, or revoked API key",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "API key lacks the required permission",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Global, IP, or subject quota exceeded",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal operation failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Durable metering, quota, storage, or adapter unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/adapters/types": {
-      "get": {
-        "tags": [
-          "Adapters"
-        ],
-        "summary": "列出已注册的 transport 类型",
-        "description": "与 `GET /adapters` 的区别：后者是运行实例（bot），此接口是**类型**，\n因此在「一个 bot 都还没创建」时也能拿到可选项。",
-        "operationId": "list_adapter_types",
-        "responses": {
-          "200": {
-            "description": "Registered adapter types (not instances)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdapterTypesResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid, expired, or revoked API key",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "API key lacks the required permission",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Global, IP, or subject quota exceeded",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal operation failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Durable metering, quota, storage, or adapter unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/v1/adapters/{platform}/start": {
@@ -1680,6 +1537,78 @@ expression: "ApiDoc::openapi()"
           },
           "409": {
             "description": "Bot id or platform conflict"
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bots/platforms": {
+      "get": {
+        "tags": [
+          "Bots"
+        ],
+        "summary": "列出已注册的 transport 类型（含每类型已配置实例数）",
+        "description": "与 `GET /bots` 的区别：那里是运行实例，这里是**类型**，\n因此在「一个 bot 都还没创建」时也能拿到可选项。",
+        "operationId": "list_bot_platforms",
+        "responses": {
+          "200": {
+            "description": "Registered adapter types (not instances)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotPlatformsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "description": "Global, IP, or subject quota exceeded",
@@ -4901,109 +4830,6 @@ expression: "ApiDoc::openapi()"
           }
         }
       },
-      "AdapterItem": {
-        "type": "object",
-        "description": "适配器列表项",
-        "required": [
-          "platform",
-          "display_name",
-          "status",
-          "connected",
-          "permanent_failure",
-          "retry_attempt"
-        ],
-        "properties": {
-          "bot_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "路由身份（bot 实例 id；单 bot 部署下等于 platform）",
-            "example": "telegram"
-          },
-          "connected": {
-            "type": "boolean"
-          },
-          "display_name": {
-            "type": "string",
-            "example": "Telegram"
-          },
-          "health": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "传输层健康状态：Healthy, Degraded, Down\n用于区分\"适配器在运行\"和\"消息流是否正常\"",
-            "example": "Healthy"
-          },
-          "last_error": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "最近一次错误（连接/重连失败原因）；None 表示无错误"
-          },
-          "next_retry_in_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "距下次自动重试的毫秒数；None 表示当前无排定的重试",
-            "minimum": 0
-          },
-          "permanent_failure": {
-            "type": "boolean",
-            "description": "是否永久停用（凭据拒绝等，不再自动重试，需人工介入）"
-          },
-          "platform": {
-            "type": "string",
-            "description": "transport 类型",
-            "example": "telegram"
-          },
-          "retry_attempt": {
-            "type": "integer",
-            "format": "int32",
-            "description": "连续失败重试次数（瞬时失败自动重试中会递增）",
-            "minimum": 0
-          },
-          "status": {
-            "type": "string",
-            "example": "Connected"
-          }
-        }
-      },
-      "AdapterListResponse": {
-        "type": "object",
-        "description": "适配器列表响应（分页；RFC-0002 D5）",
-        "required": [
-          "adapters",
-          "total",
-          "limit",
-          "offset"
-        ],
-        "properties": {
-          "adapters": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AdapterItem"
-            }
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "offset": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "total": {
-            "type": "integer",
-            "description": "过滤后的总条数",
-            "minimum": 0
-          }
-        }
-      },
       "AdapterRuntimeConfig": {
         "type": "object",
         "description": "适配器运行时配置状态",
@@ -5118,52 +4944,6 @@ expression: "ApiDoc::openapi()"
           "total": {
             "type": "integer",
             "minimum": 0
-          }
-        }
-      },
-      "AdapterTypeItem": {
-        "type": "object",
-        "description": "一个**已注册**的 transport 类型\n\n`GET /adapters` 返回的是**实例**（bot）；这个接口返回的是**类型**——\n即进程已注册的工厂（内置 5 平台 + 已加载插件）。管理后台「新建 bot」\n的平台下拉必须用它：按实例列表推导会造成「0 个 bot → 下拉为空 →\n无法创建第一个 bot」的死锁。",
-        "required": [
-          "platform",
-          "display_name",
-          "instances"
-        ],
-        "properties": {
-          "display_name": {
-            "type": "string",
-            "description": "展示名",
-            "example": "Telegram"
-          },
-          "instances": {
-            "type": "integer",
-            "description": "该类型下已配置的 bot 实例数（含未启动）",
-            "minimum": 0
-          },
-          "platform": {
-            "type": "string",
-            "description": "transport 类型（即 `platform`）",
-            "example": "telegram"
-          }
-        }
-      },
-      "AdapterTypesResponse": {
-        "type": "object",
-        "description": "获取已注册的 transport 类型（区别于 `/adapters` 的实例列表）",
-        "required": [
-          "types",
-          "total"
-        ],
-        "properties": {
-          "total": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "types": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AdapterTypeItem"
-            }
           }
         }
       },
@@ -5769,6 +5549,52 @@ expression: "ApiDoc::openapi()"
           "total": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "BotPlatformItem": {
+        "type": "object",
+        "description": "一个**已注册**的 transport 类型\n\n注意与 `GET /bots`（**实例**）的区别：这里是进程已注册的工厂\n（内置 5 平台 + 已加载插件）。平台下拉必须用它 —— 按实例推会导致\n「0 个 bot → 下拉为空 → 无法创建第一个 bot」的死锁。",
+        "required": [
+          "platform",
+          "display_name",
+          "instances"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "展示名",
+            "example": "Telegram"
+          },
+          "instances": {
+            "type": "integer",
+            "description": "该类型下已配置的 bot 实例数（含未启动）",
+            "minimum": 0
+          },
+          "platform": {
+            "type": "string",
+            "description": "transport 类型（即 `platform`）",
+            "example": "telegram"
+          }
+        }
+      },
+      "BotPlatformsResponse": {
+        "type": "object",
+        "description": "已注册的 transport 类型（管理后台「新建 bot」的下拉数据源）",
+        "required": [
+          "types",
+          "total"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BotPlatformItem"
+            }
           }
         }
       },

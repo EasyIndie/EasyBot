@@ -71,10 +71,10 @@ def main():
     for platform, ids in sorted(by_platform.items()):
         if len(ids) < 2:
             continue
-        _, resp = call(base, f"/api/v1/adapters?platform={platform}", admin)
-        listed = sorted(a["bot_id"] for a in resp.get("adapters", []))
+        _, resp = call(base, f"/api/v1/bots?platform={platform}", admin)
+        listed = sorted(b["id"] for b in resp.get("bots", []))
         check(
-            f"{platform}: /adapters 返回 {len(ids)} 个实例",
+            f"{platform}: /bots?platform= 返回 {len(ids)} 个实例",
             resp.get("total") == len(ids) and listed == sorted(ids),
             str(listed),
         )

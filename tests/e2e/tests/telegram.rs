@@ -106,14 +106,14 @@ async fn test_e2e_auth_required() {
     let (router, ..) = setup().await;
     let req = axum::http::Request::builder()
         .method("GET")
-        .uri("/api/v1/adapters")
+        .uri("/api/v1/bots")
         .body(axum::body::Body::empty())
         .unwrap();
     assert_eq!(router.clone().oneshot(req).await.unwrap().status(), 401);
 
     let req2 = axum::http::Request::builder()
         .method("GET")
-        .uri("/api/v1/adapters")
+        .uri("/api/v1/bots")
         .header("Authorization", "Bearer bad-key")
         .body(axum::body::Body::empty())
         .unwrap();

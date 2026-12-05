@@ -473,11 +473,10 @@ pub fn create_router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(256 * 1024));
 
     let protected_routes = Router::new()
-        // 适配器管理
-        .route("/adapters", get(routes::adapters::list_adapters))
-        // 已注册的 transport **类型**（新建 bot 的下拉数据源；与实例列表区分）
-        .route("/adapters/types", get(routes::adapters::list_adapter_types))
         // bot 实例管理（RFC-0002）：按 bot_id 增删改查 + 启停，热生效
+        // 注意：实例列表只有 /bots；`/adapters` 仅保留按平台启停/状态（传输层控制）。
+        // 已注册的 transport **类型**（新建 bot 的下拉数据源；实例见 /bots）
+        .route("/bots/platforms", get(routes::bots::list_bot_platforms))
         .route(
             "/bots",
             get(routes::bots::list_bots)

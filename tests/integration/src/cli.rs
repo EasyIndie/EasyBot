@@ -551,8 +551,12 @@ fn test_openapi_has_security_scheme() {
         // Check at least one non-health path exists
         let paths = &spec["paths"];
         assert!(
-            paths.get("/api/v1/adapters").is_some(),
-            "should have /api/v1/adapters endpoint"
+            paths.get("/api/v1/bots").is_some(),
+            "should have /api/v1/bots endpoint"
+        );
+        assert!(
+            paths.get("/api/v1/bots/platforms").is_some(),
+            "should have /api/v1/bots/platforms endpoint"
         );
     }));
 

@@ -144,7 +144,7 @@ bots:
 });
 
 describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
-  // 回归：此前下拉数据来自 /api/v1/adapters（**实例**列表），
+  // 回归：下拉数据来自 /api/v1/bots/platforms（注册类型），
   // 0 个 bot 时必然为空 → 无法创建第一个 bot（死锁）。
   it('用 /adapters/types 填充下拉，0 实例时也有选项', async () => {
     const dom = new JSDOM(
@@ -157,7 +157,7 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
     const calls = [];
     w.fetch = async (path) => {
       calls.push(path);
-      if (path === '/api/v1/adapters/types') {
+      if (path === '/api/v1/bots/platforms') {
         return {
           ok: true,
           status: 200,
@@ -180,7 +180,7 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
 
     await w.ensureBotPlatformOptions();
 
-    expect(calls).toContain('/api/v1/adapters/types');
+    expect(calls).toContain('/api/v1/bots/platforms');
     const select = w.document.getElementById('bot-form-platform');
     expect(Array.from(select.options).map(o => o.value)).toEqual(['telegram', 'wechat']);
     // 过滤栏也同步（保留「所有平台」占位项）

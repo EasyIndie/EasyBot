@@ -3,7 +3,7 @@
 // 通过 JSDoc 标注（如 /** @type {AdapterItem} */）在 js/*.js 中获得补全。
 // 顶层 interface 无 import/export，故为全局可见。
 
-/** 适配器运行时状态（GET /api/v1/adapters 的 adapters[]） */
+/** 适配器运行时状态（GET /api/v1/adapters/{platform}/status） */
 interface AdapterItem {
   platform: string;
   display_name: string;

@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+### Changed
+
+- **管理后台合并 Adapters → Bots**（减少重复页面）：两个标签页职责高度重叠
+  （启停按钮、状态徽章、重试信息两处都有），现在只保留 **Bots 一页**：
+  - Bots 页包含配置管理（新建/编辑/删除/复制/批量导入/凭据/dataDir）+ 运行态
+    （状态徽章、重试次数、**下次重试倒计时**、最近错误、最近消息时间）；
+  - 删除 `Adapters` 标签页与 `templates/js/23-adapters.js`，倒计时逻辑迁到 Bots 行内。
+- **API 收敛（BREAKING）**：
+  - `GET /api/v1/adapters`（实例列表）**移除** —— 它与 `GET /api/v1/bots` 完全重复；
+    请改用 `GET /api/v1/bots`（分页字段 `bots/total/limit/offset` 语义不变）。
+  - `GET /api/v1/adapters/types` **迁移**为 `GET /api/v1/bots/platforms`
+    （响应结构不变，仅路径/类型名变化）。
+  - 保留 `POST /api/v1/adapters/{platform}/start|stop` 与
+    `GET /api/v1/adapters/{platform}/status`：它们按 **transport 类型**控制，
+    不依赖 `bots.yaml`（e2e 测试与运维脚本在用），与 `/bots/{id}/...` 不是重复能力。
+  - 升级提示：外部脚本把 `/adapters` 列表换成 `/bots` 即可；`/adapters/types` 换成
+    `/bots/platforms`。
+
 ### Added
 
 - **Bots 表格新增「最近消息」列**：显示 `3 分钟前 / 2 小时前 / 3 天前`（悬停看绝对时间，

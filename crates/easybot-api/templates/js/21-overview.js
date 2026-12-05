@@ -76,8 +76,6 @@ setInterval(() => { if (apiKey && document.getElementById('tab-overview').classL
 setInterval(() => { if (document.getElementById('tab-overview').classList.contains('active')) tickUptime(); }, 1000);
 // 指标 10s 自动刷新（仅 Overview 激活时）
 setInterval(() => { if (apiKey && document.getElementById('tab-metrics').classList.contains('active')) loadMetrics(true); }, 10000);
-// 适配器卡片"下次重试"倒计时走秒（仅 Adapters 激活时）
-setInterval(() => { if (document.getElementById('tab-adapters').classList.contains('active')) tickAdapterCountdown(); }, 1000);
 
 // ─── Metrics (可视化 + 原始数据切换) ──────────
 let metricsRawText = '';

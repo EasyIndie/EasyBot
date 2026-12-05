@@ -120,20 +120,6 @@ function renderMessageRow(m) {
 
 // （状态徽章 / 文本格式化纯函数见 utils.js）
 
-// 每秒更新适配器卡片的"下次重试倒计时"（基于渲染时记录的 data-retry-until 时间戳）
-function tickAdapterCountdown() {
-  document.querySelectorAll('[data-adapter-countdown]').forEach(el => {
-    const until = Number(el.dataset.retryUntil || 0);
-    if (!until) return;
-    const remain = until - Date.now();
-    if (remain <= 0) {
-      el.textContent = '即将重试…';
-      return;
-    }
-    el.textContent = `下次 ${fmtDuration(remain)} 后重试`;
-  });
-}
-
 // （平台/会话类型/角色徽章 class、进度条 HTML 见 utils.js）
 
 // ─── Toast 通知 ──────────────────────────────

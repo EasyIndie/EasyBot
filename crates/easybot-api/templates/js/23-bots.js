@@ -20,13 +20,13 @@ function botPlatformLabel(platform) {
 }
 
 // 已注册的 transport 类型（下拉数据源）。
-// 必须用 /adapters/types（类型）而不是 /adapters（实例）：后者在「一个 bot 都还没建」
+// 必须用 /bots/platforms（注册类型）而不是 /bots（实例）：后者在「一个 bot 都还没建」
 // 时是空的，会导致「下拉无选项 → 建不了第一个 bot」的死锁。
 let botPlatformTypes = null;
 
 async function fetchBotPlatformTypes() {
   if (botPlatformTypes) return botPlatformTypes;
-  const data = await api('/api/v1/adapters/types');
+  const data = await api('/api/v1/bots/platforms');
   botPlatformTypes = (data.types || []).map(t => ({ platform: t.platform, displayName: t.display_name, instances: t.instances || 0 }));
   return botPlatformTypes;
 }
@@ -148,6 +148,11 @@ function renderBotsTable(bots) {
     const retry = b.retry_attempt > 0
       ? `<div style="font-size:11px;color:var(--warning)">重试 ${b.retry_attempt} 次</div>`
       : '';
+    // 下次重试倒计时（原先在已删除的 Adapters 卡片里）
+    const countdown = (typeof b.next_retry_in_ms === 'number' && b.next_retry_in_ms > 0)
+      ? `<div class="retry-countdown" data-retry-until="${Date.now() + b.next_retry_in_ms}"
+             style="font-size:11px;color:var(--warning)">下次 ${Math.ceil(b.next_retry_in_ms / 1000)}s 后重试</div>`
+      : '';
     const errorHtml = b.last_error
       ? `<div style="font-size:11px;color:var(--danger);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(b.last_error)}">${escapeHtml(b.last_error)}</div>`
       : '';
@@ -163,7 +168,7 @@ function renderBotsTable(bots) {
         <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">${escapeHtml(b.data_dir || '')}</div>
       </td>
       <td>${escapeHtml(botPlatformLabel(b.platform))}</td>
-      <td><span class="badge ${statusClass}" title="${escapeHtml(view.title)}">${escapeHtml(statusText)}</span>${retry}${errorHtml}</td>
+      <td><span class="badge ${statusClass}" title="${escapeHtml(view.title)}">${escapeHtml(statusText)}</span>${retry}${countdown}${errorHtml}</td>
       <td>
         <span class="muted-time" title="${b.last_message_at ? new Date(b.last_message_at).toLocaleString() : '从未收发消息'}">${escapeHtml(formatRelativeTime(b.last_message_at))}</span>
       </td>
@@ -274,6 +279,18 @@ async function applySuggestedBotId() {
   input.focus();
   input.select();
 }
+
+// Bots 页「下次重试」倒计时走秒（1s；仅 Bots 标签激活时）
+setInterval(() => {
+  const tab = document.getElementById('tab-bots');
+  if (!tab || !tab.classList.contains('active')) return;
+  document.querySelectorAll('[data-retry-until]').forEach(el => {
+    const until = Number(el.dataset.retryUntil || 0);
+    if (!until) return;
+    const remain = until - Date.now();
+    el.textContent = remain <= 0 ? '即将重试…' : `下次 ${Math.ceil(remain / 1000)}s 后重试`;
+  });
+}, 1000);
 
 // 打开新建/编辑弹窗；id 为空 = 新建
 async function openBotModal(id) {
@@ -413,7 +430,7 @@ async function renderBotHints(bots) {
   const hint = document.getElementById('bots-hint');
   if (!hint) return;
   try {
-    const typesData = await api('/api/v1/adapters/types');
+    const typesData = await api('/api/v1/bots/platforms');
     const registered = (typesData.types || []).map(t => t.platform);
     const configured = new Set(bots.map(b => b.platform));
     const missing = registered.filter(p => !configured.has(p));
