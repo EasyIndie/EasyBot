@@ -2,6 +2,14 @@
 
 ### Changed
 
+- **`POST /bots/{id}/start` 幂等**：已在运行/正在连接时返回 200/202 而不是
+  `500 Internal error: Adapter 'x' is already running` —— 前端按钮、运维脚本、
+  健康监测都会重复调用，此前看起来像服务端故障。
+- **`target` 首段写成平台名时给出可操作提示**：`send` 不再返回
+  `503 ADAPTER_NOT_CONNECTED`，而是 400 + 「'easybot-hello-adapter' 是平台名，
+  不是 bot id。该平台下的实例：hello。target 首段应为 bot id，例如
+  target="hello:<chatId>"」。单 bot 场景（bot_id == platform）掩盖了这个问题。
+
 - **Bots 页：微信实例不再误显示「待扫码登录」**：微信没有可填凭据（扫码登录，
   凭据在 `dataDir`），此前只要 `token_configured == false` 就标黄「待扫码登录」，
   与状态列的「运行中」自相矛盾。现在按连接状态区分：已连接 → **已扫码登录**，
@@ -111,6 +119,12 @@
 
 ### Added
 
+- **`scripts/test-hello-plugin.sh`**：hello 样例 13 项端到端冒烟（平台注册 →
+  建实例 → 连接 → 发送/落库 → 寻址提示 → 停用/启用 → 删除），不需要凭据。
+- **`docs/15`「装好之后怎么测」+ `docs/16`「事件契约」**：`message.inbound`
+  的必填字段、最小可用 payload、以及「样例为什么只发简化 payload」。
+- **`GET /api/v1/bots/platforms` 新增 `plugin` 字段**：标明平台由哪个插件提供。
+
 - **Bots 表格新增「最近消息」列**：显示 `3 分钟前 / 2 小时前 / 3 天前`（悬停看绝对时间，
   从未收发显示 `-`）。数据来自 `GET /api/v1/bots` 新增的 `last_message_at` 字段
   （`MessageStore::last_message_at_by_bot()` 一次 `GROUP BY` 聚合，SQLite/PostgreSQL 均有实现），
@@ -190,6 +204,11 @@
   - 离线 `install --file` 同样立即生效。
 
 ### Fixed
+
+- **插件发布的 `message.inbound` 不合法时静默丢弃**：宿主两个订阅方都按
+  `InboundMessage` 反序列化，payload 少字段就什么都不发生（会话与历史都不出现），
+  插件作者只能看到「消息没进来」。现在 IPC 层校验契约并在**每个插件首次**打一条
+  WARN，指明缺哪个字段、并指向 `docs/16`「事件契约」。
 
 - **管理后台 WebSocket 每 60 秒被误判断线**：服务端只发**文本**帧 `{"type":"ping"}`
   并等待客户端回文本 pong，而标签页进入后台时浏览器会节流 JS 定时器 → 回复超时 →

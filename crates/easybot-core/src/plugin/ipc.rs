@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -183,7 +183,7 @@ pub struct IpcPluginAdapter {
     event_bus: Option<Arc<EventBus>>,
     call_timeout: Duration,
     /// 子进程是否已退出（reader 任务在 EOF 时置位）。
-    child_exited: Arc<std::sync::atomic::AtomicBool>,
+    child_exited: Arc<AtomicBool>,
     /// 最近一次收到心跳的时间（epoch 毫秒；0 = 从未收到）。
     ///
     /// 旧版插件不发心跳，因此 0 必须按「宽容」处理（视为健康），
@@ -227,7 +227,7 @@ impl IpcPluginAdapter {
             next_id: AtomicU64::new(1),
             event_bus: None,
             call_timeout: DEFAULT_CALL_TIMEOUT,
-            child_exited: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            child_exited: Arc::new(AtomicBool::new(false)),
             last_heartbeat_ms: Arc::new(AtomicI64::new(0)),
             reported_health: Arc::new(AtomicU8::new(HEALTH_UNREPORTED)),
             extra_env: Vec::new(),
@@ -356,7 +356,7 @@ fn spawn_reader(
     pending: Arc<PendingMap>,
     event_bus: Option<Arc<EventBus>>,
     platform: String,
-    child_exited: Arc<std::sync::atomic::AtomicBool>,
+    child_exited: Arc<AtomicBool>,
     last_heartbeat_ms: Arc<AtomicI64>,
     reported_health: Arc<AtomicU8>,
 ) {
@@ -365,6 +365,8 @@ fn spawn_reader(
         // 事件回传速率窗口（每分钟重置）。超限事件直接丢弃并计数，
         // 避免无沙箱插件把宿主 EventBus / CPU 打满。
         let mut event_limiter = EventRateLimiter::new(MAX_EVENTS_PER_MINUTE);
+        // 契约错误只报一次（见下方 message.inbound 校验）
+        let invalid_inbound_reported = Arc::new(AtomicBool::new(false));
 
         loop {
             // 有界读取：`lines()` 不限制单行长度，插件写一行几百 MB 就能把宿主撑爆。
@@ -425,6 +427,31 @@ fn spawn_reader(
                                 .and_then(Value::as_str)
                                 .unwrap_or("");
                             let data = note.params.get("data").cloned().unwrap_or(Value::Null);
+
+                            // 契约校验：宿主对 message.inbound 的订阅方（会话桥 / 落库）
+                            // 都要求 payload 是完整的 InboundMessage，不匹配就**静默丢弃**。
+                            // 插件作者只会看到「消息没进来」，因此这里必须说清原因。
+                            let invalid_inbound = {
+                                event_type
+                                    == crate::types::event::event_types::MESSAGE_INBOUND
+                                    && serde_json::from_value::<
+                                        crate::types::message::InboundMessage,
+                                    >(data.clone())
+                                    .is_err()
+                            };
+                            if invalid_inbound
+                                && !invalid_inbound_reported.swap(true, Ordering::SeqCst)
+                            {
+                                tracing::warn!(
+                                    platform = %platform,
+                                    "plugin published `message.inbound` whose payload is not a \
+                                     valid InboundMessage; the host ignores it, so session and \
+                                     message history stay empty. See docs/16 plugin-guide.md \
+                                     「事件契约」for required fields and an example \
+                                     (reported once per plugin)"
+                                );
+                            }
+
                             bus.publish(GatewayEvent::new(event_type, platform.clone(), data));
                         }
                     }

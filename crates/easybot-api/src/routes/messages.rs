@@ -273,6 +273,16 @@ pub async fn send_message(
     )
     .await?;
 
+    // 首段写成平台名（而不是 bot id）时给出可操作的提示，
+    // 否则调用方只看到 "Adapter not connected"，看不出是寻址问题。
+    if let Some(hint) = state
+        .adapter_manager
+        .explain_unknown_target(&platform)
+        .await
+    {
+        return Err(api_error(GatewayError::InvalidRequest(hint)));
+    }
+
     // SECURITY: Validate message length
     if req.text.len() > MAX_MESSAGE_LENGTH {
         return Err(api_error(GatewayError::MessageTooLong {

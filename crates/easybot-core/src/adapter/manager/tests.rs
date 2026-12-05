@@ -1049,25 +1049,36 @@ async fn test_two_bots_same_platform_are_isolated() {
     assert!(manager.adapters.read().await.contains_key("mock-b"));
 }
 
+/// 重复 `start` 必须幂等：`POST /bots/{id}/start` 的契约是幂等，
+/// 前端按钮/运维脚本/健康监测都会重连调用；此前返回
+/// `Internal("already running")` → HTTP 500，看起来像服务端故障。
 #[tokio::test]
-async fn test_same_bot_id_cannot_start_twice() {
+async fn test_start_same_bot_id_is_idempotent() {
     let manager = new_manager().await;
     register_mock_adapter(&manager).await;
     let bots = BotsFile::new(vec![bot_config("mock-a", "test-mock", true)]);
     manager.set_bots(bots.clone()).await;
 
-    manager
+    let first = manager
         .start("mock-a", bots.bots[0].to_adapter_config())
         .await
         .unwrap();
+    assert!(first.ok);
     wait_connected(&manager, "mock-a").await;
 
-    let error = manager
+    let second = manager
         .start("mock-a", bots.bots[0].to_adapter_config())
         .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("already running"), "got {error}");
+        .expect("start must be idempotent (no error when already running)");
+    assert!(second.ok, "idempotent start still reports ok");
+    assert!(!second.pending, "already-running is not pending");
+    assert!(
+        manager
+            .get_status("mock-a")
+            .await
+            .is_some_and(|s| s.state == AdapterState::Connected),
+        "idempotent start must not tear down the existing connection"
+    );
 }
 
 // ── BotAdmin：热生效 CRUD + 回滚（RFC-0002 §4.10） ──────────────

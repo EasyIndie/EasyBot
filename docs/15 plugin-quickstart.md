@@ -11,6 +11,57 @@
 > `PlatformAdapter` trait。对使用者而言，一个插件提供的是一个新的「**平台**」，装好后
 > 就能在管理后台「Bots」页把它当成平台来创建 bot 实例。
 
+## 装好之后怎么测（以 hello 样例为例）
+
+官方入门样例 `easybot-hello-adapter` 是**echo 适配器**：不需要任何凭据，加载即
+`Connected`，`send()` 打印一行插件日志、返回合成 `message_id`
+（`<platform>-<chatId>`），并额外发布一个**演示用**的 `message.inbound` 事件。
+
+一键冒烟（13 项断言，覆盖加载 → 建实例 → 连接 → 发送 → 落库 → 地址提示 → 启停 → 删除）：
+
+```bash
+bash scripts/testenv.sh start        # 或对生产实例执行
+bash scripts/test-hello-plugin.sh    # EASYBOT_URL / EASYBOT_ADMIN_PASSWORD 可覆盖
+```
+
+手工三步（对照理解每一步在验什么）：
+
+```bash
+KEY=$(curl -sS -X POST http://127.0.0.1:18080/admin/login \
+  -H 'Content-Type: application/json' -d '{"password":"test-pass"}' \
+  | sed -n 's/.*"key":"\([^"]*\)".*/\1/p')
+
+# 1) 平台已注册（插件加载成功；plugin 字段说明来源插件）
+curl -sS http://127.0.0.1:18080/api/v1/bots/platforms -H "Authorization: Bearer $KEY"
+
+# 2) 建实例（无需凭据；bot id 是路由身份）
+curl -sS -X POST http://127.0.0.1:18080/api/v1/bots -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"hello","platform":"easybot-hello-adapter","enabled":true}'
+
+# 3) 发消息：target 首段是 **bot id**（不是平台名）
+curl -sS -X POST http://127.0.0.1:18080/api/v1/messages/send -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"target":"hello:any-chat","text":"ping"}'
+# → {"id":"easybot-hello-adapter-any-chat", ...}；宿主日志出现
+#   [easybot-hello-adapter] send chat_id=any-chat text=ping
+```
+
+**可验证 / 不可验证的边界**：
+
+| 维度 | hello 样例 | 说明 |
+|---|---|---|
+| 加载、握手、能力声明 | ✅ | `handshake` 返回 `capabilities: ["Text","Interactive"]` |
+| 生命周期（连接/停用/重连） | ✅ | Bots 页状态徽章或 `GET /bots` |
+| 出站发送 | ✅ | 合成 `message_id` + 插件 stderr 日志 |
+| 落库（出站历史） | ✅ | `GET /messages` 能看到这条 Assistant 消息 |
+| 入站（会话 + 消息历史） | ❌ 仅演示 | 事件 payload 是简化版 `{chat_id,text}`，不满足 `InboundMessage` 契约 → 宿主忽略（首条打一次 WARN）。按 [`docs/16`「事件契约」](16%20plugin-guide.md#事件契约messageinbound-的-payload) 发完整结构即可落库 |
+
+> 想快速验证入站链路而不写插件：把样例的 `send()` 改成 `serde_json::to_value(&inbound)`
+> 再 `publish`，或用 `easybot-plugin-sdk` 的 `PluginTestHost` 在单测里断言（样例仓库
+> `cargo test` 就是这么做的，完全离线）。
+
+
 ## 什么是插件
 
 EasyBot 通过**进程外插件**加载第三方 IM 适配器：插件编译成**独立可执行文件**，宿主把它作为子进程启动，双方用 stdin/stdout JSON 协议通信。插件作者只需依赖 `easybot-plugin-sdk` crate、实现 `PlatformAdapter` trait、在 `src/main.rs` 调用一次 `run_plugin!`，即可为 EasyBot 添加新的 IM 平台支持——不改主仓、不 fork。

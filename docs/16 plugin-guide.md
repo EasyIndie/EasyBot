@@ -244,18 +244,84 @@ fn set_event_bus(&mut self, bus: Arc<EventBus>) {
     self.event_bus = Some(bus);
 }
 
-// 收到平台消息时：
+// 收到平台消息时：**payload 必须是完整的 InboundMessage**
 if let Some(bus) = &self.event_bus {
+    let inbound = InboundMessage {
+        id: platform_msg.id,
+        platform: self.platform_name().into(),
+        bot_id: Some(self.bot_id.clone()),   // 多实例时必填，见下节「事件契约」
+        msg_type: MessageType::Text,
+        text: Some(platform_msg.text),
+        media: None,
+        sender: MessageSender { id: user.id, name: Some(user.name), ..Default::default() },
+        recipient: None,
+        chat_id: platform_msg.chat_id,
+        chat_name: None,
+        chat_type: ChatType::Private,
+        guild_id: None,
+        thread_id: None,
+        root_id: None,
+        timestamp: chrono::Utc::now().timestamp_millis(),
+        command: None,
+        callback: None,
+        reply_to: None,
+        mentions: None,
+        mentioned: None,
+        metadata: None,
+    };
     bus.publish(GatewayEvent::new(
         event_types::MESSAGE_INBOUND,
         self.platform_name(),
-        serde_json::json!({
-            "chat_id": platform_msg.chat_id,
-            "text": platform_msg.text,
-        }),
+        serde_json::to_value(&inbound).expect("InboundMessage is serializable"),
     ));
 }
 ```
+
+### 事件契约（`message.inbound` 的 payload）
+
+宿主有两个订阅方（会话桥 + 消息落库）都按 **`InboundMessage` 结构**反序列化；
+payload **少了任何必填字段，事件会被静默忽略**（会话与消息历史都不会出现），
+宿主只在**首次**发现时打一条 WARN：
+
+```text
+WARN easybot_core::plugin::ipc: plugin published `message.inbound` with a payload
+that is not a valid InboundMessage; the host will ignore it ... error=missing field `id`
+```
+
+必填字段：`id`、`platform`、`msg_type`、`sender`（至少 `id`）、`chat_id`、`chat_type`、`timestamp`。
+可选但**多实例务必填** `bot_id`（路由身份，缺省回退 `platform`）。
+
+最小可用 payload：
+
+```json
+{
+  "id": "msg-1",
+  "platform": "easybot-hello-adapter",
+  "bot_id": "hello",
+  "msg_type": "Text",
+  "text": "ping",
+  "media": null,
+  "sender": { "id": "u-1", "name": "tester", "is_bot": false },
+  "recipient": null,
+  "chat_id": "chat-1",
+  "chat_name": null,
+  "chat_type": "Private",
+  "guild_id": null,
+  "thread_id": null,
+  "root_id": null,
+  "timestamp": 1730000000000,
+  "command": null,
+  "callback": null,
+  "reply_to": null,
+  "mentions": null,
+  "mentioned": null,
+  "metadata": null
+}
+```
+
+> 教程样例 `easybot-hello-adapter` v0.2.0 只发 `{chat_id, text}`（为了让 `cargo test`
+> 断言简短），因此它的回显**不会**出现在会话/消息历史里 —— 本机验证时看到上面那条
+> WARN 属预期；按上面结构发就能落库。
 
 **两种收消息模式**：
 

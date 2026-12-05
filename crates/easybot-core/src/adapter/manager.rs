@@ -10,7 +10,7 @@ use std::time::Instant;
 use tokio::sync::RwLock;
 use tokio::sync::broadcast;
 use tokio::time::Duration;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::adapter::registry::AdapterRegistry;
 use crate::bus::EventBus;
@@ -150,6 +150,47 @@ impl AdapterManager {
         }
         if self.registry.has_platform(bot_id).await {
             return Some(bot_id.to_string());
+        }
+        None
+    }
+
+    /// 当 `key` 既不是运行中的实例、也不是已配置实例时，解释原因。
+    ///
+    /// 典型误用：`target` 首段写成**平台名**（如 `easybot-hello-adapter:chat`），
+    /// 而路由身份是 **bot id**（如 `hello:chat`）。单 bot 场景二者相同，问题被掩盖；
+    /// 一旦 bot id ≠ platform，调用方只会收到 "Adapter not connected"，
+    /// 完全看不出是「用错了首段」。返回值是要透给调用方的提示文案。
+    pub async fn explain_unknown_target(&self, key: &str) -> Option<String> {
+        if self.adapters.read().await.contains_key(key) {
+            return None;
+        }
+        let bots = self.bots.read().await;
+        if bots.get(key).is_some() {
+            // 实例存在但没在跑 → 让调用方照常收到「未连接」错误
+            return None;
+        }
+        let siblings: Vec<String> = bots
+            .bots
+            .iter()
+            .filter(|bot| bot.platform == key)
+            .map(|bot| bot.id.clone())
+            .collect();
+        if let Some(first) = siblings.first() {
+            return Some(format!(
+                "'{}' 是平台名，不是 bot id。该平台下的实例：{}。\
+                 target 首段应为 bot id，例如 target=\"{}:<chatId>\"",
+                key,
+                siblings.join(", "),
+                first
+            ));
+        }
+        drop(bots);
+        if self.registry.has_platform(key).await {
+            return Some(format!(
+                "平台 '{}' 还没有 bot 实例。请先在 Bots 页创建（POST /api/v1/bots），\
+                 或把 target 首段改成已有实例的 bot id",
+                key
+            ));
         }
         None
     }
@@ -294,18 +335,30 @@ impl AdapterManager {
             });
         }
 
-        // 检查是否已在运行或连接中
+        // 幂等：已在运行 / 正在连接时**不算失败**。
+        //
+        // `POST /bots/{id}/start` 的契约是幂等（前端「启动」按钮、运维脚本、健康监测
+        // 重连都会重复调用），此前返回 `Internal("already running")` → HTTP 500，
+        // 看起来像服务端故障。
         if self.adapters.read().await.contains_key(&bot_key) {
-            return Err(GatewayError::Internal(format!(
-                "Adapter '{}' is already running",
-                bot_key
-            )));
+            debug!("Adapter '{}' already running; start is a no-op", bot_key);
+            return Ok(StartAdapterResult {
+                ok: true,
+                pending: false,
+                platform: platform_name.clone(),
+                error: None,
+                bot_info: None,
+            });
         }
         if self.pending_connections.read().await.contains(&bot_key) {
-            return Err(GatewayError::Internal(format!(
-                "Adapter '{}' is already connecting",
-                bot_key
-            )));
+            debug!("Adapter '{}' already connecting; start is a no-op", bot_key);
+            return Ok(StartAdapterResult {
+                ok: true,
+                pending: true,
+                platform: platform_name.clone(),
+                error: None,
+                bot_info: None,
+            });
         }
 
         // 恢复上次停止/重连前持久化的游标状态（如 Telegram offset），
