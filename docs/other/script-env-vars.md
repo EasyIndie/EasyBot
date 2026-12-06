@@ -26,6 +26,7 @@
 | `EASYBOT_TEST_HOME` | 测试实例目录（默认 `~/.easybot-test`） |
 | `EASYBOT_TEST_PASSWORD` | 测试实例的管理密码（默认 `test-pass`） |
 | `EASYBOT_TEST_SECRETS` | 测试凭据目录（默认 `~/.easybot-test/secrets`） |
+| `EASYBOT_TEST_HOST` | `init` 时写入的监听地址（默认 `127.0.0.1`）。**改监听地址请用 `testenv.sh host <addr>`**（不动 bots.yaml），见 test-env-sop §7 |
 | `EASYBOT_BIN` | 被测二进制路径（默认 `target/debug/easybot`） |
 | `EASYBOT_ALLOW_PLAINTEXT` | 测试实例允许明文监听（仅回环） |
 | `EASYBOT_PREFLIGHT_SKIP_WEB` | 跳过发版预检里的管理后台验收 |
@@ -40,6 +41,7 @@
 | `EASYBOT_DEV_HOME` | 开发实例的数据目录（默认 `~/.cache/easybot-dev-ui`） |
 | `EASYBOT_DEV_PORT` / `EASYBOT_DEV_STRICT_PORT` | 开发端口 / 端口被占用时是否直接报错 |
 | `EASYBOT_DEV_PASSWORD` | 开发实例的管理密码 |
+| `EASYBOT_DEV_HOST` | 开发实例监听地址（默认 `127.0.0.1`；`0.0.0.0` = 局域网可访问） |
 | `EASYBOT_TARGET_BUDGET_GIB` | `scripts/dev-disk.sh` 的 target 目录预算（默认 40 GiB） |
 
 ## 发布流水线

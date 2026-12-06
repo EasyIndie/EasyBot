@@ -137,4 +137,74 @@ OpenAPI / 写操作流程），条件是本机存在 `~/.easybot-test/{gateway.y
 
 | 日期 | 变更 |
 |---|---|
+| v0.0.50 开发期 | 新增 §7 局域网访问：`EASYBOT_TEST_HOST` / `EASYBOT_DEV_HOST`（默认仍 127.0.0.1）+ `scripts/lan-expose.sh`（WSL2 NAT 转发/防火墙，自动识别 mirrored 模式） |
 | v0.0.49 开发期 | 首次落地：`testenv.sh`（secrets/init/check/start/stop/status/verify/clean）+ 占用检测 + 泄漏审计；并修复「Telegram 错误日志带 bot token」的泄漏 |
+
+## 7. 局域网访问本机测试实例
+
+默认监听 `127.0.0.1`（只有本机能打开）。想在手机/另一台电脑上看管理后台，把监听改成
+`0.0.0.0`：
+
+```bash
+# 测试实例（~/.easybot-test）——只改监听地址，**不动 bots.yaml**
+bash scripts/testenv.sh host 0.0.0.0     # 已在运行会自动重启，并打印可用地址
+bash scripts/testenv.sh host 127.0.0.1   # 切回仅本机
+
+# 管理后台开发服务器（热模板，make ui）
+EASYBOT_DEV_HOST=0.0.0.0 make ui
+```
+
+启动后脚本会打印：
+
+```
+ 本机      : http://127.0.0.1:18080/admin
+ 局域网    : http://192.168.0.33:18080/admin
+```
+
+> **不要**为了改监听地址跑 `init --force`：它会用 `secrets/*.token` **全量重建**
+> `bots.yaml` —— 手填的 `extra.app_id`（飞书/QQ 必需）、插件 bot、手工调过的
+> `enabled` 都会丢（v0.0.50 开发期踩过）。`host` 子命令只改 `server.host` 一行。
+>
+> 确实需要重建时：`init --force` 现在会先把现有 `bots.yaml` 备份成
+> `bots.yaml.bak-<时间戳>`，但仍需人工比对补回手填字段。
+
+### 7.1 Windows + WSL2（本项目默认开发环境）
+
+WSL2 有两种网络模式，差别决定「绑 0.0.0.0 够不够」：
+
+| 模式 | 现象 | 局域网访问 |
+|---|---|---|
+| **NAT**（默认） | WSL 有独立虚拟网卡（`172.x`），`hostname -I` 只有内网段 | Windows 主机可用 `127.0.0.1`；**其它设备不行** → 需 Windows 侧端口转发 |
+| **mirrored**（`networkingMode=mirrored`） | WSL 直接持有主机的 LAN IP（如 `192.168.0.33`） | 绑 `0.0.0.0` 即可，**不需要**转发 |
+
+先看当前是哪一种、以及该怎么做：
+
+```bash
+bash scripts/lan-expose.sh status
+```
+
+NAT 模式下加转发（会弹 UAC，自动先删后加，因为 WSL 重启后 IP 会变）：
+
+```bash
+bash scripts/lan-expose.sh add 18080
+# 等价于在管理员 PowerShell 里执行：
+#   netsh interface portproxy add v4tov4 listenport=18080 listenaddress=0.0.0.0 #     connectport=18080 connectaddress=<WSL IP>
+#   New-NetFirewallRule -DisplayName "EasyBot dev 18080" -Direction Inbound #     -Action Allow -Protocol TCP -LocalPort 18080
+```
+
+撤销：`bash scripts/lan-expose.sh remove 18080`。只想看要执行的命令：
+`bash scripts/lan-expose.sh print 18080`。
+
+> **WSL 重启后** NAT 模式的 IP 会变，`lan-expose.sh add` 需要重跑一次（脚本幂等）。
+> mirrored 模式没有这个问题。
+
+### 7.2 安全边界（别忽略）
+
+管理后台走的是 **HTTP 明文**：
+
+- 同网段的任何人都能抓到登录口令与 API Key —— 只用在家里的 LAN / 隔离测试网段；
+- 对外开放前把默认口令换掉：`EASYBOT_TEST_PASSWORD='<强口令>'`（`init --force` 会写进
+  `gateway.yaml` 的 `adminPassword`，测试实例本身允许短口令，生产门禁要求 ≥12 位）；
+- 用完 `bash scripts/testenv.sh stop`；`lan-expose.sh remove <port>` 撤销转发；
+- 需要长期对外提供访问时，应该走 **TLS 反向代理**（见 `docs/01` §6.7），而不是把
+  测试实例直接暴露出去。

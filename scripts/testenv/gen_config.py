@@ -34,6 +34,11 @@ def main():
     ap.add_argument("--password", default="test-pass")
     ap.add_argument("--occupied", default="", help="逗号分隔：这些 bot 写成 enabled:false")
     ap.add_argument("--port", type=int, default=0)
+    ap.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="监听地址：127.0.0.1（默认，仅本机）或 0.0.0.0（局域网可达）",
+    )
     args = ap.parse_args()
 
     home = pathlib.Path(args.home).expanduser()
@@ -45,7 +50,7 @@ def main():
     occupied = {x.strip() for x in args.occupied.split(",") if x.strip()}
 
     gateway = f"""server:
-  host: "127.0.0.1"
+  host: "{args.host}"
   port: {port}
   adminPassword: "{args.password}"
 logging:
@@ -97,7 +102,13 @@ api:
 
     print(
         json.dumps(
-            {"home": str(home), "port": port, "password": args.password, "bots": summary},
+            {
+                "home": str(home),
+                "port": port,
+                "host": args.host,
+                "password": args.password,
+                "bots": summary,
+            },
             indent=2,
         )
     )

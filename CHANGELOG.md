@@ -27,6 +27,19 @@
 
 ### Changed
 
+- **测试/开发实例支持局域网访问（默认仍只监听本机）**：
+  - `bash scripts/testenv.sh host 0.0.0.0` —— **只改 `server.host`**，不动 `bots.yaml`
+    （已在运行会自动重启并打印所有可用地址）；`testenv.sh host 127.0.0.1` 切回；
+  - `EASYBOT_DEV_HOST=0.0.0.0 make ui` 让热模板开发页也能被局域网设备打开；
+  - 启动时会列出「本机 / 局域网」地址（自动排除 docker 网桥、VPN 基准段等不可达地址），
+    非回环监听时打印安全提示（HTTP 明文 + 默认口令），并提示怎么切回；
+  - 新增 `scripts/lan-expose.sh`：WSL2 **NAT** 模式需要 Windows 侧
+    `netsh portproxy` + 防火墙放行，脚本自动识别 **mirrored** 模式（此时不需要转发），
+    支持 `add` / `remove` / `print` / `status`（提权走 UAC 弹窗）；
+  - 修：`testenv.sh init --force` 会用 `secrets/` 全量重建 `bots.yaml`，手填的
+    `extra.app_id`、插件 bot、手工 `enabled` 会丢。现在**先备份**成
+    `bots.yaml.bak-<时间戳>`，文档也改为推荐 `host` 子命令（v0.0.50 开发期踩过）。
+
 - **首页「API 文档」入口不再白屏**：卡片以前硬链接 `/swagger`，而自 #240 起该 UI 默认
   不挂载（`api.openapiPublic: false`）→ 点进去是 404 空响应，浏览器里就是白页。
   现在：未开启时卡片指向 `/docs`（永远可用）并写明开启方法；`/swagger` 未挂载时
