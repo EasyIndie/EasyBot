@@ -27,6 +27,27 @@
 
 ### Changed
 
+- **修 macOS Chrome「打开管理后台后中文输入法失效」**：
+  - 根因：macOS 的 **Secure Event Input（SEI）** 被持有会**系统级禁用所有第三方输入法**；
+    Chrome 在密码框获焦时启用 SEI，元素被 `display:none` 隐藏而未触发 `blur` 时可能长期不释放
+    —— 现象正是「打开本页面后输入法不能用，关掉标签页立刻恢复」。
+    （与 EasyIndie/EasyInputMethod 的 HANDOFF 记录同一现象：
+    `ioreg` 里 `kCGSSessionSecureInputPID` 指向 Google Chrome。）
+  - 处理：新增 `releaseSecureEventInput()`（只对 `type=password` 生效，不打断普通输入），
+    在**登录成功 / 登出 / 关闭改密码弹窗 / 关闭 bot 弹窗 / 页面切后台 / 窗口失焦**时显式 `blur()`；
+    登录框**不 autofocus**；登录成功后清空密码值。守卫测试 `templates/tests/ime.test.js`（5 项）。
+
+- **管理会话跨标签页（不必重复输密码）**：`POST /admin/login` 成功后额外种一个
+  `HttpOnly; SameSite=Strict; Path=/` 的 Cookie（值即该 1 小时短期会话 key）；新增
+  `GET /admin/session` 用它换回 Bearer key（无效则 401 并清 Cookie）；登出时一并清除。
+  于是从文档页点「管理后台」、或在另一个标签页打开后台，会直接进入仪表盘。
+  Cookie 只被这一个端点消费，所有 API 仍然只认 `Authorization: Bearer`（无 CSRF 面）。
+
+- **文档页导航去重**：`/` 现在就是管理后台，原来的「返回主页」与「管理后台」指向同一处，
+  已合并为单个「管理后台」入口；文档页搜索框也补上内嵌放大镜（与后台一致）。
+
+- **API 文档页铺满内容区**：去掉写死的 `max-width: 1080px`（宽屏下右侧曾留大片空白）。
+
 - **图标清晰度：logo / 导航图标 / favicon 都按 2× 以上分辨率重新导出**：
   - 根因：`templates/logo.png` 只有 64×64，却被登录页显示成 96px（放大必糊）；
     导航区图标 20×20 也偏小；favicon 32×32 在高分屏上同样发虚。

@@ -61,6 +61,92 @@ pub async fn dev_revision() -> axum::response::Response {
         .into_response()
 }
 
+/// 管理会话 Cookie 名（HttpOnly，仅供 `/admin/session` 换回 Bearer key）。
+const ADMIN_SESSION_COOKIE: &str = "easybot_admin_session";
+/// 管理会话有效期（与 `create_ephemeral_key` 的 1 小时 TTL 对齐）。
+const ADMIN_SESSION_TTL_SECS: i64 = 60 * 60;
+
+/// 判断外部是否走 HTTPS（反代场景看 `X-Forwarded-Proto`），用于决定 `Secure` 属性。
+fn is_https(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.eq_ignore_ascii_case("https"))
+        .unwrap_or(false)
+}
+
+/// 构造管理会话 Cookie；`max_age = None` 表示立即过期（登出/失效时用于清除）。
+fn admin_session_cookie(value: &str, max_age: Option<i64>, secure: bool) -> String {
+    let mut cookie = format!("{ADMIN_SESSION_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict");
+    match max_age {
+        Some(seconds) => cookie.push_str(&format!("; Max-Age={seconds}")),
+        None => cookie.push_str("; Max-Age=0"),
+    }
+    if secure {
+        cookie.push_str("; Secure");
+    }
+    cookie
+}
+
+/// 从请求头里取出管理会话 Cookie 的值。
+fn admin_session_cookie_value(headers: &axum::http::HeaderMap) -> Option<String> {
+    let header = headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
+    header.split(';').find_map(|part| {
+        let part = part.trim();
+        part.strip_prefix(&format!("{ADMIN_SESSION_COOKIE}="))
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+/// GET /admin/session — 用 HttpOnly Cookie 换回当前管理会话的 Bearer key。
+///
+/// 为什么需要它：管理会话只存在标签页内存里（不落 localStorage），于是「已登录的
+/// 用户在文档页点『管理后台』」会落到登录框。这里用同浏览器共享的 HttpOnly Cookie
+/// 恢复会话；Cookie 只被这一个端点消费，API 仍然只认 `Authorization: Bearer`。
+pub async fn admin_session(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
+    let secure = is_https(&headers);
+    let Some(key) = admin_session_cookie_value(&headers) else {
+        return (
+            axum::http::StatusCode::UNAUTHORIZED,
+            [(axum::http::header::CACHE_CONTROL, String::from("no-store"))],
+            Json(serde_json::json!({"error": "NO_SESSION", "message": "未登录"})),
+        )
+            .into_response();
+    };
+    match state.auth_manager.authenticate(&key).await {
+        Ok(_) => (
+            [
+                (axum::http::header::CACHE_CONTROL, String::from("no-store")),
+                // 顺手滚动续期：活跃用户不会因为 1 小时硬过期而在切标签页时掉线
+                (
+                    axum::http::header::SET_COOKIE,
+                    admin_session_cookie(&key, Some(ADMIN_SESSION_TTL_SECS), secure),
+                ),
+            ],
+            Json(serde_json::json!({"key": key})),
+        )
+            .into_response(),
+        Err(_) => (
+            axum::http::StatusCode::UNAUTHORIZED,
+            [
+                (axum::http::header::CACHE_CONTROL, String::from("no-store")),
+                (
+                    axum::http::header::SET_COOKIE,
+                    admin_session_cookie("", None, secure),
+                ),
+            ],
+            Json(serde_json::json!({"error": "SESSION_EXPIRED", "message": "会话已过期"})),
+        )
+            .into_response(),
+    }
+}
+
 /// 登录请求体
 #[derive(Deserialize, ToSchema)]
 pub struct LoginRequest {
@@ -94,8 +180,9 @@ pub struct LoginResponse {
 )]
 pub async fn admin_login(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<LoginRequest>,
-) -> Result<Json<LoginResponse>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     if body.password.is_empty() || body.password.len() > 1_024 {
         return Err(ApiError(GatewayError::InvalidRequest(
             "password must be 1-1024 bytes".into(),
@@ -163,7 +250,15 @@ pub async fn admin_login(
             "failed to audit admin session issuance: {error}"
         ))));
     }
-    Ok(Json(LoginResponse { key }))
+    use axum::response::IntoResponse;
+    // 会话跨标签页：把短期 key 放进 HttpOnly Cookie，供 `/admin/session` 换回。
+    // 只被那一个端点消费；API 依旧只认 Bearer，不存在「Cookie 当凭据」的 CSRF 面。
+    let cookie = admin_session_cookie(&key, Some(ADMIN_SESSION_TTL_SECS), is_https(&headers));
+    Ok((
+        [(axum::http::header::SET_COOKIE, cookie)],
+        Json(LoginResponse { key }),
+    )
+        .into_response())
 }
 
 /// POST /api/v1/admin/logout — revoke the current memory-only management Session.
@@ -178,8 +273,10 @@ pub async fn admin_login(
 )]
 pub async fn admin_logout(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Extension(actor): Extension<easybot_core::auth::AuthInfo>,
-) -> Result<Json<RevokeResponse>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
     state
         .auth_manager
         .record_audit(
@@ -195,10 +292,18 @@ pub async fn admin_logout(
             "current credential is not an ephemeral management session".into(),
         )));
     }
-    Ok(Json(RevokeResponse {
-        success: true,
-        message: "管理 Session 已注销".into(),
-    }))
+    // 一并清掉 Cookie：登出后所有标签页都应回到登录页
+    Ok((
+        [(
+            axum::http::header::SET_COOKIE,
+            admin_session_cookie("", None, is_https(&headers)),
+        )],
+        Json(RevokeResponse {
+            success: true,
+            message: "管理 Session 已注销".into(),
+        }),
+    )
+        .into_response())
 }
 
 /// 修改管理后台密码请求

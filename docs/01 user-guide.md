@@ -994,6 +994,30 @@ location = /swagger      { return 404; }   # 说明页也一并挡掉（对外�
 `/docs` 是公开的项目文档中心，入口在管理后台 header 与登录框下方。
 登录本身需要密码（严格限流 5 次/分钟），管理会话只存内存、1 小时过期。
 
+### 6.7.1 排障：macOS 上打开管理后台后中文输入法失效
+
+**现象**：macOS + Chrome 打开 EasyBot 页面后，系统里的第三方输入法（搜狗 / 微信输入法 / RIME 等）
+在**所有应用**里都用不了；关掉该标签页立即恢复。
+
+**原因**：macOS 的 **Secure Event Input（SEI）** 一旦被某个进程持有，会**系统级禁用第三方输入法**。
+Chrome 在**密码输入框获得焦点**时启用 SEI；如果随后该输入框被隐藏（`display:none` 的登录浮层 /
+弹窗）却没有触发 `blur`，Chrome 可能长期不释放。验证方式：
+
+```bash
+ioreg -l -w 0 | grep kCGSSessionSecureInputPID   # 看 PID 属于谁
+ps -p <PID> -o comm=                            # 通常是 Google Chrome
+```
+
+**EasyBot 的处理**（`templates/js/10-core.js`）：
+
+- 登录框**不 autofocus**（进场不持有 SEI）；
+- `releaseSecureEventInput()` 在**登录成功 / 登出 / 关闭改密码弹窗 / 关闭 bot 弹窗 /
+  页面切到后台 / 窗口失焦**时显式 `blur()` 密码框，并清空登录密码值；
+- 只对 `type=password` 生效，不会打断用户正在编辑的普通输入框。
+
+**如果仍然复现**：先确认 Chrome 已是最新（历史上多处 SEI 释放缺陷），再按上面的 `ioreg`
+定位持有者；有些场景是**别的标签页**（其它站点的密码框）持有 SEI，与 EasyBot 无关。
+
 ### 6.8 内容安全策略（CSP）
 
 所有响应都带 nonce 模式的 CSP：

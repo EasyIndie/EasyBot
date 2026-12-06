@@ -702,7 +702,8 @@ tr:hover td.col-actions { background: #1c1e2e; }
    版式：单列（最大 1080px 居中）、按 tag 分节、每个接口一张卡片，
    头部是「方法色块 + 路径 + 摘要 + 折叠箭头」，展开后是
    Parameters / Request body（Example Value ⇄ Schema）/ Responses / cURL。 */
-.swagger-page { max-width: 1080px; }
+/* 铺满内容区：之前写死 1080px，宽屏时右侧留一大片空白 */
+.swagger-page { width: 100%; max-width: none; }
 
 .swagger-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
 .swagger-filter {

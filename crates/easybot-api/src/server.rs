@@ -823,10 +823,15 @@ pub fn create_router(state: AppState) -> Router {
             crate::middleware::rate_limit::rate_limit_middleware,
         ));
 
+    // `/admin/session`：用 HttpOnly Cookie 换回管理会话的 Bearer key。
+    // 与 `/admin/login` 同层（页面级，不走 API 鉴权中间件）——它本身就是认证入口。
+    let admin_session = Router::new().route("/admin/session", get(routes::admin::admin_session));
+
     let admin = Router::new()
         .route("/admin", get(routes::admin::admin_page))
         .route("/admin/_dev/revision", get(routes::admin::dev_revision))
-        .merge(admin_login);
+        .merge(admin_login)
+        .merge(admin_session);
 
     // ── TraceLayer with sensitive header redaction ──
     // SECURITY: Authorization header values are not logged

@@ -532,6 +532,9 @@ async function openBotModal(id, presetPlatform) {
 function closeBotModal() {
   const modal = document.getElementById('bot-modal');
   if (!modal) return;
+  // Token 字段是 type=password：关闭前显式 blur，避免 macOS Chrome
+  // 继续持有 Secure Event Input（会让系统里的第三方输入法全部失效）
+  releaseSecureEventInput();
   modal.style.display = 'none';
   delete modal.dataset.botId;
   document.body.style.overflow = '';

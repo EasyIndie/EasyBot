@@ -31,6 +31,34 @@ function resetLoginForm() {
   }
 }
 
+/**
+ * 显式释放密码框焦点（macOS Chrome 的 Secure Event Input 问题）。
+ *
+ * 背景：macOS 上只要持有 Secure Event Input，**所有第三方输入法会系统级失效**。
+ * Chrome 在密码框获得焦点时启用 SEI；若元素随后被隐藏（`display:none` 的浮层/
+ * 弹窗）而没有触发 blur，Chrome 可能长期持有 SEI —— 表现就是「打开本页面后中文
+ * 输入法不能用，关掉标签页才恢复」（EasyInputMethod 的 HANDOFF 记录过同样的现象，
+ * ioreg 里能看到 `kCGSSessionSecureInputPID` 指向 Google Chrome）。
+ *
+ * 因此：所有「不再需要密码输入」的时机都调用本函数，而不是依赖隐式 blur。
+ */
+function releaseSecureEventInput() {
+  const active = document.activeElement;
+  if (!active) return;
+  const tag = active.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    // 只对密码/敏感输入处理：普通输入框失焦会打断用户正在输入的内容
+    if (tag === 'INPUT' && active.type !== 'password') return;
+    active.blur();
+  }
+}
+
+// 切到后台 / 窗口失焦时也释放：后台标签页留着密码框焦点是最容易踩的坑
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseSecureEventInput();
+});
+window.addEventListener('blur', releaseSecureEventInput);
+
 // ─── API 请求包装 ──────────────────────────────
 function showLogin() {
   // 已显示登录框时不再重复重置（防止轮询 401 打断输入）
@@ -190,6 +218,9 @@ function showDetailModal(title, data) {
   document.body.style.overflow = 'hidden';
 }
 function closeModal() {
+  // 通用弹窗里可能有 type=password 的输入（如 bot token）；
+  // 关闭前显式 blur，避免 macOS Chrome 继续持有 Secure Event Input
+  releaseSecureEventInput();
   document.getElementById('detail-modal').style.display = 'none';
   document.body.style.overflow = '';
 }

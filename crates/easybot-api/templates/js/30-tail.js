@@ -186,22 +186,55 @@ function handleGatewayEvent(msg) {
 
 
 // ─── 登录 ──────────────────────────────────────
+/**
+ * 用 HttpOnly Cookie 里已有的管理会话恢复登录态。
+ *
+ * 为什么需要：管理会话只存**当前标签页内存**（刻意不落 localStorage），因此从文档页
+ * 点「管理后台」打开新标签页时会落到登录框。`/admin/session` 用同浏览器共享的
+ * HttpOnly Cookie 换回同一把 key —— 已登录的用户不必再输密码。
+ */
+async function restoreSessionFromCookie() {
+  if (apiKey) return true;
+  try {
+    const res = await fetch('/admin/session', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (!data || !data.key) return false;
+    setKey(data.key);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function enterAdmin() {
+  // 先释放密码框焦点（macOS Chrome 的 Secure Event Input 会禁用所有第三方输入法），
+  // 再隐藏浮层；同时清空输入，避免密码在 DOM 里滞留。
+  releaseSecureEventInput();
+  const passwordInput = document.getElementById('login-password');
+  if (passwordInput) passwordInput.value = '';
+  document.getElementById('login-overlay').style.display = 'none';
+  document.getElementById('logout-btn').style.display = 'block';
+  const passwordBtn = document.getElementById('admin-password-btn');
+  if (passwordBtn) passwordBtn.style.display = 'inline-flex';
+  restoreTab();
+  connectWebSocket();
+}
+
 function initAuth() {
   if (apiKey) {
-    // 验证已有 key
-    api('/api/v1/bots?limit=1').then(() => {
-      document.getElementById('login-overlay').style.display = 'none';
-      document.getElementById('logout-btn').style.display = 'block';
-      const passwordBtn = document.getElementById('admin-password-btn');
-      if (passwordBtn) passwordBtn.style.display = 'inline-flex';
-      restoreTab();
-      connectWebSocket();
-    }).catch(() => {
-      showLogin();
-    });
-  } else {
-    showLogin();
+    // 验证已有 key（复用 enterAdmin，避免两处各写一遍显示逻辑）
+    api('/api/v1/bots?limit=1').then(enterAdmin).catch(() => showLogin());
+    return;
   }
+  // 没有内存 key：先看 Cookie 里有没有仍然有效的管理会话（跨标签页 / 从文档页跳来）
+  restoreSessionFromCookie().then((restored) => {
+    if (restored) {
+      enterAdmin();
+    } else {
+      showLogin();
+    }
+  });
 }
 
 document.getElementById('login-form').addEventListener('submit', async (e) => {
@@ -225,12 +258,7 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
     setKey(data.key);
     // 成功登录后立即复位按钮，避免下次回到登录页时停在「登录中…」
     resetLoginForm();
-    document.getElementById('login-overlay').style.display = 'none';
-    document.getElementById('logout-btn').style.display = 'block';
-    const passwordBtn = document.getElementById('admin-password-btn');
-    if (passwordBtn) passwordBtn.style.display = 'inline-flex';
-    restoreTab();
-    connectWebSocket();
+    enterAdmin();
   } catch (e) {
     clearKey();
     err.textContent = '登录失败：' + e.message;
@@ -260,8 +288,15 @@ function openAdminPasswordModal() {
 function closeAdminPasswordModal() {
   const modal = document.getElementById('admin-password-modal');
   if (!modal) return;
+  // 关闭前先 blur：隐藏 display:none 不保证触发 blur，
+  // 而 macOS Chrome 会因此继续持有 Secure Event Input（第三方输入法全挂）
+  releaseSecureEventInput();
   modal.style.display = 'none';
   document.body.style.overflow = '';
+  for (const id of ['admin-password-current', 'admin-password-new', 'admin-password-confirm']) {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  }
 }
 
 async function submitAdminPassword(button) {
@@ -300,6 +335,7 @@ async function submitAdminPassword(button) {
 document.getElementById('logout-btn').addEventListener('click', async () => {
   try { await api('/api/v1/admin/logout', { method: 'POST' }); } catch (_) { /* local logout still proceeds */ }
   clearKey();
+  releaseSecureEventInput();
   // Reset tab contents
   document.querySelectorAll('#ov-stats, #bots-content, #sessions-content').forEach(e => e.innerHTML = '');
   showLogin();

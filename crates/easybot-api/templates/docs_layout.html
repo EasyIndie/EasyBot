@@ -76,7 +76,18 @@ footer { text-align: center; padding: 24px; color: var(--text-faint); font-size:
 .ico { width: 15px; height: 15px; display: inline-block; vertical-align: -0.16em; }
 .sidebar-toggle .ico { width: 18px; height: 18px; }
 #back-to-top .ico { width: 16px; height: 16px; }
-.nav-link-icon { display: inline-flex; align-items: center; gap: 4px; }
+.nav-link-icon { display: inline-flex; align-items: center; gap: 5px; }
+.nav-link-icon .ico { width: 14px; height: 14px; }
+/* 搜索框：放大镜内嵌（与管理后台 .search-input 同一观感） */
+.sidebar-search input[type="search"] {
+  padding-left: 30px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%236e7681' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='7'/><line x1='21' y1='21' x2='16.65' y2='16.65'/></svg>");
+  background-repeat: no-repeat;
+  background-position: left 9px center;
+}
+.sidebar-search input[type="search"]:focus {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%2358a6ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='7'/><line x1='21' y1='21' x2='16.65' y2='16.65'/></svg>");
+}
 </style>
 </head>
 <body>
@@ -84,8 +95,7 @@ footer { text-align: center; padding: 24px; color: var(--text-faint); font-size:
   <button class="sidebar-toggle" id="sidebar-toggle" aria-label="切换侧边栏" title="目录"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
   <h1>EasyBot 文档</h1>
   <div class="nav-links">
-    <a href="/" class="nav-link-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>返回主页</a>
-    <a href="/admin">管理后台</a>
+    <a href="/admin" class="nav-link-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>管理后台</a>
   </div>
 </div>
 <div class="layout">
