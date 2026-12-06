@@ -11,7 +11,7 @@ expression: "ApiDoc::openapi()"
     "license": {
       "name": "GPL-3.0"
     },
-    "version": "0.0.49"
+    "version": "0.0.50"
   },
   "servers": [
     {
@@ -7438,7 +7438,7 @@ expression: "ApiDoc::openapi()"
               "null"
             ],
             "description": "仅在 `api.probe_details: true` 时返回（默认不泄漏精确版本号）",
-            "example": "0.0.49"
+            "example": "0.0.50"
           }
         }
       },
@@ -9089,7 +9089,7 @@ expression: "ApiDoc::openapi()"
           },
           "current_version": {
             "type": "string",
-            "example": "0.0.49"
+            "example": "0.0.50"
           },
           "last_checked": {
             "type": [
