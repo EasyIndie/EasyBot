@@ -4,8 +4,13 @@ on:
   push:
     branches: [main]
     paths-ignore:
+      # 这几类改动不会改变 Rust 覆盖率，跑一遍 9 分钟纯属浪费
       - "docs/**"
       - "**.md"
+      - "crates/easybot-api/templates/**"
+      - "scripts/**"
+      - "deploy/**"
+      - "deploy-kit/**"
   schedule:
     - cron: "15 3 * * 1"
   workflow_dispatch:

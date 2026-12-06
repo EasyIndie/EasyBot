@@ -432,3 +432,14 @@ async function renameSession(session, button) {
     endAction(actionKey, button);
   }
 }
+
+// 页头「刷新」：保留当前排序/分组/过滤（loadSessions(true) 不重排）
+document.getElementById('sessions-refresh')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (!beginAction('sessions-refresh', button, '刷新中...')) return;
+  try {
+    await loadSessions(true);
+  } finally {
+    endAction('sessions-refresh', button);
+  }
+});

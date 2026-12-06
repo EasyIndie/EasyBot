@@ -97,7 +97,6 @@ async-trait = "0.1"
 
 # OpenAPI / Swagger
 utoipa = "6"
-utoipa-swagger-ui = "10"
 
 # QR 码生成
 qrcode = { version = "0.15", default-features = false }

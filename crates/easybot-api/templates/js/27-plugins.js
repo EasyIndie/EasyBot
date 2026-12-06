@@ -62,11 +62,11 @@ function renderCatalogRow(c) {
     : '<span class="badge badge-gray">社区</span>';
   const qualified = c.publisher ? `${c.publisher}/${c.name}` : c.name;
   return `<tr data-catalog-name="${escapeHtml(qualified)}">
-    <td><div style="font-weight:600;color:var(--text-primary)">${escapeHtml(String(c.display_name || c.name || ''))}</div>
-      <div style="font-size:11px;color:var(--text-faint);font-family:var(--font-mono)">${escapeHtml(String(c.name || ''))}</div></td>
-    <td style="font-size:12px">${escapeHtml(String(c.publisher || '-'))} ${verified}</td>
-    <td style="font-size:12px;color:var(--text-secondary);max-width:340px">${escapeHtml(String(c.description || '-'))}</td>
-    <td style="font-size:11px">${(c.tags || []).map(t => `<span class="badge badge-gray">${escapeHtml(String(t))}</span>`).join(' ') || '-'}</td>
+    <td><div class="cell-primary">${escapeHtml(String(c.display_name || c.name || ''))}</div>
+      <div class="cell-sub mono">${escapeHtml(String(c.name || ''))}</div></td>
+    <td class="cell-muted">${escapeHtml(String(c.publisher || '-'))} ${verified}</td>
+    <td class="cell-desc">${escapeHtml(String(c.description || '-'))}</td>
+    <td class="cell-tags">${(c.tags || []).map(t => `<span class="badge badge-gray">${escapeHtml(String(t))}</span>`).join(' ') || '-'}</td>
     <td><button class="btn btn-sm btn-primary plugin-action" data-action="install" data-name="${escapeHtml(qualified)}">安装</button></td>
   </tr>`;
 }
@@ -74,32 +74,29 @@ function renderCatalogRow(c) {
 function renderPlugins(installed, catalog) {
   const content = document.getElementById('plugins-content');
   content.innerHTML = `
-    <div class="card" style="margin-bottom:16px">
-      <h3 style="margin:0 0 12px">${icon('package')} 已安装插件</h3>
+    <div class="card card-flat">
+      <h3 class="card-title">${icon('package')} 已安装插件</h3>
       <div class="table-wrapper"><table>
-        <thead><tr><th>插件</th><th>版本</th><th>发布者</th><th>签名</th><th>状态</th><th style="width:150px">操作</th></tr></thead>
-        <tbody>${installed.length ? installed.map(renderInstalledRow).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">暂无已安装插件</td></tr>'}</tbody>
+        <thead><tr><th>插件</th><th>版本</th><th>发布者</th><th>签名</th><th>状态</th><th class="col-actions">操作</th></tr></thead>
+        <tbody>${installed.length ? installed.map(renderInstalledRow).join('') : '<tr><td colspan="6" class="table-empty">还没有安装插件。可以在下面的市场里搜索，或用 <code>easybot plugin install</code>。</td></tr>'}</tbody>
       </table></div>
     </div>
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">
-        <h3 style="margin:0">${icon('cart')} 插件市场</h3>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <input type="text" id="plugin-install-name" placeholder="按名称安装 (publisher/name)" style="width:200px" title="也可输入发布者限定名，如 easybot/slack">
-          <button class="btn btn-sm btn-primary" id="plugin-install-btn">安装</button>
-        </div>
+    <div class="card card-flat">
+      <h3 class="card-title">${icon('cart')} 插件市场</h3>
+      <div class="toolbar-row" style="margin-bottom:10px">
+        <input type="text" id="plugin-install-name" class="toolbar-input" placeholder="按名称安装（publisher/name）" autocomplete="off"
+               title="也可输入发布者限定名，如 easybot/slack">
+        <button class="btn btn-sm btn-primary" id="plugin-install-btn">${icon('download', { size: 12 })}安装</button>
       </div>
-      <div style="display:flex;gap:6px;margin-bottom:12px">
-        <input type="text" id="plugin-search" placeholder="搜索市场插件 (名称/描述/标签)..." style="flex:1">
-        <button class="btn btn-sm" id="plugin-search-btn">${icon('search')} 搜索</button>
-        <button class="btn btn-sm" id="plugin-refresh">${icon('refresh')} 刷新</button>
+      <div class="toolbar-row" style="margin-bottom:10px">
+        <input type="search" id="plugin-search" class="toolbar-input" placeholder="搜索市场插件（名称 / 描述 / 标签）..." autocomplete="off">
+        <button class="btn btn-sm" id="plugin-search-btn">${icon('search', { size: 12 })}搜索</button>
       </div>
       <div class="table-wrapper"><table>
-        <thead><tr><th>插件</th><th>发布者</th><th>描述</th><th>标签</th><th style="width:80px">操作</th></tr></thead>
-        <tbody id="catalog-rows">${catalog.length ? catalog.map(renderCatalogRow).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">市场中暂无插件</td></tr>'}</tbody>
+        <thead><tr><th>插件</th><th>发布者</th><th>描述</th><th>标签</th><th class="col-actions">操作</th></tr></thead>
+        <tbody id="catalog-rows">${catalog.length ? catalog.map(renderCatalogRow).join('') : '<tr><td colspan="5" class="table-empty">市场中暂无插件（检查网络或 registries 配置）。</td></tr>'}</tbody>
       </table></div>
     </div>`;
-  document.getElementById('plugin-refresh').addEventListener('click', loadPlugins);
   document.getElementById('plugin-search-btn').addEventListener('click', searchCatalog);
   document.getElementById('plugin-search').addEventListener('keydown', e => { if (e.key === 'Enter') searchCatalog(); });
   document.getElementById('plugin-install-btn').addEventListener('click', () => installByName());
@@ -216,4 +213,13 @@ async function pluginAction(action, name, button) {
   }
 }
 
-
+// 页头「刷新」：重新拉取已安装插件 + 市场目录
+document.getElementById('plugins-refresh')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (!beginAction('plugins-refresh', button, '刷新中...')) return;
+  try {
+    await loadPlugins();
+  } finally {
+    endAction('plugins-refresh', button);
+  }
+});

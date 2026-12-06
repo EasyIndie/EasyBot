@@ -119,7 +119,7 @@ EasyBot 是连接 **IM 平台**与**业务系统**之间的独立中间层服务
 | GET | `/metrics` | Prometheus 指标 | ✅ |
 | GET | `/logs` | 实时日志流（环形缓冲） | ✅ |
 | GET | `/ws` | WebSocket 升级 | ✅ |
-| GET | `/swagger` | Swagger UI | ❌ |
+| GET | `/swagger` | 说明页（API 文档在管理后台「API 文档」页；Swagger UI 与 nonce-CSP 不兼容已下线） | ❌ |
 | GET | `/openapi.json` | OpenAPI 3.1 Schema | ❌ |
 
 #### 2.2.1 消息发送

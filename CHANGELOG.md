@@ -27,6 +27,35 @@
 
 ### Changed
 
+- **CI 路径过滤**：`coverage.yml` 忽略 `templates/**`、`scripts/**`、`deploy*/**`
+  （前端改动不改变 Rust 覆盖率，此前每次改 CSS 也跑 9 分钟覆盖率）；
+  `docker.yml` 的 `pull_request` 补上 `paths`（此前任何 PR 都重建镜像 ~9 分钟）。
+
+- **API 文档入口从「首页 → /swagger」迁到「管理后台 → API 文档」**：
+  - 根因：CSP 收紧到 `script-src 'nonce-…' 'strict-dynamic'` 后，Swagger UI 页面里
+    三个**没有 nonce** 的 `<script src=...>` 一律被拦；于是无论 `api.openapiPublic`
+    开不开，点进去都是白屏。给 `/swagger` 单独放宽 CSP 等于在该路径重开注入面，不做。
+  - 新增管理后台「API 文档」标签页：读取网关自身的 OpenAPI 规格（`/openapi.json`），
+    按 tag 分组渲染方法/路径/摘要，支持搜索、按分组过滤、展开参数与 `curl`、一键复制；
+    只有持有效管理会话的浏览器能看到接口清单，减少对外暴露面。
+  - `/swagger` 不再挂载 Swagger UI，改为固定的说明页（200 + 指向管理后台），
+    **不再引用任何 swagger-ui 资源**；`utoipa-swagger-ui` 依赖移除（含 workspace 依赖）。
+  - 首页去掉「API 文档」卡片（两张卡片居中 + 一行说明：API 文档在管理后台、
+    自动化工具用 `/openapi.json`）；`api.openapiPublic` 现在只控制「匿名可读规格」。
+
+- **管理后台全站 UI 收口（统一设计风格）**：
+  - 每个页签统一 `.page-header`（标题 + 一句话说明 + 右侧整页级动作），
+    10 个页签一次性对齐；此前是「有的直接甩一排按钮、有的把标题塞进卡片、有的什么都没有」；
+  - 抽出并落地语义类：`.page-title` / `.page-desc` / `.page-actions` / `.section-title` /
+    `.card-flat` / `.card-title` / `.cell-primary` / `.cell-sub` / `.cell-muted` /
+    `.table-empty` / `.log-card` / `.metrics-rows`，替换各页大段 inline style；
+  - 空态统一走 `uiEmptyState`（API Key、会话、插件市场、API 文档搜索无结果）；
+  - 插件页：市场与已安装表格改用统一表头/单元格语义类，安装与搜索各占一行工具条；
+  - 指标页：标题从卡片里提到页头，明细卡统一 `.card-flat` + `.card-title`；
+  - 会话页：页头新增刷新（保留当前排序/分组/过滤）。
+  - 新增守卫测试 `templates/tests/pages.test.js`：每个页签必须有页头、导航与页签一一对应、
+    不得出现内联样式的 `h3`、图标必须是 SVG（拦 emoji 回潮）。
+
 - **测试/开发实例支持局域网访问（默认仍只监听本机）**：
   - `bash scripts/testenv.sh host 0.0.0.0` —— **只改 `server.host`**，不动 `bots.yaml`
     （已在运行会自动重启并打印所有可用地址）；`testenv.sh host 127.0.0.1` 切回；
@@ -110,6 +139,9 @@
   旧配置里保留这两个键不会报错（serde 忽略未知键），可安全删除。
 
 ### Added
+
+- **`docs/other/iteration-and-ci.md`**：把迭代节奏的实测数据与分层门禁策略写清楚
+  （CI 单次耗时、本地门禁耗时、五条根因、L0–L3 分层建议、分支/批量/路径过滤做法）。
 
 - **`POST /api/v1/sessions/batch-delete`**：会话批量删除（最多 200 个/次），逐条复用
   单条删除的完整语义（Target 授权校验 → 删消息 → 删投递 → 删会话 → 审计），

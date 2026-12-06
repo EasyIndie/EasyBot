@@ -100,16 +100,48 @@ async function refreshSystemInfo() {
     if (!sys) return null;
     const pct = v => renderProgressBar(v);
     document.getElementById('ov-system').innerHTML = `
-      <div class="card"><h3>${icon('monitor')} OS</h3><p>${sys.os.name} ${sys.os.version}</p><p style="font-size:12px;color:var(--text-muted)">${sys.os.hostname} · ${sys.os.kernel || ''}</p></div>
-      <div class="card"><h3>${icon('cpu')} CPU</h3><p>${sys.cpu.brand} · ${sys.cpu.cores}核</p><p>使用率 ${pct(sys.cpu.usage)}</p>${sys.cpu.load_avg_1 ? `<p style="font-size:12px;color:var(--text-muted)">负载: ${sys.cpu.load_avg_1.toFixed(2)} / ${sys.cpu.load_avg_5.toFixed(2)} / ${sys.cpu.load_avg_15.toFixed(2)}</p>` : '<p style="font-size:12px;color:var(--text-faint)">负载: N/A (Windows)</p>'}</div>
-      <div class="card"><h3>${icon('memory')} 内存</h3><p>${sys.memory.used_gb.toFixed(1)} GB / ${sys.memory.total_gb.toFixed(1)} GB</p>${pct(sys.memory.percent)}</div>
-      <div class="card"><h3>${icon('disk')} 磁盘</h3><p>${sys.disk.used_gb.toFixed(1)} GB / ${sys.disk.total_gb.toFixed(1)} GB</p>${pct(sys.disk.percent)}</div>
+      <div class="card card-flat">
+        <h3 class="card-title">${icon('monitor')} OS</h3>
+        <p class="system-value">${escapeHtml(String(sys.os.name))} ${escapeHtml(String(sys.os.version))}</p>
+        <p class="system-sub">${escapeHtml(String(sys.os.hostname))} · ${escapeHtml(String(sys.os.kernel || ''))}</p>
+      </div>
+      <div class="card card-flat">
+        <h3 class="card-title">${icon('cpu')} CPU</h3>
+        <p class="system-value">${escapeHtml(String(sys.cpu.brand))} · ${sys.cpu.cores} 核</p>
+        <p class="system-sub">使用率 ${pct(sys.cpu.usage)}</p>
+        ${sys.cpu.load_avg_1
+          ? `<p class="system-sub">负载 ${sys.cpu.load_avg_1.toFixed(2)} / ${sys.cpu.load_avg_5.toFixed(2)} / ${sys.cpu.load_avg_15.toFixed(2)}</p>`
+          : '<p class="system-sub muted-faint">负载 N/A（Windows 无 load average）</p>'}
+      </div>
+      <div class="card card-flat">
+        <h3 class="card-title">${icon('memory')} 内存</h3>
+        <p class="system-value">${sys.memory.used_gb.toFixed(1)} GB / ${sys.memory.total_gb.toFixed(1)} GB</p>
+        ${pct(sys.memory.percent)}
+      </div>
+      <div class="card card-flat">
+        <h3 class="card-title">${icon('disk')} 磁盘</h3>
+        <p class="system-value">${sys.disk.used_gb.toFixed(1)} GB / ${sys.disk.total_gb.toFixed(1)} GB</p>
+        ${pct(sys.disk.percent)}
+      </div>
     `;
     return sys;
   } catch (e) { /* 静默忽略 */ }
   return null;
 }
 setInterval(() => { if (apiKey && document.getElementById('tab-overview').classList.contains('active')) refreshSystemInfo(); }, 5000);
+/// 页头「刷新」：统计 + 系统信息 + 指标一起重取
+document.getElementById('overview-refresh')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (!beginAction('overview-refresh', button, '刷新中...')) return;
+  try {
+    await refreshOverviewStats();
+    await refreshSystemInfo();
+    if (currentTab === 'metrics') loadMetrics(true);
+  } finally {
+    endAction('overview-refresh', button);
+  }
+});
+
 // 客户端走秒，运行时间实时更新
 setInterval(() => { if (document.getElementById('tab-overview').classList.contains('active')) tickUptime(); }, 1000);
 // 指标 10s 自动刷新（仅 Overview 激活时）
@@ -207,7 +239,7 @@ function renderMetricsVisual(parsed, fleet) {
   const httpEntries = Object.entries(httpByPath).sort((a,b) => b[1].total - a[1].total);
   if (httpEntries.length) {
     const maxHttp = Math.max(...httpEntries.map(e => e[1].total), 1);
-    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('globe') + ' HTTP 请求明细</h3><div style="font-size:12px">';
+    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('globe') + ' HTTP 请求明细</h3><div class="metrics-rows">';
     for (const [, h] of httpEntries) {
       const w = (h.total/maxHttp*100).toFixed(0);
       const errs = h.clientErr + h.serverErr;
@@ -231,7 +263,7 @@ function renderMetricsVisual(parsed, fleet) {
   const msgEntries = Object.entries(msgByPlatform).sort((a,b) => (b[1].inbound+b[1].outbound)-(a[1].inbound+a[1].outbound));
   if (msgEntries.length) {
     const maxMsg = Math.max(...msgEntries.map(e => e[1].inbound+e[1].outbound), 1);
-    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('chat') + ' 消息按平台统计</h3><div style="font-size:12px">';
+    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('chat') + ' 消息按平台统计</h3><div class="metrics-rows">';
     for (const [plat, m] of msgEntries) {
       const t = m.inbound + m.outbound;
       detail += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
@@ -246,7 +278,7 @@ function renderMetricsVisual(parsed, fleet) {
 
   // 实例状态（指标名仍是 adapter_status，属对外契约，不改）
   if (instanceStatuses.length) {
-    detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('zap') + ' 实例状态</h3><div style="display:flex;gap:8px;flex-wrap:wrap">';
+    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('zap') + ' 实例状态</h3><div class="metrics-chips">';
     for (const a of instanceStatuses) {
       detail += `<span class="instance-chip" title="${escapeHtml(String(a.platform))} · ${a.connected ? '在线' : '离线'}">
         <span style="color:${a.connected?'var(--success)':'var(--danger)'}">${icon('dot', { size: 9 })}</span>
@@ -268,7 +300,7 @@ function renderMetricsVisual(parsed, fleet) {
     const durEntries = Object.entries(durByPath).filter(e=>e[1].count>0).sort((a,b)=>b[1].sum/b[1].count - a[1].sum/a[1].count);
     if (durEntries.length) {
       const maxAvg = Math.max(...durEntries.map(e=>e[1].sum/e[1].count), 0.001);
-      detail += '<div class="card" style="padding:12px 16px"><h3 style="font-size:14px;margin-bottom:8px">' + icon('clock') + ' 请求平均耗时</h3><div style="font-size:12px">';
+      detail += '<div class="card card-flat"><h3 class="card-title">' + icon('clock') + ' 请求平均耗时</h3><div class="metrics-rows">';
       for (const [key, d] of durEntries) {
         const avg = d.sum/d.count, p = key.split(' ');
         const c = avg<0.1?'green':avg<0.5?'yellow':'red';

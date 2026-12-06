@@ -12,6 +12,7 @@ const tabRegistry = {
   messages:  { load: loadMessages,        refresh: loadMessages,        cleanup: null },
   plugins:   { load: loadPlugins,         refresh: loadPlugins,        cleanup: null },
   apikeys:   { load: loadApiKeys,         refresh: loadApiKeys,        cleanup: closeDebugPanel },
+  apidocs:   { load: loadApiDocs,         refresh: loadApiDocs,        cleanup: null },
 };
 
 // 从 URL hash 解析 tab 名（如 #/logs → "logs"），非法值返回 null

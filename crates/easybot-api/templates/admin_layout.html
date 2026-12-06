@@ -45,31 +45,43 @@
   <button class="tab-btn" id="tabbtn-messages" data-tab="messages" role="tab" aria-selected="false" aria-controls="tab-messages" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>Messages</button>
   <button class="tab-btn" id="tabbtn-plugins" data-tab="plugins" role="tab" aria-selected="false" aria-controls="tab-plugins" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>Plugins</button>
   <button class="tab-btn" id="tabbtn-apikeys" data-tab="apikeys" role="tab" aria-selected="false" aria-controls="tab-apikeys" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>API Key</button>
+  <button class="tab-btn" id="tabbtn-apidocs" data-tab="apidocs" role="tab" aria-selected="false" aria-controls="tab-apidocs" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>API 文档</button>
 </nav>
 
 <!-- Tab: Overview -->
 <section class="tab-content active" id="tab-overview" role="tabpanel" aria-labelledby="tabbtn-overview" tabindex="0">
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">概览</h2>
+      <p class="page-desc">网关版本、运行时长、bot 在线数与宿主资源使用情况。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn" id="overview-refresh"><span data-icon="refresh"></span>刷新</button>
+    </div>
+  </header>
   <div id="overview-loading" class="loading">加载中...</div>
   <div id="overview-content" style="display:none">
-    <!-- Status badge removed per user request -->
     <div class="grid-4" id="ov-stats"></div>
-    <h3 style="margin:24px 0 12px;color:var(--text-primary)">系统信息</h3>
+    <h3 class="section-title">系统信息</h3>
     <div class="grid-2" id="ov-system"></div>
-</div>
+  </div>
 </section>
 
   <!-- Tab: Metrics -->
 <section class="tab-content" id="tab-metrics" role="tabpanel" aria-labelledby="tabbtn-metrics" tabindex="0">
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">监控指标</h2>
+      <p class="page-desc">Prometheus 指标的可视化视图：HTTP 请求、消息吞吐、实例状态与耗时分布。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn" id="metrics-toggle-view"><span data-icon="code"></span>原始数据</button>
+      <button class="btn" id="metrics-refresh"><span data-icon="refresh"></span>刷新</button>
+    </div>
+  </header>
   <div id="metrics-loading" class="loading">加载中...</div>
   <div id="metrics-content-area" style="display:none">
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-        <h3 style="margin:0;display:flex;align-items:center;gap:6px"><span data-icon="chart"></span>监控指标</h3>
-        <div style="display:flex;gap:6px">
-          <button class="btn btn-sm" id="metrics-toggle-view"><span data-icon="code"></span>原始数据</button>
-          <button class="btn btn-sm" id="metrics-refresh"><span data-icon="refresh"></span>刷新</button>
-        </div>
-      </div>
+    <div class="card card-flat">
       <!-- 可视化视图（默认） -->
       <div id="metrics-visual" style="display:none">
         <div class="grid-4" id="metrics-cards"></div>
@@ -85,6 +97,16 @@
 
 <!-- Tab: Logs -->
 <section class="tab-content" id="tab-logs" role="tabpanel" aria-labelledby="tabbtn-logs" tabindex="0">
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">日志</h2>
+      <p class="page-desc">网关运行日志（服务端环形缓冲，最近 5000 条）。安全审计类事件保留 WARN 及以上。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn" id="log-pause-btn"><span data-icon="pause"></span>暂停</button>
+      <button class="btn" id="log-clear-btn"><span data-icon="trash"></span>清空</button>
+    </div>
+  </header>
   <div class="chips" id="log-level-chips">
     <button class="chip active" data-level="">ALL</button>
     <button class="chip" data-level="ERROR">ERROR</button>
@@ -93,12 +115,10 @@
     <button class="chip" data-level="DEBUG">DEBUG</button>
     <button class="chip" data-level="TRACE">TRACE</button>
   </div>
-  <div style="display:flex;gap:8px;margin-bottom:12px">
-    <input type="text" id="log-search" placeholder="搜索日志..." style="flex:1">
-    <button class="btn btn-sm" id="log-pause-btn"><span data-icon="pause"></span>暂停</button>
-    <button class="btn btn-sm" id="log-clear-btn">清空</button>
+  <div class="toolbar-row" style="margin-bottom:12px">
+    <input type="search" id="log-search" class="toolbar-input" placeholder="搜索日志内容..." autocomplete="off">
   </div>
-  <div class="card" style="max-height:60vh;overflow-y:auto;padding:8px" id="log-container">
+  <div class="card card-flat log-card" id="log-container">
     <div class="log-list" id="log-list"></div>
   </div>
 </section>
@@ -107,11 +127,19 @@
 
 <!-- Tab: Bots（bot 实例：唯一真值 bots.yaml，热生效） -->
 <section class="tab-content" id="tab-bots" role="tabpanel" aria-labelledby="tabbtn-bots" tabindex="0">
-  <div class="toolbar">
-    <button class="btn btn-primary" id="bots-new-btn"><span data-icon="plus"></span>新建 bot</button>
-    <button class="btn" id="bots-import-btn"><span data-icon="upload"></span>批量导入</button>
-    <button class="btn" id="bots-refresh"><span data-icon="refresh"></span>刷新</button>
-    <button class="btn" id="bots-cleanup-btn" title="删除已停用 / 缺凭据的实例"><span data-icon="trash"></span>清理</button>
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">Bots</h2>
+      <p class="page-desc">bot 实例的唯一真值是 <code>bots.yaml</code>：增删改与启停都即时生效，不需要重启网关。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-primary" id="bots-new-btn"><span data-icon="plus"></span>新建 bot</button>
+      <button class="btn" id="bots-import-btn"><span data-icon="upload"></span>批量导入</button>
+      <button class="btn" id="bots-refresh"><span data-icon="refresh"></span>刷新</button>
+      <button class="btn" id="bots-cleanup-btn" title="删除已停用 / 缺凭据的实例"><span data-icon="trash"></span>清理</button>
+    </div>
+  </header>
+  <div class="toolbar-row" style="margin-bottom:12px">
     <select id="bots-platform-filter" class="toolbar-select">
       <option value="">所有平台</option>
     </select>
@@ -133,13 +161,23 @@
 
 <!-- Tab: Config -->
 <section class="tab-content" id="tab-config" role="tabpanel" aria-labelledby="tabbtn-config" tabindex="0">
-  <div style="display:flex;gap:8px;margin-bottom:12px">
-    <button class="btn" id="config-refresh"><span data-icon="refresh"></span>刷新</button>
-    <button class="btn" id="config-edit-btn"><span data-icon="edit"></span>编辑</button>
-    <button class="btn btn-primary" id="config-save-btn" style="display:none"><span data-icon="save"></span>保存</button>
-    <button class="btn" id="config-cancel-btn" style="display:none">取消</button>
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">配置</h2>
+      <p class="page-desc">当前生效的网关配置（只读优先）。变更需写入 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 后重启，避免线上被一次误点改坏。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn" id="config-refresh"><span data-icon="refresh"></span>刷新</button>
+      <button class="btn" id="config-edit-btn"><span data-icon="edit"></span>编辑</button>
+      <button class="btn btn-primary" id="config-save-btn" style="display:none"><span data-icon="save"></span>保存</button>
+      <button class="btn" id="config-cancel-btn" style="display:none">取消</button>
+    </div>
+  </header>
+  <div class="ui-note ui-note-warning" style="margin-bottom:12px">
+    <span class="ui-note-icon" data-icon="alert" data-icon-size="14"></span>
+    <div class="ui-note-body">保存会被拒绝（HTTP 409）：配置不支持运行时热更新，请把变更写入
+      <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 并重启 EasyBot 后生效。</div>
   </div>
-  <p style="color:var(--text-muted);font-size:12px;margin:0 0 12px"><span class="ico-inline" data-icon="alert" data-icon-size="14"></span>配置不支持运行时热更新：保存会被拒绝（409），请将变更写入 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 并重启 EasyBot 后生效。</p>
   <div id="config-loading" class="loading">加载中...</div>
   <pre id="config-view" style="display:none;background:var(--bg-tertiary);border:1px solid var(--border-default);border-radius:8px;padding:16px;overflow-x:auto;font-size:13px;font-family:monospace;white-space:pre-wrap"></pre>
   <textarea id="config-editor" style="display:none;min-height:400px"></textarea>
@@ -148,6 +186,15 @@
 
 <!-- Tab: Sessions -->
 <section class="tab-content" id="tab-sessions" role="tabpanel" aria-labelledby="tabbtn-sessions" tabindex="0">
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">会话</h2>
+      <p class="page-desc">按 <code>botId:chatId</code> 归一的活跃会话；支持搜索、分组、排序与批量删除。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn" id="sessions-refresh"><span data-icon="refresh"></span>刷新</button>
+    </div>
+  </header>
   <div id="sessions-toolbar" class="toolbar-card"></div>
   <div id="sessions-loading" class="loading">加载中...</div>
   <div id="sessions-content" style="display:none"></div>
@@ -155,8 +202,17 @@
 
 <!-- Tab: Messages -->
 <section class="tab-content" id="tab-messages" role="tabpanel" aria-labelledby="tabbtn-messages" tabindex="0">
-  <div class="card" style="margin-bottom:16px">
-    <h3 style="display:flex;align-items:center;gap:6px"><span data-icon="send"></span>发送测试消息</h3>
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">消息</h2>
+      <p class="page-desc">收发记录与调试：可按平台 / bot 过滤历史，也可直接发一条测试消息。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn" id="msg-refresh"><span data-icon="refresh"></span>刷新</button>
+    </div>
+  </header>
+  <div class="card card-flat" style="margin-bottom:16px">
+    <h3 class="card-title"><span data-icon="send"></span>发送测试消息</h3>
     <div class="form-group">
       <label>Target (<code>botId:chatId</code>)</label>
       <input type="text" id="msg-target" list="msg-target-options" placeholder="例如: telegram:123456 或 feishu_orzmc:oc_xxx" autocomplete="off">
@@ -176,35 +232,67 @@
         <option value="html">html</option>
       </select>
     </div>
-    <button class="btn btn-primary" id="msg-send-btn">发送</button>
+    <button class="btn btn-primary" id="msg-send-btn"><span data-icon="send"></span>发送</button>
     <div id="msg-send-result" style="margin-top:8px"></div>
   </div>
-  <div style="display:flex;gap:8px;margin-bottom:12px">
+  <div class="toolbar-row" style="margin-bottom:12px">
     <select id="msg-platform-filter" class="toolbar-select" style="width:180px">
       <option value="">所有平台</option>
     </select>
     <select id="msg-bot-filter" class="toolbar-select" style="width:200px">
       <option value="">所有 bot 实例</option>
     </select>
-    <button class="btn" id="msg-refresh"><span data-icon="refresh"></span>刷新</button>
   </div>
   <div id="messages-loading" class="loading">加载中...</div>
   <div id="messages-content" style="display:none">
     <div class="table-wrapper"><table><thead><tr><th>时间</th><th>Bot</th><th>平台</th><th>Chat</th><th>角色</th><th>类型</th><th>消息</th><th style="width:70px">操作</th></tr></thead><tbody id="msg-list"></tbody></table></div>
-    <div style="text-align:center;margin-top:12px"><button class="btn" id="msg-load-more" style="display:none">加载更多</button></div>
+    <div class="table-footer"><span class="table-footer-info"></span>
+      <button class="btn btn-sm" id="msg-load-more" style="display:none"><span data-icon="download"></span>加载更多</button>
+    </div>
   </div>
 </section>
 
 <!-- Tab: Plugins -->
 <section class="tab-content" id="tab-plugins" role="tabpanel" aria-labelledby="tabbtn-plugins" tabindex="0">
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">插件</h2>
+      <p class="page-desc">插件以独立进程运行（签名只证明作者与完整性，不证明代码无害）：安装/启停即时生效。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn" id="plugins-refresh"><span data-icon="refresh"></span>刷新</button>
+    </div>
+  </header>
   <div id="plugins-loading" class="loading">加载中...</div>
   <div id="plugins-content" style="display:none"></div>
 </section>
 
 <!-- Tab: API Keys -->
 <section class="tab-content" id="tab-apikeys" role="tabpanel" aria-labelledby="tabbtn-apikeys" tabindex="0">
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">API Key</h2>
+      <p class="page-desc">调用方的凭据与授权：接口权限、每分钟配额、Target 授权，以及按 Key 的调试。</p>
+    </div>
+    <div class="page-actions" id="apikeys-page-actions"></div>
+  </header>
   <div id="apikeys-loading" class="loading">加载中...</div>
   <div id="apikeys-content" style="display:none"></div>
+</section>
+
+<!-- Tab: API 文档（需要管理会话；Swagger UI 与 nonce-CSP 不兼容，故用自有渲染） -->
+<section class="tab-content" id="tab-apidocs" role="tabpanel" aria-labelledby="tabbtn-apidocs" tabindex="0">
+  <header class="page-header">
+    <div>
+      <h2 class="page-title">API 文档</h2>
+      <p class="page-desc">接口清单与参数来自网关自身的 OpenAPI 规格，仅对已认证的管理会话可见。点击任一行展开参数与 curl。</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn" id="apidocs-refresh"><span data-icon="refresh"></span>刷新</button>
+    </div>
+  </header>
+  <div id="apidocs-loading" class="loading">加载中...</div>
+  <div id="apidocs-content" style="display:none"></div>
 </section>
 
 <!-- Toast notification container -->

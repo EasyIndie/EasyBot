@@ -470,7 +470,7 @@ EASYBOT_ADMIN_PASSWORD=replace-with-a-long-random-password
 | `EASYBOT_ENV=production` | 生产门禁 | — |
 | `EASYBOT_ALLOW_PLAINTEXT=true` | 允许明文监听（仅反代之后） | — |
 | `EASYBOT_RAW_PAYLOAD_ENABLED` | WS 事件透传原始 payload | `api.rawPayloadEnabled` |
-| `EASYBOT_OPENAPI_PUBLIC` | 公开 `/openapi.json` + `/swagger` | `api.openapiPublic` |
+| `EASYBOT_OPENAPI_PUBLIC` | 允许匿名读取 `/openapi.json` | `api.openapiPublic` |
 | `EASYBOT_PROBE_DETAILS` | 探针返回 version/uptime | `api.probeDetails` |
 | `EASYBOT_LOG_TIMEZONE` | `local` / `utc` | `logging.timezone` |
 | `EASYBOT_BOOTSTRAP_BOTS=0` | 关闭首启按凭据自动生成 `bots.yaml` | — |
@@ -969,8 +969,16 @@ curl -sS -H "Authorization: Bearer $API_KEY" http://localhost:8080/api/v1/metric
 | 端点 | 默认行为 | 打开方式 |
 |---|---|---|
 | `/openapi.json` | 需要 Bearer api-key（匿名 401） | `api.openapi_public: true`（仅本地/内网） |
-| `/swagger` | 404（不挂载） | 同上 |
+| `/swagger` | 固定的说明页（Swagger UI 已下线，见下） | — |
 | `/api/v1/live`、`/health` 的 `version`/`uptime` | 不返回 | `api.probe_details: true`（仅内网监控） |
+
+**API 文档在哪看**：登录管理后台 → 顶部导航「**API 文档**」。该页用网关自身的 OpenAPI
+规格渲染接口清单（支持搜索、按分组过滤、展开参数与 `curl`），只有持有效管理会话
+的浏览器能看到，匿名访问者拿不到接口清单。
+
+> Swagger UI（`utoipa-swagger-ui`）已**下线**：它的页面用无 nonce 的外链 `<script>` 加载，
+> 与本网关的 CSP（`script-src 'nonce-…' 'strict-dynamic'`，见 §6.8）不兼容，加载出来只有白屏。
+> 现在 `/swagger` 返回一页说明并指向管理后台。
 
 原因：公开的 OpenAPI 规格等于把完整攻击面（含全部管理路径与参数结构）免费交给扫描器；
 精确版本号配合公开 CHANGELOG 可直接定位已知问题。自托管开发者本地调试时再打开这两项。
@@ -979,7 +987,7 @@ curl -sS -H "Authorization: Bearer $API_KEY" http://localhost:8080/api/v1/metric
 
 ```nginx
 location = /openapi.json { return 404; }
-location = /swagger      { return 404; }
+location = /swagger      { return 404; }   # 说明页也一并挡掉（对外没必要暴露）
 ```
 
 页面（`/`、`/docs`、`/admin`）是产品功能，保持公开；`/admin` 本身需要密码登录
@@ -1120,7 +1128,7 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/plugins/{name}/disable` | POST | 禁用插件（立即停止它提供的 bot 实例） |
 | `/metrics` | GET | Prometheus 指标 |
 | `/logs` | GET | 实时日志流（环形缓冲 5000 条） |
-| `/swagger` | GET | Swagger UI |
+| `/swagger` | GET | 说明页：API 文档已移至管理后台「API 文档」标签页 |
 | `/openapi.json` | GET | OpenAPI 3.1 Schema |
 | `/ws` | GET | WebSocket 实时事件流 |
 

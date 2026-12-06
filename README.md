@@ -340,7 +340,7 @@ QQ_CLIENT_SECRET=your_secret
 | `/plugins/install` | POST | 安装插件（落位后**立即**加载并注册平台） |
 | `/plugins/{name}` | DELETE | 卸载插件 |
 | `/plugins/{name}/enable`、`/plugins/{name}/disable` | POST | 启停插件（立即生效） |
-| `/swagger` | GET | Swagger UI (OpenAPI 文档浏览器) |
+| `/swagger` | GET | 说明页：API 文档在管理后台「API 文档」页（Swagger UI 与 nonce-CSP 不兼容，已下线） |
 | `/openapi.json` | GET | OpenAPI 3.1 JSON schema |
 
 ### WebSocket 事件

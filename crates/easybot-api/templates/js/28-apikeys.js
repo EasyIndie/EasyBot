@@ -182,12 +182,21 @@ async function loadApiKeys() {
   try {
     const keys = await api('/api/v1/api-keys?limit=1000&offset=0');
 
-    let html = '<div style="display:flex;gap:8px;margin-bottom:12px">';
-    html += '<button class="btn btn-primary" id="apikey-create-btn">' + icon('plus') + ' 创建 API Key</button>';
-    html += '</div>';
+    // 创建按钮在页头（整页级动作集中在一处，内容区只放数据）
+    const actions = document.getElementById('apikeys-page-actions');
+    if (actions && !actions.querySelector('#apikey-create-btn')) {
+      actions.innerHTML = `<button class="btn btn-primary" id="apikey-create-btn">${icon('plus', { size: 14 })}创建 API Key</button>`;
+      actions.querySelector('#apikey-create-btn').addEventListener('click', showCreateDialog);
+    }
 
+    let html = '';
     if (!keys || !keys.length) {
-      html += '<div class="card"><p style="color:var(--text-muted)">暂无 API Key</p></div>';
+      html += uiEmptyState({
+        iconName: 'key',
+        title: '还没有 API Key',
+        description: '创建一个 Key 供外部客户端调用；创建时明文只显示一次，之后只能查看前缀。',
+        actionHtml: '<button class="btn btn-sm" data-create-key-from-empty>' + icon('plus', { size: 12 }) + '创建第一个 Key</button>',
+      });
     } else {
       html += '<div class="table-wrapper"><table><thead><tr>' +
         '<th>名称</th><th>Key</th><th>权限</th><th>分钟配额</th><th>状态</th><th>创建时间</th><th class="col-actions">操作</th>' +
@@ -228,6 +237,7 @@ async function loadApiKeys() {
     }
 
     content.innerHTML = html;
+    content.querySelector('[data-create-key-from-empty]')?.addEventListener('click', showCreateDialog);
     content.querySelectorAll('.api-key-action').forEach(button => {
       button.addEventListener('click', () => {
         const key = keys.find(item => String(item.id) === button.dataset.keyId);
@@ -247,9 +257,6 @@ async function loadApiKeys() {
     });
     loading.style.display = 'none';
     content.style.display = 'block';
-
-    // 绑定创建按钮
-    document.getElementById('apikey-create-btn').addEventListener('click', showCreateDialog);
 
   } catch (e) {
     if (isFirstLoad) {

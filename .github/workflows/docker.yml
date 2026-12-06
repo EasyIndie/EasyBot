@@ -6,6 +6,8 @@ on:
     paths: [Dockerfile, .dockerignore, Cargo.toml, Cargo.lock, "crates/**", "bin/**"]
   pull_request:
     branches: [main]
+    # 与 push 保持一致的过滤：纯文档/脚本改动不需要重建镜像（单次 ~9 分钟）
+    paths: [Dockerfile, .dockerignore, Cargo.toml, Cargo.lock, "crates/**", "bin/**"]
   merge_group:
     branches: [main]
 

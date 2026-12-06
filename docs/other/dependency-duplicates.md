@@ -15,7 +15,7 @@
 
 | crate | 版本 | 低版本引入方 | 高版本引入方（本仓采用） |
 |---|---|---|---|
-| `base64` | 0.22.1 / 0.23.1 | `sqlx-postgres` 0.9 | 本仓（discord / feishu / adapter-kit）+ `reqwest` / `hyper-util` / `utoipa-swagger-ui` |
+| `base64` | 0.22.1 / 0.23.1 | `sqlx-postgres` 0.9 | 本仓（discord / feishu / adapter-kit）+ `reqwest` / `hyper-util` |
 | `thiserror` / `thiserror-impl` | 1.0.69 / 2.0.21 | `protobuf` 3.x（← `prometheus` 0.14） | 本仓 + `sqlx` / `larksuite-oapi-sdk-rs` / `tungstenite` |
 | `sha1` | 0.10.7 / 0.11.0 | `axum` 0.8（WS 握手）、`tungstenite` 0.26 | `larksuite-oapi-sdk-rs` 0.3、`tungstenite` 0.30 |
 | `digest` | 0.10.7 / 0.11.3 | `sha1` 0.10 | 本仓 `sha2` 0.11 + `hmac` / `blake2` / `sha1` 0.11 |

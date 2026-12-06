@@ -41,6 +41,12 @@ def main():
     print("== 页面 ==")
     # 测试环境设置了 api.openapi_public: true，因此 /swagger 与 /openapi.json 公开；
     # 默认部署下两者分别为 404 / 401（见 crates/easybot-api/tests/routes.rs 的断言）。
+    # 注意：/swagger 现在是说明页（Swagger UI 与 nonce-CSP 不兼容已下线），
+    # 断言它 200 且**不引用 swagger-ui 资源**，避免「挂回 Swagger UI → 白屏」回归。
+    status, swagger_body, _ = call("/swagger")
+    if b"swagger-ui" in swagger_body:
+        print("  FAIL /swagger 不得引用 swagger-ui 资源（CSP 会拦截）")
+        failures.append("swagger-ui assets referenced")
     for path in ("/admin", "/docs", "/swagger", "/openapi.json", "/", "/api/v1/live"):
         status, body, _ = call(path)
         # 页面要求有内容；API 探针只要求 200

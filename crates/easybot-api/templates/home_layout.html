@@ -17,7 +17,9 @@ html { touch-action: manipulation; }
 .hero { text-align: center; margin-bottom: 48px; }
 .hero h1 { font-size: 48px; font-weight: 700; color: var(--accent); letter-spacing: -1px; margin-bottom: 8px; }
 .hero .subtitle { font-size: 18px; color: var(--text-muted); }
-.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; width: 100%; margin-bottom: 48px; }
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; width: 100%; max-width: 720px; margin-bottom: 20px; }
+.cards-note { font-size: 13px; color: var(--text-faint); text-align: center; margin-bottom: 40px; max-width: 620px; }
+.cards-note code { background: var(--bg-secondary); border: 1px solid var(--border-muted); border-radius: 5px; padding: 1px 5px; font-size: 12px; }
 .card { background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: 8px; padding: 24px; text-decoration: none; color: var(--text-secondary); transition: border-color 0.2s, transform 0.1s; text-align: center; }
 .card:hover { border-color: var(--accent); transform: translateY(-2px); }
 .card .card-icon { margin-bottom: 8px; color: var(--accent); line-height: 0; }
@@ -29,7 +31,9 @@ footer a { color: var(--accent); text-decoration: none; }
 footer a:hover { text-decoration: underline; }
 @media (max-width: 640px) {
   .cards { grid-template-columns: 1fr; }
+  .hero { margin-bottom: 32px; }
   .hero h1 { font-size: 32px; }
+  .container { padding: 32px 20px; }
 }
 </style>
 </head>
@@ -52,8 +56,11 @@ footer a:hover { text-decoration: underline; }
       <h3>管理后台</h3>
       <p>机器人管理、配置变更、日志查看</p>
     </a>
-    __SWAGGER_CARD__
   </div>
+  <p class="cards-note">
+    API 规范与在线调试在管理后台的「API 文档」页（需管理会话）；
+    自动化工具可用 API Key 读取 <code>/api/v1/openapi.json</code>。
+  </p>
 
   <footer>
     <p>EasyBot __VERSION__ &middot; <a href="https://github.com/EasyIndie/EasyBot">GitHub</a> &middot; GPL-3.0</p>

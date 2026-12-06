@@ -238,8 +238,8 @@ init(config) → connect() → send()/... → disconnect()
 | `/config` | GET/PUT | Get / PUT returns 409 (change requires reviewed restart) |
 | `/ws` | GET | WebSocket stream (Auth: JSON frame `{"token":"..."}`) |
 | `/metrics` | GET | Prometheus |
-| `/swagger` | GET | OpenAPI browser |
-| `/openapi.json` | GET | OpenAPI 3.1 schema |
+| `/swagger` | GET | 说明页（API 文档在管理后台「API 文档」页；Swagger UI 已下线） |
+| `/openapi.json` | GET | OpenAPI 3.1 schema（默认需 Bearer，见 `api.openapiPublic`） |
 | `/system` | GET | System info (CPU, memory) |
 | `/logs` | GET | Log stream (ring buffer) |
 | `/api-keys/types` | GET | List API key types |

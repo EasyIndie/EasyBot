@@ -17,7 +17,6 @@ use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
 use tracing::info;
 use utoipa::OpenApi;
-use utoipa_swagger_ui::SwaggerUi;
 
 use crate::AppState;
 use crate::openapi::ApiDoc;
@@ -732,14 +731,17 @@ pub fn create_router(state: AppState) -> Router {
         ));
     let api_routes = api_routes.merge(ws_routes);
 
-    // ── OpenAPI 规格 / Swagger UI ──
+    // ── OpenAPI 规格 / API 文档入口 ──
     //
-    // 默认**不公开**（`api.openapi_public: false`）：
-    //   - `/openapi.json` 需要 Bearer api-key —— 自动化工具（客户端生成、契约测试）
-    //     仍能拿到规格，但匿名扫描器拿不到；
-    //   - `/swagger` 完全不挂载 —— 浏览器无法给 spec 请求附加认证头，挂载也没有意义。
+    // 默认**不公开**（`api.openapi_public: false`）：`/openapi.json` 需要 Bearer api-key
+    // ——自动化工具（客户端生成、契约测试）仍能拿到规格，匿名扫描器拿不到。
     //
-    // 理由：公开规格等于把完整攻击面（含 52 条管理路径及其参数结构）免费交给扫描器，
+    // 人读的入口在**管理后台的「API 文档」标签页**（已认证，用带 nonce 的自有 JS 渲染）。
+    // 曾经的 `/swagger`（utoipa 的 Swagger UI）在 CSP 收紧后必然白屏：它用无 nonce 的
+    // `<script src>` 加载，而 `script-src 'nonce-…' 'strict-dynamic'` 不会执行这种脚本。
+    // 现在 `/swagger` 只作为说明页，指引到管理后台。
+    //
+    // 理由：公开规格等于把完整攻击面（含全部管理路径及其参数结构）免费交给扫描器，
     // 反代一旦漏配某个 location 的鉴权，暴露的就是整套控制面。
     // 本地开发/受信网络用 `api.openapi_public: true`（或 `EASYBOT_OPENAPI_PUBLIC=true`）打开。
     let openapi_public = state.config.api.openapi_public;
@@ -833,23 +835,21 @@ pub fn create_router(state: AppState) -> Router {
 
     // 基础路径
     let base_path = &state.config.api.base_path;
-    let mut app = Router::new().merge(homepage).merge(docs).merge(admin);
+    let mut app = Router::new()
+        .merge(homepage)
+        .merge(docs)
+        .merge(admin)
+        // `/swagger` 保留为**说明页**（永远有内容）：Swagger UI 的 HTML 用无 nonce 的
+        // `<script src=...>` 加载，与当前 CSP（nonce + strict-dynamic）不兼容 ——
+        // 挂上去只会是白屏。API 文档已移到管理后台（已认证，见 `/admin` 的「API 文档」页）。
+        .route("/swagger", get(routes::home::swagger_moved_page))
+        .route("/swagger/", get(routes::home::swagger_moved_page));
     app = if openapi_public {
-        // 显式开启：Swagger UI + 匿名可读的规格（仅限受信网络/本地开发）
-        app.merge(SwaggerUi::new("/swagger").url("/openapi.json", ApiDoc::openapi()))
+        // 只影响**匿名可读性**：规格交给任意客户端（本地开发 / 受信网络的工具链）。
+        app.route("/openapi.json", get(routes::home::openapi_spec))
     } else {
-        // 默认：规格仍可通过 Bearer api-key 获取（自动化工具需要），UI 不挂载。
-        //  给一页说明（HTTP 404 + 可读内容）——直接 404 空响应在浏览器里
-        // 就是白屏，用户无法判断「功能没做」还是「没开配置」。
+        // 默认：规格需要 Bearer api-key（自动化工具仍然可用，匿名扫描器拿不到）。
         app.route("/openapi.json", get(openapi_authenticated))
-            .route(
-                "/swagger",
-                get(|| async { routes::home::swagger_disabled_page() }),
-            )
-            .route(
-                "/swagger/",
-                get(|| async { routes::home::swagger_disabled_page() }),
-            )
     };
     app.nest(base_path, api_routes)
         .layer(trace_layer)

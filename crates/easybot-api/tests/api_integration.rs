@@ -152,19 +152,23 @@ async fn security_defaults_hide_openapi_and_probe_details() {
         "authenticated spec must contain the routes"
     );
 
-    // 3) Swagger UI 不挂载（浏览器无法给 spec 请求带认证头），
-    //    但必须给一页**可读的说明**：空白 404 在浏览器里就是白屏，
-    //    用户无法判断「功能没做」还是「没开配置」。
+    // 3) `/swagger` 不再挂 Swagger UI（它的外链脚本没有 nonce，与 CSP 不兼容，
+    //    加载出来只会白屏）。现在固定返回一页说明，指引到管理后台的「API 文档」，
+    //    并且**不含任何 swagger-ui 资源引用**。
     let swagger = client().get(url(&addr, "/swagger")).send().await.unwrap();
     assert_eq!(
         swagger.status(),
-        404,
-        "/swagger must not be mounted when openapi_public=false"
+        200,
+        "/swagger must serve an explanation page"
     );
     let swagger_body = swagger.text().await.unwrap();
     assert!(
-        swagger_body.contains("openapiPublic") && swagger_body.contains("/docs"),
-        "disabled /swagger must explain how to enable it, got: {swagger_body}"
+        !swagger_body.contains("swagger-ui"),
+        "no Swagger UI assets may be referenced (CSP blocks them): {swagger_body}"
+    );
+    assert!(
+        swagger_body.contains("/admin") && swagger_body.contains("API 文档"),
+        "explanation page must point at the admin API-docs tab, got: {swagger_body}"
     );
 
     // 首页的「API 文档」卡片不能直链 /swagger（那会点进白屏）
