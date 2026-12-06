@@ -146,6 +146,35 @@ pub fn normalize_api_keys(value: &mut serde_yaml::Value) {
     }
 }
 
+/// 从**原始 YAML** 中读取旧版 `adapters:` 段声明的平台名。
+///
+/// `GatewayConfig` 已经不再包含 `adapters` 字段（RFC-0002：bot 定义只在 `bots.yaml`），
+/// 但旧配置里残留该段时必须**明确报错**而不是被 serde 静默忽略 —— 否则用户会看到
+/// 「启动了但一个 bot 都没有」。`gateway.yaml` 与 `gateway.local.yaml` 都要检查。
+pub fn legacy_adapter_platforms(value: &serde_yaml::Value) -> Vec<String> {
+    value
+        .get("adapters")
+        .and_then(|adapters| adapters.as_mapping())
+        .map(|mapping| {
+            mapping
+                .keys()
+                .filter_map(|key| key.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 同 [`legacy_adapter_platforms`]，但直接读文件（不存在视为无）。
+pub async fn legacy_adapter_platforms_in_file(
+    path: &Path,
+) -> Result<Vec<String>, crate::types::error::GatewayError> {
+    if !tokio::fs::try_exists(path).await.unwrap_or(false) {
+        return Ok(Vec::new());
+    }
+    let value = load_config_value(path).await?;
+    Ok(legacy_adapter_platforms(&value))
+}
+
 /// 加载配置文件
 ///
 /// 从指定路径加载 YAML 配置，解析环境变量引用。
@@ -843,18 +872,19 @@ adapters:
             "${TELEGRAM_BOT_TOKEN}"
         );
 
-        // 反序列化回 GatewayConfig
+        // `GatewayConfig` 已不含 adapters 字段（RFC-0002），但残留段必须能被**检测到**
+        // —— 启动时会据此拒绝，避免「静默忽略 → 一个 bot 都没起」。
+        assert_eq!(
+            legacy_adapter_platforms(&merged),
+            vec!["telegram".to_string()],
+            "legacy adapters: 段必须可被检测"
+        );
+
+        // 反序列化不该因为多出 adapters: 而失败（未知字段被忽略），
+        // 这样 helper 的报错信息才是唯一提示来源。
         let config: GatewayConfig =
             serde_yaml::from_value(merged).expect("merged value should deserialize");
-
-        let telegram_cfg = config.adapters.get("telegram").unwrap();
-
-        // 关键断言：enabled 应为 Some(false)，而非 None
-        assert!(
-            matches!(telegram_cfg.enabled, Some(false)),
-            "expected Some(false), got {:?}",
-            telegram_cfg.enabled
-        );
+        assert_eq!(config.server.port, 8080);
     }
 
     #[test]
@@ -885,18 +915,19 @@ adapters:
         let base_val = serde_yaml::to_value(&base).unwrap();
         let mut merged = base_val;
         merge_configs(&mut merged, local);
-        let config: GatewayConfig = serde_yaml::from_value(merged).expect("merged should parse");
+        let config: GatewayConfig =
+            serde_yaml::from_value(merged.clone()).expect("merged should parse");
 
         assert_eq!(
             config.server.host, "0.0.0.0",
             "base server.host 不得被默认值覆盖"
         );
         assert_eq!(config.server.port, 8080);
-        let wechat = config
-            .adapters
-            .get("wechat")
-            .expect("wechat adapter present");
-        assert_eq!(wechat.enabled, Some(false));
+        assert_eq!(
+            legacy_adapter_platforms(&merged),
+            vec!["wechat".to_string()],
+            "local 覆盖里的 legacy adapters: 也要能被检测（启动时会报错）"
+        );
     }
 
     #[test]
@@ -1189,7 +1220,11 @@ server:
         assert_eq!(parsed.storage.storage_type, defaults.storage.storage_type);
         assert_eq!(parsed.logging.level, defaults.logging.level);
         assert_eq!(parsed.plugins.directory, defaults.plugins.directory);
-        assert!(parsed.adapters.is_empty(), "模板不得包含 adapters:");
+        assert!(
+            legacy_adapter_platforms(&serde_yaml::from_str(&generate_default_config()).unwrap())
+                .is_empty(),
+            "模板不得包含 adapters:"
+        );
     }
 
     #[test]

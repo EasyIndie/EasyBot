@@ -4,7 +4,6 @@
 //! 定义网关配置的结构体，与 YAML 配置文件对应。
 //! 支持环境变量引用（${VAR_NAME}）和分层配置合并。
 
-use crate::types::adapter::AdapterConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use utoipa::ToSchema;
@@ -28,10 +27,6 @@ pub struct GatewayConfig {
     /// 日志配置
     #[serde(default)]
     pub logging: LoggingConfig,
-
-    /// 适配器配置
-    #[serde(default)]
-    pub adapters: HashMap<String, AdapterConfig>,
 
     /// Webhook 配置
     #[serde(default)]

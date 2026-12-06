@@ -74,13 +74,13 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Adapters"
         ],
-        "summary": "启动适配器",
+        "summary": "Start all bot instances of a transport type",
         "operationId": "start_adapter",
         "parameters": [
           {
             "name": "platform",
             "in": "path",
-            "description": "Platform identifier, e.g. 'telegram'",
+            "description": "transport 类型（telegram/discord/feishu/qq/wechat/插件名）",
             "required": true,
             "schema": {
               "type": "string"
@@ -115,9 +115,6 @@ expression: "ApiDoc::openapi()"
                 }
               }
             }
-          },
-          "404": {
-            "description": "Platform not found"
           },
           "429": {
             "description": "Global, IP, or subject quota exceeded",
@@ -157,13 +154,14 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Adapters"
         ],
-        "summary": "获取适配器详细状态",
+        "summary": "Runtime status of a transport type (aggregated when multi-instance)",
+        "description": "- 恰好一个实例：返回该实例的 `AdapterStatusSummary`（结构同旧版）；\n- 多个实例：返回聚合（`connected` = 任一连接）+ `bots` 明细；\n- 没有实例：404。",
         "operationId": "adapter_status",
         "parameters": [
           {
             "name": "platform",
             "in": "path",
-            "description": "Platform identifier",
+            "description": "transport 类型",
             "required": true,
             "schema": {
               "type": "string"
@@ -200,7 +198,7 @@ expression: "ApiDoc::openapi()"
             }
           },
           "404": {
-            "description": "Platform not found"
+            "description": "No bot instance for this platform"
           },
           "429": {
             "description": "Global, IP, or subject quota exceeded",
@@ -240,13 +238,13 @@ expression: "ApiDoc::openapi()"
         "tags": [
           "Adapters"
         ],
-        "summary": "停止适配器",
+        "summary": "Stop all bot instances of a transport type",
         "operationId": "stop_adapter",
         "parameters": [
           {
             "name": "platform",
             "in": "path",
-            "description": "Platform identifier",
+            "description": "transport 类型",
             "required": true,
             "schema": {
               "type": "string"
@@ -6897,16 +6895,6 @@ expression: "ApiDoc::openapi()"
         "type": "object",
         "description": "网关主配置",
         "properties": {
-          "adapters": {
-            "type": "object",
-            "description": "适配器配置",
-            "additionalProperties": {
-              "$ref": "#/components/schemas/AdapterConfig"
-            },
-            "propertyNames": {
-              "type": "string"
-            }
-          },
           "api": {
             "$ref": "#/components/schemas/ApiConfig",
             "description": "外部 API 配置"

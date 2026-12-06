@@ -93,17 +93,18 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
         None
     };
 
-    // 2) gateway.yaml 残留 adapters:
-    checks.push(match config.as_ref() {
-        Some(cfg) if !cfg.adapters.is_empty() => Check::error(
+    // 2) gateway.yaml / gateway.local.yaml 残留 adapters:
+    let legacy = easybot_core::config::legacy_adapter_platforms_in_file(&paths.config_file)
+        .await
+        .unwrap_or_default();
+    checks.push(if legacy.is_empty() {
+        Check::ok("legacy_adapters", "no adapters: section")
+    } else {
+        Check::error(
             "legacy_adapters",
-            format!(
-                "gateway.yaml 仍包含 adapters:（{:?}）—— 自 RFC-0002 起会拒绝启动",
-                cfg.adapters.keys().collect::<Vec<_>>()
-            ),
+            format!("gateway.yaml 仍包含 adapters:（{legacy:?}）—— 自 RFC-0002 起会拒绝启动"),
             "运行 `easybot bots import` 后删除 adapters: 段",
-        ),
-        _ => Check::ok("legacy_adapters", "no adapters: section"),
+        )
     });
 
     // 3) bots.yaml 解析 + 校验（含 tokenFile）

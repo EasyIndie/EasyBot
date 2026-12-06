@@ -2,16 +2,14 @@
 //!
 //! 使用 wiremock 模拟 Discord REST API（Gateway WebSocket 不在此测试范围内）。
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
 use e2e_tests::{
-    auth_delete, auth_get, auth_post, auth_put, build_router, create_core, default_gateway_config,
-    public_get, start_and_connect,
+    auth_delete, auth_get, auth_post, auth_put, build_router, configure_platform_bot, create_core,
+    default_gateway_config, public_get, start_and_connect,
 };
 use easybot_core::PlatformAdapter;
-use easybot_core::types::adapter::AdapterConfig;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -47,21 +45,15 @@ async fn setup() -> (Router, String, MockServer) {
         )
         .await;
 
-    let mut config = default_gateway_config();
-    config.adapters = {
-        let mut m = HashMap::new();
-        m.insert(
-            "discord".to_string(),
-            AdapterConfig {
-                enabled: Some(true),
-                token: Some("test-discord-token".to_string()),
-                api_key: None,
-                base_url: Some(mock_base),
-                extra: serde_json::json!({}),
-            },
-        );
-        m
-    };
+    let config = default_gateway_config();
+    configure_platform_bot(
+        &adapter_manager,
+        "discord",
+        Some("test-discord-token".to_string()),
+        Some(mock_base),
+        serde_json::json!({}),
+    )
+    .await;
 
     let (router, key) = build_router(
         event_bus,

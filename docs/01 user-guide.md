@@ -1088,8 +1088,8 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/bots/{id}/login` | GET | 扫码登录进度（微信）：状态 + **服务端渲染的二维码 SVG** |
 | `/bots/cleanup` | POST | 清理已停用 / 缺凭据的实例；`{"dry_run": true}` 只预览 |
 | `/bots/{id}/start`、`/bots/{id}/stop` | POST | 按实例启停（需 `bots.yaml` 有定义） |
-| `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按 **transport 类型**启停（不依赖 `bots.yaml`，供脚本/诊断） |
-| `/adapters/{platform}/status` | GET | 该 transport 的运行时状态（脚本/诊断） |
+| `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按 **transport 类型**启停该类型下**全部**实例（幂等；无实例 → 404） |
+| `/adapters/{platform}/status` | GET | 该类型的运行时状态：单实例返回实例摘要，多实例返回聚合 + `instances[]` |
 | `/messages/send` | POST | 发送消息（`target: "<bot_id>:<chatId>"`；该平台只有一个实例时可只写平台名） |
 | `/messages/batch-send` | POST | 批量发送 |
 | `/messages/{id}` | PUT | 编辑消息 |

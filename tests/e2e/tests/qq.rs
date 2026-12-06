@@ -2,16 +2,14 @@
 //!
 //! 使用 wiremock 模拟 QQ Bot API，验证 adapter lifecycle + message send。
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
 use e2e_tests::{
-    auth_get, auth_post, build_router, create_core, default_gateway_config, public_get,
-    start_and_connect,
+    auth_get, auth_post, build_router, configure_platform_bot, create_core, default_gateway_config,
+    public_get, start_and_connect,
 };
 use easybot_core::PlatformAdapter;
-use easybot_core::types::adapter::AdapterConfig;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -47,24 +45,15 @@ async fn setup() -> (Router, String, MockServer) {
         )
         .await;
 
-    let mut config = default_gateway_config();
-    config.adapters = {
-        let mut m = HashMap::new();
-        m.insert(
-            "qq".to_string(),
-            AdapterConfig {
-                enabled: Some(true),
-                token: Some("test-client-secret".to_string()),
-                api_key: None,
-                base_url: Some(mock_base.clone()),
-                extra: serde_json::json!({
-                    "app_id": "test-app-id",
-                    "auth_base_url": mock_base,
-                }),
-            },
-        );
-        m
-    };
+    let config = default_gateway_config();
+    configure_platform_bot(
+        &adapter_manager,
+        "qq",
+        Some("test-client-secret".to_string()),
+        Some(mock_base.clone()),
+        serde_json::json!({"app_id": "test-app-id", "auth_base_url": mock_base}),
+    )
+    .await;
 
     let (router, key) = build_router(
         event_bus,

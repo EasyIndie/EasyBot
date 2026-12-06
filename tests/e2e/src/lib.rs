@@ -138,6 +138,34 @@ pub async fn create_core() -> (
     (event_bus, adapter_manager, session_manager, message_store)
 }
 
+/// 在 `AdapterManager` 里登记一个平台实例（等价于 `bots.yaml` 的一条记录）。
+///
+/// RFC-0002 之后凭据与实例定义都在 `bots.yaml`；`GatewayConfig` 已没有 `adapters`
+/// 字段，因此 e2e 也必须走同一条路径 —— 顺便让测试覆盖「按平台启停会解析实例」。
+pub async fn configure_platform_bot(
+    adapter_manager: &Arc<AdapterManager>,
+    platform: &str,
+    token: Option<String>,
+    base_url: Option<String>,
+    extra: Value,
+) {
+    let bot = easybot_core::config::BotConfig {
+        id: platform.to_string(),
+        platform: platform.to_string(),
+        enabled: true,
+        token,
+        token_file: None,
+        api_key: None,
+        base_url,
+        extra,
+        data_dir: None,
+        tags: Vec::new(),
+    };
+    adapter_manager
+        .set_bots(easybot_core::config::BotsFile::new(vec![bot]))
+        .await;
+}
+
 /// 构建默认 GatewayConfig（仅 server + api 段）
 pub fn default_gateway_config() -> GatewayConfig {
     GatewayConfig {

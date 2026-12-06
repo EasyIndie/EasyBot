@@ -46,7 +46,7 @@ Plugins (easybot-plugin-sdk)  进程外适配器插件（独立可执行文件 �
 |---|---|
 | `PlatformAdapter` trait、`AdapterManager` / `AdapterRegistry` / `AdapterConfig` 等类型名 | 公共 Rust API；插件 SDK 直接依赖 |
 | `easybot-adapter-*` crate 名 / 目录名、feature `adapter-telegram` 等 | crate 与构建特性名，改名会破坏下游构建脚本 |
-| `/api/v1/adapters/{platform}/start\|stop\|status` 路径 | 外部脚本/e2e 在用；语义是「按 transport 类型控制」，与 `/bots/{id}` 不重复 |
+| `/api/v1/adapters/{platform}/start\|stop\|status` 路径 | 外部脚本/e2e 在用；语义是「按 transport 类型控制该类型下的全部实例」（凭据来自 `bots.yaml`），与 `/bots/{id}` 不重复 |
 | `/health` 的 `adapters.total` / `adapters.connected` 字段、指标 `adapter_status` / `easybot_adapters_connected` | 监控与客户端契约 |
 | 事件名 `adapter.connected` / `adapter.error` … | WebSocket 订阅方按名字匹配 |
 | `AdapterStatusSummary` 等内部结构、`src/adapter/` 目录 | 纯内部，改名收益低于风险 |

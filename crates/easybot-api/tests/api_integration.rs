@@ -1169,7 +1169,8 @@ async fn test_audit_ledger_records_management_actions_and_enforces_permission() 
         .send()
         .await
         .unwrap();
-    assert_eq!(adapter_start.status(), 200);
+    // 平台无实例 → 404（审计仍需成对出现，见下方断言）
+    assert_eq!(adapter_start.status(), 404);
     let actions = state
         .auth_manager
         .list_audit_events(20)
@@ -1445,9 +1446,10 @@ async fn test_start_nonexistent_adapter() {
         .await
         .expect("Request failed");
 
-    assert_eq!(resp.status(), 200);
+    // 未注册/没有实例的平台：404 NOT_FOUND（旧实现会「用空凭据起一个适配器」）
+    assert_eq!(resp.status(), 404);
     let body: Value = resp.json().await.unwrap();
-    assert!(!body["ok"].as_bool().unwrap_or(true));
+    assert_eq!(body["error"]["code"], "NOT_FOUND");
 }
 
 #[tokio::test]
@@ -1462,13 +1464,12 @@ async fn test_stop_nonexistent_adapter() {
         .await
         .expect("Request failed");
 
-    // AdapterManager's stop() returns Ok(()) even for platforms
-    // that were never started, so we get a 200 with ok: true.
-    // This is acceptable — stopping a non-existent adapter is a no-op.
-    let status = resp.status();
-    assert!(status.is_success(), "Stop should return success");
+    // 现在 `/adapters/{platform}` 按 transport 类型解析 bots.yaml 里的实例：
+    // 该平台没有任何实例时返回 404（旧实现会「用空凭据起一个适配器」，
+    // 停止一个不存在的适配器还返回 ok，掩盖了平台名写错的问题）。
+    assert_eq!(resp.status(), 404, "unknown platform must be 404");
     let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["ok"], true);
+    assert_eq!(body["error"]["code"], "NOT_FOUND");
 }
 
 // ── 发送消息（错误路径）──

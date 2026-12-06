@@ -249,7 +249,7 @@ async fn main() -> anyhow::Result<()> {
 
     // ── bot 实例定义（bots.yaml 是唯一真值；RFC-0002 D1/D2）────────────
     // 旧 `gateway.yaml` 的 `adapters:` 段与运行期凭据环境变量自动检测均已取消。
-    let bots = load_bots_or_bail(&paths, &config)?;
+    let bots = load_bots_or_bail(&paths).await?;
 
     // ── 根据配置初始化 tracing 日志系统 ─────────────────────────
     // CLI --debug 优先于配置文件中的 level
@@ -1069,14 +1069,27 @@ async fn shutdown_signal() -> std::io::Result<()> {
 /// - `gateway.yaml` 仍含 `adapters:` → 拒绝启动（两套真值必然漂移）；
 /// - `bots.yaml` 缺失但检测到旧凭据环境变量 → 拒绝启动并提示 `easybot bots import`；
 /// - 两者都没有（全新部署）→ 创建空文件并继续（0 个 bot，打 warn）。
-fn load_bots_or_bail(
+async fn load_bots_or_bail(
     paths: &easybot_core::config::EasyBotPaths,
-    config: &easybot_core::types::config::GatewayConfig,
 ) -> anyhow::Result<easybot_core::config::BotsFile> {
     use easybot_core::config::{BotsError, BotsFile};
 
-    if !config.adapters.is_empty() {
-        let platforms: Vec<&str> = config.adapters.keys().map(String::as_str).collect();
+    // 旧 `adapters:` 段（gateway.yaml 或 gateway.local.yaml）→ 拒绝启动。
+    // 注意：GatewayConfig 已不含该字段，因此必须检查**原始 YAML**，
+    // 否则 serde 静默忽略，用户只会看到「起了但一个 bot 都没有」。
+    let mut legacy = easybot_core::config::legacy_adapter_platforms_in_file(&paths.config_file)
+        .await
+        .unwrap_or_default();
+    for platform in easybot_core::config::legacy_adapter_platforms_in_file(&paths.local_config_file)
+        .await
+        .unwrap_or_default()
+    {
+        if !legacy.contains(&platform) {
+            legacy.push(platform);
+        }
+    }
+    if !legacy.is_empty() {
+        let platforms = legacy;
         anyhow::bail!(
             "`gateway.yaml` 中仍存在 `adapters:` 段（{platforms:?}），但自 RFC-0002 起 bot 定义
              的唯一真值是 `{}`。请执行：
@@ -1583,10 +1596,11 @@ async fn handle_check_update(dir_override: Option<String>) -> anyhow::Result<()>
                 easybot_core::config::resolve_home(dir_override.map(std::path::PathBuf::from));
             let paths = easybot_core::config::EasyBotPaths::new(home)?;
             let bots_yaml = paths.bots_file.exists();
-            let legacy_adapters = easybot_core::config::load_config(&paths.config_file)
-                .await
-                .map(|c| !c.adapters.is_empty())
-                .unwrap_or(false);
+            let legacy_adapters =
+                easybot_core::config::legacy_adapter_platforms_in_file(&paths.config_file)
+                    .await
+                    .map(|platforms| !platforms.is_empty())
+                    .unwrap_or(false);
             if !bots_yaml || legacy_adapters {
                 println!("\n  ⚠ 升级前需迁移 bot 配置（RFC-0002）：");
                 if legacy_adapters {

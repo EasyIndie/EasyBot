@@ -2,16 +2,14 @@
 //!
 //! 使用 wiremock 模拟 iLink Bot API。
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
 use e2e_tests::{
-    auth_get, auth_post, build_router, create_core, default_gateway_config, public_get,
-    start_and_connect,
+    auth_get, auth_post, build_router, configure_platform_bot, create_core, default_gateway_config,
+    public_get, start_and_connect,
 };
 use easybot_core::PlatformAdapter;
-use easybot_core::types::adapter::AdapterConfig;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -47,25 +45,15 @@ async fn setup() -> (Router, String, MockServer) {
         )
         .await;
 
-    let mut config = default_gateway_config();
-    config.adapters = {
-        let mut m = HashMap::new();
-        m.insert(
-            "wechat".to_string(),
-            AdapterConfig {
-                enabled: Some(true),
-                token: None,
-                api_key: None,
-                base_url: Some(mock_base),
-                extra: serde_json::json!({
-                    "bot_token": "test-wechat-token",
-                    "ilink_bot_id": "347c4943280a@im.bot",
-                    "ilink_user_id": "test_user@im.wechat"
-                }),
-            },
-        );
-        m
-    };
+    let config = default_gateway_config();
+    configure_platform_bot(
+        &adapter_manager,
+        "wechat",
+        None,
+        Some(mock_base),
+        serde_json::json!({"bot_token": "test-wechat-token", "ilink_bot_id": "347c4943280a@im.bot", "ilink_user_id": "test_user@im.wechat"}),
+    )
+    .await;
 
     let (router, key) = build_router(
         event_bus,

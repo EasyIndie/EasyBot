@@ -89,8 +89,8 @@ EasyBot 是连接 **IM 平台**与**业务系统**之间的独立中间层服务
 | POST | `/bots/{id}/repair` | 重读配置并重连 | ✅ |
 | GET | `/bots/{id}/login` | 扫码登录进度（含服务端渲染二维码） | ✅ |
 | POST | `/bots/cleanup` | 清理已停用/缺凭据实例（默认 dry-run） | ✅ |
-| POST | `/adapters/{platform}/start`、`/stop` | 按 transport 类型启停（不依赖 `bots.yaml`，脚本/诊断用） | ✅ |
-| GET | `/adapters/{platform}/status` | 该 transport 的运行时状态 | ✅ |
+| POST | `/adapters/{platform}/start`、`/stop` | 按 transport 类型启停该类型下全部实例（凭据来自 `bots.yaml`；无实例 404） | ✅ |
+| GET | `/adapters/{platform}/status` | 该类型的运行时状态（多实例时聚合 + `instances[]`） | ✅ |
 | POST | `/messages/send` | 发送消息 | ✅ |
 | POST | `/messages/batch-send` | 批量发送 | ✅ |
 | PUT | `/messages/{message_id}` | 编辑消息 | ✅ |

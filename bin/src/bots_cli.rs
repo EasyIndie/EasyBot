@@ -349,17 +349,14 @@ async fn import(paths: &EasyBotPaths, force: bool, dry_run: bool) -> anyhow::Res
         );
     }
 
-    // 旧配置里的 adapters:` 段
-    let mut platforms: Vec<String> = Vec::new();
-    if paths.config_file.exists() {
-        let legacy = easybot_core::config::load_config(&paths.config_file).await?;
-        platforms.extend(legacy.adapters.keys().cloned());
-        if let Ok(local) = easybot_core::config::load_config(&paths.local_config_file).await {
-            for platform in local.adapters.keys() {
-                if !platforms.contains(platform) {
-                    platforms.push(platform.clone());
-                }
-            }
+    // 旧配置里的 `adapters:` 段（GatewayConfig 已不含该字段 → 读原始 YAML）
+    let mut platforms: Vec<String> =
+        easybot_core::config::legacy_adapter_platforms_in_file(&paths.config_file).await?;
+    for platform in
+        easybot_core::config::legacy_adapter_platforms_in_file(&paths.local_config_file).await?
+    {
+        if !platforms.contains(&platform) {
+            platforms.push(platform);
         }
     }
 

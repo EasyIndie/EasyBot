@@ -27,6 +27,27 @@
 
 ### Changed
 
+- **彻底删除 `GatewayConfig.adapters`（旧 `adapters:` 模型的最后残留）**：
+  - 配置结构体不再有该字段；启动/`doctor`/`easybot bots import` 改为读取**原始 YAML**
+    的 `adapters:` 段（`legacy_adapter_platforms*()`）—— 否则 serde 会静默忽略，
+    用户只会看到「起了但一个 bot 都没有」。
+  - `POST /adapters/{platform}/start|stop` 与 `GET .../status` 改为从 `bots.yaml`
+    解析该 transport 类型下的实例（此前从 `config.adapters` 取凭据，而该字段早已为空 →
+    用空 token 起一个必然鉴权的适配器，且不落任何实例记录）：
+    无实例 → **404 `PLATFORM_NOT_FOUND`**（旧行为是 200 + `ok:false`，掩盖平台名写错）；
+    多实例 → start/stop 作用于全部（幂等），status 返回聚合 + `instances[]`。
+    审计仍成对记录 `adapter.start.requested` → `adapter.start.completed`（含 404 分支）。
+  - e2e 测试同步改为用 `BotsFile` 配置实例（`configure_platform_bot`），不再伪造 `config.adapters`。
+
+- **部署工具包完整性守卫**：`scripts/test-release-assets.sh` 新增静态比对——生产
+  `docker-compose.production.yml` 里每个 `./x:/container/path` 挂载都必须被
+  `scripts/build-deploy-kit.sh` 打包（漏复制会让「解压即部署」失败而 CI 全绿）。
+
+- **脚本/编排层环境变量有了唯一索引**：新增 `docs/other/script-env-vars.md`，
+  按「编排层 / 测试夹具 / 开发工具 / 发布流水线」分类列出所有 `EASYBOT_*` 脚本变量
+  及其读取方，并明确「应用配置不走脚本变量」的边界（`EASYBOT_PORT` 是唯一例外）。
+  顺带修掉 `prometheus.yml` 里过时的「metrics at /metrics」注释。
+
 - **配置模板与文档收敛到当前模型（RFC-0002 之后）**：
   - `easybot --init` 生成的 `gateway.yaml` 重写：文件分工（gateway / local / bots.yaml /
     .env）、metrics 真实路径、retention/webhooks/plugins 说明都按现状写；仓库根

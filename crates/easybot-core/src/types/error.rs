@@ -19,6 +19,10 @@ pub enum GatewayError {
     #[error("Platform '{0}' not found or not configured")]
     PlatformNotFound(String),
 
+    /// 资源不存在（消息自定义，用于「平台下没有实例」这类带提示的 404）。
+    #[error("{0}")]
+    NotFound(String),
+
     #[error("Chat '{0}' not found")]
     ChatNotFound(String),
 
@@ -72,6 +76,7 @@ impl GatewayError {
             GatewayError::InvalidRequest(_) => "INVALID_REQUEST",
             GatewayError::Conflict(_) => "CONFLICT",
             GatewayError::PlatformNotFound(_) => "PLATFORM_NOT_FOUND",
+            GatewayError::NotFound(_) => "NOT_FOUND",
             GatewayError::ChatNotFound(_) => "CHAT_NOT_FOUND",
             GatewayError::AdapterNotConnected(_) => "ADAPTER_NOT_CONNECTED",
             GatewayError::MessageTooLong { .. } => "MESSAGE_TOO_LONG",
@@ -97,6 +102,7 @@ impl GatewayError {
             GatewayError::AuthFailed(_) | GatewayError::Unauthorized(_) => 401,
             GatewayError::Forbidden(_) => 403,
             GatewayError::PlatformNotFound(_) | GatewayError::ChatNotFound(_) => 404,
+            GatewayError::NotFound(_) => 404,
             GatewayError::Conflict(_) => 409,
             GatewayError::RateLimited { .. } => 429,
             GatewayError::AdapterNotConnected(_) | GatewayError::Transient(_) => 503,
@@ -121,6 +127,7 @@ impl GatewayError {
             // 以下变体的消息是用户交互中产生的，可安全返回
             Self::InvalidRequest(msg) => format!("Invalid request: {}", msg),
             Self::Conflict(msg) => format!("Conflict: {msg}"),
+            Self::NotFound(msg) => msg.clone(),
             Self::PlatformNotFound(msg) => format!("Platform '{}' not found", msg),
             Self::ChatNotFound(msg) => format!("Chat '{}' not found", msg),
             Self::AdapterNotConnected(msg) => format!("Adapter not connected: {}", msg),

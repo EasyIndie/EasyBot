@@ -1,7 +1,9 @@
 # Prometheus scrape configuration for EasyBot
 #
 # Used by docker-compose --profile monitoring.
-# EasyBot exposes metrics at /metrics (default port 8080).
+# EasyBot 的指标端点是 /api/v1/metrics（不是 /metrics），且需要 Bearer api-key：
+# docker-compose 把只含 metricsread 权限的 key 挂在
+# /run/secrets/easybot_metrics_token（见下方 authorization.credentials_file）。
 
 global:
   scrape_interval: 15s
