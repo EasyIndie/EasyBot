@@ -11,16 +11,22 @@
 <!-- Login Overlay -->
 <div class="login-overlay" id="login-overlay" role="dialog" aria-modal="true" aria-label="管理员登录">
   <div class="login-box">
-    <a href="/" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;align-items:center;gap:8px"><img src="__LOGO__" alt="EasyBot" width="64" height="64" style="display:block"><h2>EasyBot</h2></a>
-    <p>管理后台需要密码登录</p>
+    <div class="login-brand">
+      <img src="__LOGO__" alt="EasyBot" width="72" height="72">
+      <h1>EasyBot</h1>
+      <p class="login-tagline">IM Gateway — 统一多平台即时通讯网关</p>
+    </div>
     <form id="login-form">
       <div class="form-group">
         <label for="login-password" class="sr-only">管理员密码</label>
         <input type="password" id="login-password" placeholder="输入管理员密码" autocomplete="current-password">
       </div>
-      <button type="submit" class="btn btn-primary" id="login-btn" style="width:100%">登录</button>
+      <button type="submit" class="btn btn-primary login-submit" id="login-btn">登录</button>
     </form>
     <p id="login-error" class="login-error-msg"></p>
+    <p class="login-foot">
+      <a href="/docs" target="_blank" rel="noopener"><span data-icon="book" data-icon-size="13"></span>项目文档</a>
+    </p>
   </div>
 </div>
 
@@ -28,7 +34,7 @@
 <header class="header">
   <h1 style="font-size:16px;display:flex;align-items:center;gap:8px"><img src="__LOGO__" alt="" width="20" height="20" style="display:block;border-radius:3px"> EasyBot 管理后台</h1>
   <div class="right">
-    <a href="/" class="header-link"><span data-icon="arrowLeft" data-icon-size="14"></span>首页</a>
+    <a href="/docs" target="_blank" rel="noopener" class="header-link"><span data-icon="book" data-icon-size="14"></span>文档</a>
     <button class="btn-header" id="admin-password-btn" style="display:none" title="修改管理后台密码"><span data-icon="key" data-icon-size="13"></span>改密码</button>
     <button class="btn-logout" id="logout-btn" style="display:none">登出</button>
   </div>
@@ -236,10 +242,10 @@
     <div id="msg-send-result" style="margin-top:8px"></div>
   </div>
   <div class="toolbar-row" style="margin-bottom:12px">
-    <select id="msg-platform-filter" class="toolbar-select" style="width:180px">
+    <select id="msg-platform-filter" class="toolbar-select">
       <option value="">所有平台</option>
     </select>
-    <select id="msg-bot-filter" class="toolbar-select" style="width:200px">
+    <select id="msg-bot-filter" class="toolbar-select">
       <option value="">所有 bot 实例</option>
     </select>
   </div>

@@ -4,7 +4,7 @@
 //! 使用 pulldown-cmark 转为 HTML，注入到 `docs_layout.html` 模板中，
 //! 输出 `templates/gen/docs.html`。
 //!
-//! 同时处理 admin.html（admin_layout.html + js + css）和 home.html（home_layout.html）。
+//! 同时处理 admin.html（admin_layout.html + js + css）与 docs.html。
 //!
 //! 所有生成产物统一输出到 `templates/gen/` 目录，该目录已在 .gitignore 中排除。
 //!
@@ -46,7 +46,7 @@ fn main() {
         String::new()
     };
 
-    // 读取设计 token（admin/home/docs 三页共用的单一来源）
+    // 读取设计 token（admin/docs 两页共用的单一来源）
     let tokens_css_path = manifest_dir.join("templates/css/tokens.css");
     println!("cargo::rerun-if-changed={}", tokens_css_path.display());
     let tokens_css = std::fs::read_to_string(&tokens_css_path).unwrap_or_default();
@@ -54,7 +54,7 @@ fn main() {
     // 收集并排序 .md 文件
     let docs_dir = docs_dir.canonicalize().unwrap_or(docs_dir);
     if !docs_dir.exists() || std::fs::read_dir(&docs_dir).map_or(true, |mut d| d.next().is_none()) {
-        // docs 目录不存在或为空时生成一个占位页面，继续执行后续的 home/admin 生成
+        // docs 目录不存在或为空时生成一个占位页面，继续执行后续的 admin 生成
         let fallback = generate_fallback(&template_path);
         std::fs::write(&output_path, fallback).unwrap();
     } else {
@@ -123,18 +123,8 @@ fn main() {
     let logo_data = png_to_data_uri(&logo_path);
     let logo_small_data = png_to_data_uri(&logo_small_path);
 
-    // ── 首页：从 home_layout.html 生成 home.html（注入 favicon/logo） ──
-    let home_layout_path = manifest_dir.join("templates/home_layout.html");
-    let home_output_path = gen_dir.join("home.html");
-    println!("cargo::rerun-if-changed={}", home_layout_path.display());
-    if home_layout_path.exists() {
-        let home_html = std::fs::read_to_string(&home_layout_path).unwrap();
-        let home_html = home_html
-            .replace("__FAVICON__", &favicon_data)
-            .replace("__LOGO__", &logo_data)
-            .replace("__TOKENS_CSS__", &tokens_css);
-        std::fs::write(&home_output_path, home_html).unwrap();
-    }
+    // 首页（`/`）现在直接渲染管理后台：未登录是登录框、登录后是仪表盘。
+    // 落地页模板 `home_layout.html` 已删除，不再生成 `home.html`。
 
     // ── 管理后台：拼接 JS/CSS 模块生成 admin.html ──
     let admin_layout_path = manifest_dir.join("templates/admin_layout.html");

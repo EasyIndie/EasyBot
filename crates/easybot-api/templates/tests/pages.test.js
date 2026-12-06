@@ -62,7 +62,7 @@ describe('设计系统类', () => {
     '.page-header', '.page-title', '.page-desc', '.page-actions',
     '.section-title', '.card-flat', '.card-title',
     '.cell-primary', '.cell-sub', '.cell-muted', '.table-empty',
-    '.http-method', '.apidocs-op',
+    '.http-method', '.apidocs-layout', '.apidocs-nav-item', '.apidocs-main',
   ];
   it('布局用到的语义类都在 CSS 里定义', () => {
     for (const cls of required) {
@@ -70,13 +70,32 @@ describe('设计系统类', () => {
     }
   });
 
-  it('API 文档入口已移到管理后台（首页不再直链 /swagger）', () => {
+  it('API 文档入口在管理后台、且全站不再直链 /swagger', () => {
     const nav = tabButtons.map(btn => btn.dataset.tab);
     expect(nav).toContain('apidocs');
-    const homeLayout = readFileSync(
-      fileURLToPath(new URL('../home_layout.html', import.meta.url)),
-      'utf8',
-    );
-    expect(homeLayout).not.toContain('href="/swagger"');
+    // 首页就是管理后台（落地页模板已删除）：整份 admin 布局里不得出现 swagger 入口
+    expect(layout).not.toContain('href="/swagger"');
+  });
+
+  it('首页即登录页：登录门面有 logo / 标题 / 副标题 / 密码框 / 文档入口', () => {
+    const box = document.querySelector('.login-box');
+    expect(box, '缺少登录框').toBeTruthy();
+    expect(box.querySelector('.login-brand img'), '缺少 logo').toBeTruthy();
+    expect(box.querySelector('.login-brand h1')?.textContent).toContain('EasyBot');
+    expect(box.querySelector('.login-tagline'), '缺少副标题').toBeTruthy();
+    expect(box.querySelector('#login-password'), '缺少密码框').toBeTruthy();
+    expect(box.querySelector('.login-submit'), '缺少登录按钮').toBeTruthy();
+    // 项目文档入口在管理后台（登录框下方 + header）
+    const docsLinks = [...document.querySelectorAll('a[href="/docs"]')];
+    expect(docsLinks.length).toBeGreaterThanOrEqual(2);
+    expect(box.querySelector('a[href="/docs"]'), '登录框下方缺少文档入口').toBeTruthy();
+  });
+
+  it('下拉框统一用 .toolbar-select，不再写死像素宽度', () => {
+    for (const select of document.querySelectorAll('select')) {
+      expect(select.getAttribute('style') || '', `${select.id} 仍写死宽度`).not.toMatch(/width:\s*\d+px/);
+    }
+    expect(css).toContain('select.toolbar-select');
+    expect(css).toMatch(/appearance:\s*none/);
   });
 });

@@ -411,14 +411,14 @@ async function openDebugPanel(key) {
       <div class="dbg-section">
         <div class="dbg-section-title">${icon('flask', { size: 12 })} 请求模拟</div>
         <div class="dbg-sim-row">
-          <select id="debug-method" class="toolbar-select" style="width:110px">
+          <select id="debug-method" class="toolbar-select">
             ${['GET', 'POST', 'PUT', 'DELETE'].map(m => `<option value="${m}">${m}</option>`).join('')}
           </select>
           <input id="debug-path" list="debug-path-options" class="toolbar-input" value="/api/v1/messages/send" autocomplete="off" spellcheck="false">
           <datalist id="debug-path-options">
             ${DEBUG_SIM_PATHS.map(([m, p]) => `<option value="${p}">${m} ${p}</option>`).join('')}
           </datalist>
-          <select id="debug-target-select" class="toolbar-select" style="width:220px">
+          <select id="debug-target-select" class="toolbar-select">
             <option value="">（可选）不校验 Target</option>
           </select>
           <button class="btn btn-sm btn-primary" data-action="debug-simulate">${icon('play', { size: 12 })}模拟</button>

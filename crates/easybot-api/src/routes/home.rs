@@ -1,4 +1,4 @@
-//! 主页 + 与「API 文档」相关的公共页面。
+//! 与「API 文档 / 规格」相关的公共页面（首页已改为管理后台，见 server.rs）。
 //!
 //! 历史与取舍：首页曾经有一张「API 文档」卡片，直链 `/swagger`（utoipa 的 Swagger UI）。
 //! CSP 收紧到 `script-src 'nonce-…' 'strict-dynamic'` 之后，Swagger UI 的
@@ -10,20 +10,8 @@
 //! - 首页只留「文档中心（/docs）」与「管理后台」两张卡片；
 //! - `/swagger` 保留为一页说明，指引到管理后台（永远有内容，不再是白屏）。
 
-use crate::AppState;
-use axum::extract::{Extension, State};
+use axum::extract::Extension;
 use axum::response::Html;
-
-/// GET / — 项目主页
-pub async fn home_page(
-    Extension(csp): Extension<crate::csp::CspNonce>,
-    State(_state): State<AppState>,
-) -> Html<String> {
-    let html = include_str!("../../templates/gen/home.html")
-        .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
-    // 主页目前没有内联脚本，但仍然 stamp：将来加脚本时不会因为漏 nonce 静默失效
-    Html(csp.stamp(&html))
-}
 
 /// `GET /openapi.json`（`api.openapi_public: true`）：匿名可读的规格。
 pub async fn openapi_spec() -> axum::Json<utoipa::openapi::OpenApi> {

@@ -171,20 +171,35 @@ async fn security_defaults_hide_openapi_and_probe_details() {
         "explanation page must point at the admin API-docs tab, got: {swagger_body}"
     );
 
-    // 首页的「API 文档」卡片不能直链 /swagger（那会点进白屏）
+    // 首页 = 管理后台登录页：未登录时给登录门面，且文档入口在页面内（不再有落地页）
     let home = client().get(url(&addr, "/")).send().await.unwrap();
+    assert_eq!(home.status(), 200, "home page must be served");
     let home_html = home.text().await.unwrap();
+    for (needle, why) in [
+        ("login-overlay", "首页应当是登录门面"),
+        ("login-brand", "登录门面需要品牌区（logo + 标题）"),
+        ("login-password", "登录门面需要密码输入框"),
+    ] {
+        assert!(
+            home_html.contains(needle),
+            "home page missing {needle}: {why}"
+        );
+    }
     assert!(
         !home_html.contains("href=\"/swagger\""),
-        "home page must not link to an unmounted /swagger"
+        "home page must not link to the retired /swagger"
     );
     assert!(
         home_html.contains("href=\"/docs\""),
-        "home page must keep a working documentation link"
+        "documentation entry must live in the admin page now"
     );
     assert!(
-        !home_html.contains("__SWAGGER_CARD__"),
-        "placeholder must be substituted at request time"
+        !home_html.contains("__SWAGGER_CARD__") && !home_html.contains("__LOGO__"),
+        "no template placeholders may leak into the response"
+    );
+    assert!(
+        !home_html.contains("swagger-ui"),
+        "no Swagger UI assets may be referenced (CSP blocks them)"
     );
 
     // 4) 公共探针不泄漏版本号与 uptime

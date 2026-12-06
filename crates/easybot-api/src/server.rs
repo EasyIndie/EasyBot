@@ -804,8 +804,9 @@ pub fn create_router(state: AppState) -> Router {
 
     // ── 静态页面路由（无需认证）──
 
-    // 主页
-    let homepage = Router::new().route("/", get(routes::home::home_page));
+    // 首页 = 管理后台：未登录显示登录框，登录后直接进仪表盘。
+    // 这样只有一个入口（`/`），不再有「落地页 → 点卡片 → 再登录」的两跳。
+    let homepage = Router::new().route("/", get(routes::admin::admin_page));
     // 文档页
     let docs = Router::new().route("/docs", get(routes::docs::docs_page));
     // 管理后台（SPA + 密码登录 API，带严格的速率限制）

@@ -12,6 +12,8 @@ const sessionsView = {
 };
 let sessionsCache = [];
 const selectedSessions = new Set();
+// 批量模式：只有点了「批量操作」才出现前导选框（平时保持列表干净）
+let sessionsSelectMode = false;
 
 /** 修改列表视图状态（排序/分组/过滤）。测试与外部调用走这里，避免直接改内部对象。 */
 function setSessionsView(patch = {}) {
@@ -91,10 +93,12 @@ function renderSessionRow(s) {
   tr.setAttribute('data-session-key', s.key);
   const key = escapeHtml(String(s.key || ''));
   const botId = sessionBotIdOf(s);
-  tr.innerHTML = `<td class="col-select"><input type="checkbox" class="session-select" ${
-    selectedSessions.has(s.key) ? 'checked' : ''
-  } aria-label="选择会话"></td>
-    <td>
+  const selectCell = sessionsSelectMode
+    ? `<td class="col-select"><input type="checkbox" class="session-select" ${
+      selectedSessions.has(s.key) ? 'checked' : ''
+    } aria-label="选择会话"></td>`
+    : '';
+  tr.innerHTML = `${selectCell}<td>
     <div style="font-weight:600;color:var(--text-primary)">${escapeHtml(String(getDisplayName(s) || ''))}</div>
     <div class="session-key-copy" style="margin-top:5px;font-size:11px;color:var(--text-faint);font-family:var(--font-mono);cursor:pointer" title="点击复制">${key}</div>
   </td>
@@ -108,7 +112,7 @@ function renderSessionRow(s) {
       <button class="btn btn-sm session-rename">改名</button>
       <button class="btn btn-sm btn-danger session-delete">删除</button>
     </td>`;
-  tr.querySelector('.session-select').addEventListener('change', event => {
+  tr.querySelector('.session-select')?.addEventListener('change', event => {
     if (event.currentTarget.checked) selectedSessions.add(s.key);
     else selectedSessions.delete(s.key);
     syncSessionsSelection();
@@ -121,6 +125,10 @@ function renderSessionRow(s) {
 
 /** 多选状态 → 工具条（计数、批量删除按钮可用性、全选框状态）。 */
 function syncSessionsSelection() {
+  if (!sessionsSelectMode) {
+    selectedSessions.clear();
+    return;
+  }
   // 列表刷新后可能有 key 已不存在：以当前缓存为准收敛选择集
   const alive = new Set(sessionsCache.map(s => s.key));
   for (const key of [...selectedSessions]) {
@@ -162,21 +170,26 @@ function renderSessionsToolbar() {
     <div class="toolbar-row">
       <label class="toolbar-label" for="sessions-search">${icon('search', { size: 12 })}搜索</label>
       <input type="search" id="sessions-search" class="toolbar-input" placeholder="名称 / 会话 key / chat id" value="${escapeHtml(sessionsView.search)}" autocomplete="off">
-      <select id="sessions-platform-filter" class="toolbar-select" style="width:170px"><option value="">所有平台</option></select>
-      <select id="sessions-bot-filter" class="toolbar-select" style="width:190px"><option value="">所有 bot 实例</option></select>
+      <select id="sessions-platform-filter" class="toolbar-select"><option value="">所有平台</option></select>
+      <select id="sessions-bot-filter" class="toolbar-select"><option value="">所有 bot 实例</option></select>
       <label class="toolbar-label" for="sessions-group">分组</label>
-      <select id="sessions-group" class="toolbar-select" style="width:130px">
+      <select id="sessions-group" class="toolbar-select">
         <option value="none">不分组</option>
         <option value="platform">按平台</option>
         <option value="bot">按 bot 实例</option>
       </select>
       <label class="toolbar-label" for="sessions-sort">排序</label>
-      <select id="sessions-sort" class="toolbar-select" style="width:150px">
+      <select id="sessions-sort" class="toolbar-select">
         ${sortOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}
       </select>
       <span class="toolbar-spacer"></span>
-      <span id="sessions-selection-count" class="toolbar-selection"></span>
-      <button class="btn btn-sm btn-danger" id="sessions-batch-delete" disabled>${icon('trash', { size: 12 })}删除所选</button>
+      ${sessionsSelectMode ? `
+        <span id="sessions-selection-count" class="toolbar-selection"></span>
+        <button class="btn btn-sm btn-danger" id="sessions-batch-delete" disabled>${icon('trash', { size: 12 })}删除所选</button>
+        <button class="btn btn-sm" id="sessions-select-exit">退出批量</button>
+      ` : `
+        <button class="btn btn-sm" id="sessions-select-enter">${icon('check', { size: 12 })}批量操作</button>
+      `}
     </div>`;
   document.getElementById('sessions-group').value = sessionsView.group;
   document.getElementById('sessions-sort').value = sessionsView.sort;
@@ -201,8 +214,20 @@ function renderSessionsToolbar() {
     sessionsView.bot = event.currentTarget.value;
     renderSessionsTable(sessionsCache);
   });
-  document.getElementById('sessions-batch-delete').addEventListener('click', event => {
+  document.getElementById('sessions-batch-delete')?.addEventListener('click', event => {
     batchDeleteSessions(event.currentTarget);
+  });
+  document.getElementById('sessions-select-enter')?.addEventListener('click', () => {
+    sessionsSelectMode = true;
+    selectedSessions.clear();
+    renderSessionsToolbar();
+    renderSessionsTable(sessionsCache);
+  });
+  document.getElementById('sessions-select-exit')?.addEventListener('click', () => {
+    sessionsSelectMode = false;
+    selectedSessions.clear();
+    renderSessionsToolbar();
+    renderSessionsTable(sessionsCache);
   });
 }
 
@@ -252,8 +277,11 @@ function renderSessionsTable(sessions) {
   const wrapper = document.createElement('div');
   wrapper.className = 'table-wrapper';
   const table = document.createElement('table');
+  const selectHeader = sessionsSelectMode
+    ? '<th class="col-select"><input type="checkbox" id="sessions-select-all" aria-label="全选"></th>'
+    : '';
   table.innerHTML = `<thead><tr>
-      <th class="col-select"><input type="checkbox" id="sessions-select-all" aria-label="全选"></th>
+      ${selectHeader}
       <th>名称</th><th>平台 / Bot</th><th>类型</th><th>最近消息</th><th>创建时间</th><th>操作</th>
     </tr></thead>`;
   const tbody = document.createElement('tbody');
@@ -262,7 +290,7 @@ function renderSessionsTable(sessions) {
     if (group.title) {
       const header = document.createElement('tr');
       header.className = 'group-row';
-      header.innerHTML = `<td colspan="7">${escapeHtml(group.title)} · ${group.rows.length} 个会话</td>`;
+      header.innerHTML = `<td colspan="${sessionsSelectMode ? 7 : 6}">${escapeHtml(group.title)} · ${group.rows.length} 个会话</td>`;
       tbody.appendChild(header);
     }
     for (const session of group.rows) {
@@ -272,7 +300,7 @@ function renderSessionsTable(sessions) {
   }
   if (!visible) {
     const row = document.createElement('tr');
-    row.innerHTML = '<td colspan="7" style="text-align:center;color:var(--text-muted);padding:20px">没有符合筛选条件的会话</td>';
+    row.innerHTML = `<td colspan="${sessionsSelectMode ? 7 : 6}" class="table-empty">没有符合筛选条件的会话</td>`;
     tbody.appendChild(row);
   }
   table.appendChild(tbody);

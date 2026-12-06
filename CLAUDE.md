@@ -60,9 +60,11 @@ Plugins (easybot-plugin-sdk)  进程外适配器插件（独立可执行文件 �
 
 | 产物 (templates/gen/) | 源文件 |
 |---|---|
-| `admin.html` | `templates/admin_layout.html` + `admin.js` + `admin.css` |
+| `admin.html` | `templates/admin_layout.html` + `js/*.js` + `css/*.css`（**同时是首页 `/`**：未登录显示登录门面） |
 | `docs.html` | `templates/docs_layout.html` + `docs/*.md` + `vendor/` |
-| `home.html` | `templates/home_layout.html` |
+
+> 落地页模板 `home_layout.html` 已删除：`GET /` 直接渲染管理后台（登录框 → 仪表盘），
+> 项目文档入口在管理后台（header 与登录框下方），API 文档在「API 文档」页签。
 
 ### 管理后台前端迭代（改完立刻看，不要等部署）
 
