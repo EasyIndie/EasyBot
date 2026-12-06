@@ -6,6 +6,9 @@ html { touch-action: manipulation; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
 .header { background: var(--bg-secondary); border-bottom: 1px solid var(--border-default); padding: 12px 24px; display: flex; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 100; }
 .header h1 { font-size: 18px; color: var(--accent); }
+/* 导航区标题：图标 28px（原来 20px 太小），与文字基线对齐 */
+.header-title { display: flex; align-items: center; gap: 9px; font-size: 17px; letter-spacing: -0.01em; }
+.header-logo { display: block; width: 28px; height: 28px; flex: 0 0 auto; }
 .header .right { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; }
 
 .header .right .btn-logout { color: var(--danger); cursor: pointer; background: none; border: 1px solid var(--danger); padding: 4px 12px; border-radius: 6px; font-size: 13px; white-space: nowrap; }
@@ -173,7 +176,7 @@ label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom
   text-align: center;
 }
 .login-hero { display: flex; flex-direction: column; align-items: center; margin-bottom: 34px; }
-.login-hero img { display: block; margin-bottom: 14px; }
+.login-hero img { display: block; margin-bottom: 14px; width: 96px; height: 96px; }
 .login-hero h1 {
   font-size: 48px; font-weight: 700; letter-spacing: -1px;
   color: var(--accent); line-height: 1.1; margin-bottom: 10px;

@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>EasyBot 管理后台</title>
-<link rel="icon" type="image/png" sizes="32x32" href="__FAVICON__">
+<link rel="icon" type="image/png" sizes="64x64" href="__FAVICON__">
+<link rel="apple-touch-icon" href="__FAVICON__">
 <style>__ADMIN_CSS__</style>
 </head>
 <body>
@@ -12,7 +13,7 @@
 <div class="login-overlay" id="login-overlay" role="dialog" aria-modal="true" aria-label="管理员登录">
   <div class="login-box">
     <div class="login-hero">
-      <img src="__LOGO__" alt="EasyBot" width="96" height="96">
+      <img class="login-logo" src="__LOGO__" alt="EasyBot" width="96" height="96">
       <h1>EasyBot</h1>
       <p class="login-tagline">IM Gateway — 统一多平台即时通讯网关</p>
     </div>
@@ -28,7 +29,7 @@
 
 <!-- Header -->
 <header class="header">
-  <h1 style="font-size:16px;display:flex;align-items:center;gap:8px"><img src="__LOGO__" alt="" width="20" height="20" style="display:block;border-radius:3px"> EasyBot 管理后台</h1>
+  <h1 class="header-title"><img class="header-logo" src="__LOGO_SMALL__" alt="" width="28" height="28"> EasyBot 管理后台</h1>
   <div class="right">
     <a href="/docs" target="_blank" rel="noopener" class="header-link"><span data-icon="book" data-icon-size="14"></span>文档</a>
     <button class="btn-header" id="admin-password-btn" style="display:none" title="修改管理后台密码"><span data-icon="key" data-icon-size="13"></span>改密码</button>

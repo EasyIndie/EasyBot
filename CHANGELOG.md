@@ -27,6 +27,17 @@
 
 ### Changed
 
+- **图标清晰度：logo / 导航图标 / favicon 都按 2× 以上分辨率重新导出**：
+  - 根因：`templates/logo.png` 只有 64×64，却被登录页显示成 96px（放大必糊）；
+    导航区图标 20×20 也偏小；favicon 32×32 在高分屏上同样发虚。
+  - 现在从 `assets/EasyBot-Rounded.png`（1274×1274 原图）用 lanczos 重新导出：
+    `logo.png` **192×192**（登录 hero 显示 96 → 2×）、
+    `logo-small.png` **96×96**（导航区改用 `__LOGO_SMALL__` 显示 28px → 3.4×）、
+    `favicon.png` **64×64**（`sizes` 同步声明 64x64，并补 `apple-touch-icon`）；
+    全部保留 alpha 通道。
+  - 导航区标题改用 `.header-title` / `.header-logo` 语义类（图标 28px，原 20px），
+    登录 hero 的 logo 也走 `.login-logo`，不再在标签上写死内联尺寸。
+
 - **API 文档页支持 Try it out → Execute（真实请求）**：
   - 每个接口新增 「Try it out」：展开参数表单（路径参数 / 查询参数 / JSON 请求体，
     初值由 schema 生成的 Example Value 填充，输入值跨重渲染保留），点 **Execute**
