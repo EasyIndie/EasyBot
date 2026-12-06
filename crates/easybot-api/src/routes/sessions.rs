@@ -15,10 +15,14 @@ use easybot_core::types::session::SessionFilter;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
+/// 校验 subject 对某会话（bot 实例 + chat）是否有 action 权限。
+///
+/// `bot_id` 必须是**路由身份**（`Session::routing_id()`），不是 transport 类型：
+/// 同平台多实例共享 chat_id，用 `platform` 判定会跨实例越权。
 async fn require_session_target(
     state: &AppState,
     actor: &easybot_core::auth::AuthInfo,
-    platform: &str,
+    bot_id: &str,
     chat_id: &str,
     action: &str,
 ) -> Result<(), ApiError> {
@@ -27,12 +31,12 @@ async fn require_session_target(
     }
     match state
         .auth_manager
-        .target_authorized(&actor.subject_id, platform, chat_id, action)
+        .target_authorized(&actor.subject_id, bot_id, chat_id, action)
         .await
     {
         Ok(true) => Ok(()),
         Ok(false) => Err(ApiError(GatewayError::Forbidden(format!(
-            "subject is not authorized for {platform}:{chat_id}"
+            "subject is not authorized for {bot_id}:{chat_id}"
         )))),
         Err(error) => Err(ApiError(GatewayError::StorageError(error))),
     }
@@ -70,7 +74,8 @@ pub async fn list_sessions(
             .into_iter()
             .filter(|session| {
                 grants.iter().any(|grant| {
-                    (grant.platform == "*" || grant.platform == session.platform)
+                    // 按**路由身份**（bot id）判定：同平台多实例下 `platform` 会重叠
+                    (grant.bot_id == "*" || grant.bot_id == session.routing_id())
                         && (grant.chat_id == "*" || grant.chat_id == session.chat_id)
                         && grant
                             .actions
@@ -110,7 +115,7 @@ pub async fn get_session(
             require_session_target(
                 &state,
                 &actor,
-                &session.platform,
+                session.routing_id(),
                 &session.chat_id,
                 target_actions::SESSIONS_READ,
             )
@@ -165,7 +170,7 @@ pub async fn update_session(
     require_session_target(
         &state,
         &actor,
-        &session.platform,
+        session.routing_id(),
         &session.chat_id,
         target_actions::SESSIONS_MANAGE,
     )
@@ -246,17 +251,18 @@ pub async fn delete_session(
         require_session_target(
             &state,
             &actor,
-            &session.platform,
+            session.routing_id(),
             &session.chat_id,
             target_actions::SESSIONS_MANAGE,
         )
         .await?;
-    } else if let Some((platform, rest)) = key.split_once(':') {
+    } else if let Some((bot_id, rest)) = key.split_once(':') {
+        // 会话 key 的首段就是路由身份（bot id）
         let chat_id = rest.split(':').next().unwrap_or_default();
         require_session_target(
             &state,
             &actor,
-            platform,
+            bot_id,
             chat_id,
             target_actions::SESSIONS_MANAGE,
         )
@@ -387,7 +393,7 @@ pub async fn export_session_data(
     require_session_target(
         &state,
         &actor,
-        &session.platform,
+        session.routing_id(),
         &session.chat_id,
         target_actions::SESSIONS_READ,
     )
@@ -414,7 +420,7 @@ pub async fn export_session_data(
     let deliveries = state
         .message_store
         .list_outbound_deliveries_by_session(
-            &session.platform,
+            session.routing_id(),
             &session.chat_id,
             limit + 1,
             delivery_offset,

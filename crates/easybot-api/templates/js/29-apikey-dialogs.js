@@ -15,7 +15,7 @@ function buildPermHtml() {
     const dotColor = PERM_GROUP_COLORS[group.title] || '#6e7681';
     let itemsHtml = '';
     for (const p of group.items) {
-      const starAttr = p === '*' ? 'onchange="onStarPermissionChange()"' : '';
+      const starAttr = p === '*' ? 'data-action="star-permission"' : '';
       itemsHtml += `<label><input type="checkbox" class="perm-item" value="${p}" ${starAttr}><span>${p}</span></label>`;
     }
     html += `<div class="cg-group"><div class="cg-group-title"><span class="cg-dot" style="background:${dotColor}"></span>${group.title}</div><div class="cg-items">${itemsHtml}</div></div>`;
@@ -32,7 +32,7 @@ function showCreateDialog() {
   overlay.style.display = 'flex';
 
   let templateCards = KEY_TEMPLATES.map((t, i) => `
-    <div class="template-card" data-idx="${i}" onclick="selectTemplate(${i})">
+    <div class="template-card" data-idx="${i}" data-action="select-template">
       <div class="tpl-icon">${icon(t.icon, { size: 18 })}</div>
       <div class="tpl-name">${t.name}</div>
       <div class="tpl-desc">${t.desc}</div>
@@ -43,7 +43,7 @@ function showCreateDialog() {
     <div class="modal-card" style="max-width:680px;max-height:90vh;overflow-y:auto">
       <div class="modal-header">
         <h3>${icon('key')} 创建 API Key</h3>
-        <button class="modal-close" onclick="closeCreateDialog()">&times;</button>
+        <button class="modal-close" data-action="close-create">&times;</button>
       </div>
       <div style="padding:20px" id="create-form-area">
         <p style="color:var(--text-muted);margin-bottom:8px;font-size:13px">选择场景模板（点击快速填充配置）：</p>
@@ -64,7 +64,7 @@ function showCreateDialog() {
           <div id="create-permissions" class="checkbox-grid">${buildPermHtml()}</div>
         </div>
 
-        <button class="btn btn-primary" id="create-key-submit" onclick="submitCreateKey()" style="width:100%;margin-top:4px">${icon('check')} 创建 API Key</button>
+        <button class="btn btn-primary" id="create-key-submit" data-action="submit-create" style="width:100%;margin-top:4px">${icon('check')} 创建 API Key</button>
       </div>
 
       <div id="create-result" style="display:none;padding:20px">
@@ -76,18 +76,18 @@ function showCreateDialog() {
           <div class="key-warn">${icon('alert', { size: 13 })} 密钥只显示一次，关闭后无法再次查看</div>
           <div class="key-value" id="create-result-key"></div>
           <div class="key-actions">
-            <button class="btn btn-primary" onclick="copyResultKey()">${icon('copy')} 复制密钥</button>
-            <button class="btn" onclick="openDebugWithNewKey()">${icon('search')} 调试验证</button>
+            <button class="btn btn-primary" data-action="copy-result-key">${icon('copy')} 复制密钥</button>
+            <button class="btn" data-action="debug-with-new-key">${icon('search')} 调试验证</button>
           </div>
         </div>
         <div style="margin-top:12px;padding:12px;border:1px solid var(--border-muted);border-radius:8px;background:var(--bg-subtle)">
           <div style="font-size:13px;font-weight:600;margin-bottom:4px">下一步：配置 Target 授权</div>
           <div style="color:var(--text-muted);font-size:12px;margin-bottom:10px">API Key 只负责身份认证。当前 Subject 尚未授权任何平台或群组，客户端默认无法读取或发送业务数据。</div>
-          <button class="btn btn-primary" onclick="openTargetGrantsForCreatedKey()">${icon('shield')} 配置 Target 授权</button>
+          <button class="btn btn-primary" data-action="grants-for-created-key">${icon('shield')} 配置 Target 授权</button>
         </div>
         <div style="display:flex;gap:8px;margin-top:8px">
-          <button class="btn" onclick="resetCreateForm()" style="flex:1">${icon('refresh')} 再创建一个</button>
-          <button class="btn" onclick="closeCreateDialogAndRefresh()" style="flex:1">完成</button>
+          <button class="btn" data-action="reset-create" style="flex:1">${icon('refresh')} 再创建一个</button>
+          <button class="btn" data-action="close-create-refresh" style="flex:1">完成</button>
         </div>
       </div>
     </div>
@@ -305,7 +305,7 @@ function openDebugPanel(id, name, masked, subjectId, permissions = []) {
         <h3>${icon('search')} 调试: ${escapeHtml(name)}</h3>
         <div class="dbg-meta">${escapeHtml(masked)} · API Key 接口权限：${escapeHtml(permissionLabel)}</div>
       </div>
-      <button class="modal-close" onclick="closeDebugPanel()">&times;</button>
+      <button class="modal-close" data-action="close-debug">&times;</button>
     </div>
     <div style="padding:8px 16px;border-bottom:1px solid var(--border-muted)">
       <label class="dbg-key-label">输入要测试的 API Key（独立连接，不影响主页面）</label>
@@ -320,16 +320,16 @@ function openDebugPanel(id, name, masked, subjectId, permissions = []) {
         <div class="target-picker-empty">正在加载可用 Target...</div>
       </div>
       <div id="debug-target-grant-hint" style="color:var(--text-muted);font-size:12px;margin-top:6px">仅展示管理后台当前可见的活跃会话。</div>
-      <button class="btn btn-sm btn-primary" id="debug-target-verify-btn" onclick="debugVerifyTarget()" style="margin-top:8px">${icon('flask')} 验证所选 Target</button>
+      <button class="btn btn-sm btn-primary" id="debug-target-verify-btn" data-action="debug-verify-target" style="margin-top:8px">${icon('flask')} 验证所选 Target</button>
       <div id="debug-target-results" style="margin-top:8px"></div>
     </div>
     <div class="dbg-toolbar">
-      <button class="btn btn-sm btn-primary" id="debug-connect-btn" onclick="debugConnect()">${icon('link')} 连接</button>
-      <button class="btn btn-sm" id="debug-disconnect-btn" onclick="debugDisconnect()" disabled>${icon('stop')} 断开</button>
-      <button class="btn btn-sm" onclick="debugClearLog()">${icon('trash')} 清空日志</button>
+      <button class="btn btn-sm btn-primary" id="debug-connect-btn" data-action="debug-connect">${icon('link')} 连接</button>
+      <button class="btn btn-sm" id="debug-disconnect-btn" data-action="debug-disconnect" disabled>${icon('stop')} 断开</button>
+      <button class="btn btn-sm" data-action="debug-clear-log">${icon('trash')} 清空日志</button>
       <span id="debug-status" style="font-size:12px;color:var(--text-muted)">● 已断开</span>
     </div>
-    <div style="padding:8px 16px"><input type="text" id="debug-filter" placeholder="筛选事件..." oninput="debugFilterLog()" style="width:100%;font-size:12px"></div>
+    <div style="padding:8px 16px"><input type="text" id="debug-filter" placeholder="筛选事件..." data-input-action="debug-filter" style="width:100%;font-size:12px"></div>
     <div class="dbg-log" id="debug-log-container">
       <div class="dbg-empty">填入 Key 点击"连接"开始测试</div>
     </div>
@@ -680,4 +680,47 @@ function debugClearLog() {
 
 // （escapeHtml 见 utils.js）
 
+// ─── 事件委托（CSP：不允许 inline `on*=`）────────────────────────
+//
+// 背景：这些弹窗是运行时用 innerHTML 拼出来的，过去直接写 `onclick="fn()"`。
+// `script-src` 去掉 `'unsafe-inline'` 后浏览器会**拒绝执行**内联事件属性，
+// 于是按钮全部失灵（而且不报错到页面，只在 console 里留一条 CSP violation）。
+// 现在统一用 `data-action` / `data-input-action` + document 级委托：
+//   - 动态插入的节点不需要重新绑定；
+//   - 事件处理器清单集中在一处，便于审查（CSP 收紧的前提是这里没有 eval 风格调用）。
+const DIALOG_ACTIONS = {
+  'select-template': el => selectTemplate(Number(el.dataset.idx)),
+  'close-create': () => closeCreateDialog(),
+  'submit-create': () => submitCreateKey(),
+  'copy-result-key': () => copyResultKey(),
+  'debug-with-new-key': () => openDebugWithNewKey(),
+  'grants-for-created-key': () => openTargetGrantsForCreatedKey(),
+  'reset-create': () => resetCreateForm(),
+  'close-create-refresh': () => closeCreateDialogAndRefresh(),
+  'close-debug': () => closeDebugPanel(),
+  'debug-verify-target': () => debugVerifyTarget(),
+  'debug-connect': () => debugConnect(),
+  'debug-disconnect': () => debugDisconnect(),
+  'debug-clear-log': () => debugClearLog(),
+  'star-permission': () => onStarPermissionChange(),
+};
 
+const DIALOG_INPUT_ACTIONS = {
+  'debug-filter': () => debugFilterLog(),
+};
+
+document.addEventListener('click', event => {
+  const target = event.target.closest('[data-action]');
+  if (!target) return;
+  const handler = DIALOG_ACTIONS[target.dataset.action];
+  if (handler) handler(target, event);
+});
+
+for (const type of ['input', 'change']) {
+  document.addEventListener(type, event => {
+    const target = event.target.closest('[data-input-action]');
+    if (!target) return;
+    const handler = DIALOG_INPUT_ACTIONS[target.dataset.inputAction];
+    if (handler) handler(target, event);
+  });
+}

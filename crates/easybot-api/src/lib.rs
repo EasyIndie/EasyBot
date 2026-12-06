@@ -19,6 +19,7 @@ use tokio::sync::{Semaphore, broadcast};
 
 pub mod admin_auth;
 pub mod config_manager;
+pub mod csp;
 #[cfg(debug_assertions)]
 pub mod dev_assets;
 pub mod log_collector;
@@ -72,7 +73,9 @@ pub struct WsSerializedEvent {
     pub event_type: String,
     pub data: Arc<String>, // pre-serialized JSON data
     pub timestamp: i64,
-    pub platform: Option<String>,
+    /// 路由身份（bot 实例 id）。**不是** transport 类型 —— 同平台多实例下
+    /// 用 platform 做事件级授权会把 bot A 的事件推给只被授权 B 的 subject。
+    pub bot_id: Option<String>,
     pub chat_id: Option<String>,
 }
 
@@ -185,8 +188,11 @@ impl AppState {
                     obj["metadata"] = parsed;
                 }
                 // 序列化 data 部分一次，广播给所有 WS 客户端
-                let platform = event_data
-                    .get("platform")
+                // 身份优先取 bot_id/botId（路由身份），旧事件没有时回退 platform
+                let bot_id = event_data
+                    .get("botId")
+                    .or_else(|| event_data.get("bot_id"))
+                    .or_else(|| event_data.get("platform"))
                     .and_then(|value| value.as_str())
                     .map(str::to_ascii_lowercase);
                 let chat_id = event_data
@@ -198,7 +204,7 @@ impl AppState {
                     event_type: event.event_type,
                     data: Arc::new(data_json),
                     timestamp: event.timestamp,
-                    platform,
+                    bot_id,
                     chat_id,
                 };
                 let _ = ws_tx.send(serialized);

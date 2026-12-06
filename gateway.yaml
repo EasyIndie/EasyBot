@@ -36,7 +36,12 @@ api:
   # ── Prometheus 指标 ─────────────────────────────────────
   # metrics:
   #   enabled: true           # 默认开启
-  #   path: "/metrics"        # 指标端点路径
+  #   path: "/metrics"        # 相对 basePath → 实际端点是 /api/v1/metrics（不是 /metrics）
+  #                           # 需要 Bearer api-key；抓取配置见 docs/01「可观测性」
+
+  # ── 暴露面（公网实例保持默认即可）───────────────────────
+  # openapi_public: false     # true 时 /openapi.json 与 /swagger 匿名可读（仅本地/内网）
+  # probe_details: false      # true 时 /api/v1/live 与 /health 返回 version/uptime
 
   # ── API 速率限制 ────────────────────────────────────────
   # rateLimit:

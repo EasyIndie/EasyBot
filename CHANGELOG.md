@@ -1,5 +1,75 @@
 ## [Unreleased]
 
+### Security
+
+- **收紧公网暴露面（#240）**：`/openapi.json` 与 `/swagger` 默认关闭，
+  `/api/v1/live`、`/health` 默认不再返回版本号/uptime。
+  - `/openapi.json` 匿名访问现在是 **401**（仍可用 Bearer api-key 获取，自动化工具/契约测试
+    不受影响）；`/swagger` 默认 **404**（浏览器无法给 spec 请求附认证头，挂载也没有意义）。
+    本地开发/内网用 `api.openapi_public: true`（`EASYBOT_OPENAPI_PUBLIC=true`）打开。
+  - `version` / `schema_version` / `uptime` 由 `api.probe_details`（默认 `false`）控制，
+    内网监控需要时打开（`EASYBOT_PROBE_DETAILS=true`）。
+  - 理由：公开规格等于把完整攻击面（52 条管理路径及参数结构）免费交给扫描器；
+    精确版本号配合公开 CHANGELOG 可直接定位已知问题。
+- **CSP 去掉 `'unsafe-inline'` 与遗留第三方域（#242）**：
+  - `script-src` 改为 **nonce** 模式（`'nonce-<每次响应随机>' 'strict-dynamic'`），
+    不再包含 `'unsafe-inline'`，也不再白名单 `static.cloudflareinsights.com`
+    （页面从未使用该域）—— 注入的 `<script>` 与 `on*=` 属性不会再被执行；
+  - 其余指令同步收紧：`object-src 'none'`、`base-uri 'self'`、`form-action 'self'`、
+    `font-src 'self' data:`；
+  - 前端随之改造：`admin_layout` 的 `onclick="closeModal()"` 改为 id + 绑定；
+    API Key 弹窗里 14 处 `onclick`/`oninput`/`onchange` 改为 `data-action` +
+    文档级事件委托（动态插入的节点无需重新绑定）；
+  - 三方门禁：`scripts/check-csp-policy.sh`（策略本身）、`scripts/test-admin-xss.sh`
+    （布局脚本必须带 nonce、源码不得残留 inline 事件属性）、`templates/tests/csp.test.js`
+    （每个 `data-action` 都有处理器）；运行期断言在 `tests/api_integration.rs`
+    （响应头 nonce 与页面 nonce 一致，且页面不残留占位符）。
+
+### Fixed
+
+- **管理后台「回复」按钮用平台名当 target，导致回复必然失败**（用户反馈：
+  「接收消息正常，回复时发生错误」）：`renderMessageRow` 拼的是
+  `platform + ':' + chat_id`，而 `target` 首段必须是 **bot id**。默认 bot
+  （`bot_id == platform`）下看不出问题，一旦实例 id 与平台名不同（如生产
+  `feishu_orzmc`）回复就报 `'feishu' 是平台名，不是 bot id`。
+  现在回复用 `bot_id`（无则回退 platform），Target 输入框附带会话候选
+  （datalist 直接给 `botId:chatId`）与说明，消息表格新增 **Bot** 列。
+
+- **会话/事件/列表的授权判定用 `platform` 而不是 `bot_id`（跨实例越权）**：
+  `target_grants` 已按 `bot_id` 存储，但四处读取路径仍在用 transport 类型比较，
+  于是「授权了 `feishu_work`」会连带放行同平台 `feishu_home` 的**同一 chat**：
+  - `GET /sessions` 列表过滤（`grant.platform == session.platform`）；
+  - `GET/PUT/DELETE /sessions/{key}` 的会话级鉴权；
+  - `GET /chats/{platform}` 列表过滤；
+  - WebSocket 事件推送（用 `event.data.platform` 判定是否推给该 subject）。
+  现在统一走 `Session::routing_id()` / `bot_id`；新增回归测试
+  `sessions_list_scopes_grants_by_bot_id_not_platform`（同平台两 bot 共享 chat，
+  只授权其中一个 → 另一个不可见）。
+
+- **`target` 首段写成平台名时在单实例部署下直接被拒**：RFC-0002 之后首段语义是
+  bot id，但单 bot 部署（`bot_id == platform`）与存量脚本一直写平台名，多实例
+  部署升级时则会让老配置全部报错。新增 `AdapterManager::resolve_target_bot_id()`：
+  实例 id 原样；平台名 + **恰好一个**实例 → 自动解析到它；平台名 + 多个实例 →
+  400 并列出实例 id（**不猜测**，投错 bot 比报错更危险）。`/messages/send|batch|
+  edit|delete`、`/chats/{bot}`、创建 Target 授权都走这套规则。
+
+- **Target 授权接口只接受 `platform` 字段**：语义上它是路由身份但字段名是 transport，
+  前端也只能按平台名渲染。现在请求体接受 `bot_id`（推荐；`platform` 保留为兼容别名），
+  授权列表与选择器按 **Bot ID / Chat ID / 平台** 三列展示，同一平台的多实例共享
+  chat 时不再被合并成一条。
+
+- **启动日志把指标端点写成 `/metrics`，实际是 `/api/v1/metrics`（#241）**：
+  照日志配 Prometheus 会一直 404。现在日志打印**完整真实路径**并注明需要 Bearer api-key：
+
+  ```
+  INFO easybot: Prometheus metrics enabled at /api/v1/metrics (requires Bearer api-key; ...)
+  ```
+
+  同步修正 `metrics.rs` 两处注释、`gateway.yaml` 与脚手架模板里的 `metrics.path` 说明
+  （它是相对 `basePath` 的路径）。`docs/01` 新增「可观测性」小节，给出可直接抄的
+  Prometheus `scrape_config`（`metrics_path: /api/v1/metrics` + `authorization.credentials_file`），
+  以及「最小权限 key（只授 `MetricsRead`）」的做法。
+
 ## [0.0.49] - 2026-12-05
 
 ### Breaking Changes

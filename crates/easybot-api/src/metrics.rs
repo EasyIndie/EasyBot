@@ -1,6 +1,8 @@
 //! Prometheus 指标收集
 //!
-//! 提供 HTTP 请求指标、业务指标和 `/metrics` 端点。
+//! 提供 HTTP 请求指标与业务指标，并以 Prometheus 文本格式暴露在
+//! `{api.base_path}{api.metrics.path}`（默认 `/api/v1/metrics`，**需要 Bearer api-key**）。
+//! 抓取配置见 `docs/01 user-guide.md`「可观测性」。
 //! 通过 Tower 中间件自动记录请求数量、持续时间和状态码。
 
 use axum::{
@@ -498,7 +500,7 @@ fn is_uuid(s: &str) -> bool {
     len == 32 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// `/metrics` 端点处理器
+/// 指标端点处理器（挂在 `{base_path}{metrics.path}`，默认 `/api/v1/metrics`）
 ///
 /// 从 AppState 中提取 MetricsRegistry 并渲染 Prometheus 格式。
 pub async fn metrics_handler(

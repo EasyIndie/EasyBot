@@ -812,7 +812,14 @@ async fn main() -> anyhow::Result<()> {
     // 创建指标注册表
     let metrics_registry = if config.api.metrics.enabled {
         let reg = Arc::new(easybot_api::metrics::MetricsRegistry::new());
-        tracing::info!("Prometheus metrics enabled at {}", config.api.metrics.path);
+        // 真实路径是 `{api.base_path}{api.metrics.path}`（默认 `/api/v1/metrics`），
+        // 而且**需要 Bearer api-key**。此前这里只打印 `metrics.path`（`/metrics`），
+        // 照日志配 Prometheus 会一直拿到 404（issue #241）。
+        tracing::info!(
+            "Prometheus metrics enabled at {}{} (requires Bearer api-key; scrape config: docs/01 user-guide.md「可观测性」)",
+            config.api.base_path,
+            config.api.metrics.path
+        );
         Some(reg)
     } else {
         tracing::info!("Prometheus metrics disabled");

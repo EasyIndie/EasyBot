@@ -157,8 +157,11 @@
   <div class="card" style="margin-bottom:16px">
     <h3 style="display:flex;align-items:center;gap:6px"><span data-icon="send"></span>发送测试消息</h3>
     <div class="form-group">
-      <label>Target (<code>botId:chatId</code>；单 bot 部署下 botId 即平台名)</label>
-      <input type="text" id="msg-target" placeholder="例如: telegram:123456">
+      <label>Target (<code>botId:chatId</code>)</label>
+      <input type="text" id="msg-target" list="msg-target-options" placeholder="例如: telegram:123456 或 feishu_orzmc:oc_xxx" autocomplete="off">
+      <datalist id="msg-target-options"></datalist>
+      <div class="field-note">首段是 <b>bot 实例 id</b>（Bots 页「Bot ID」列），不是平台名。
+        该平台只有一个实例时可以只写平台名；多个实例时必须写实例 id。</div>
     </div>
     <div class="form-group">
       <label>Text</label>
@@ -189,7 +192,7 @@
   </div>
   <div id="messages-loading" class="loading">加载中...</div>
   <div id="messages-content" style="display:none">
-    <div class="table-wrapper"><table><thead><tr><th>时间</th><th>平台</th><th>Chat</th><th>角色</th><th>类型</th><th>消息</th><th style="width:70px">操作</th></tr></thead><tbody id="msg-list"></tbody></table></div>
+    <div class="table-wrapper"><table><thead><tr><th>时间</th><th>Bot</th><th>平台</th><th>Chat</th><th>角色</th><th>类型</th><th>消息</th><th style="width:70px">操作</th></tr></thead><tbody id="msg-list"></tbody></table></div>
     <div style="text-align:center;margin-top:12px"><button class="btn" id="msg-load-more" style="display:none">加载更多</button></div>
   </div>
 </section>
@@ -425,7 +428,7 @@
   <div class="modal-card">
     <div class="modal-header">
       <h3 id="modal-title"></h3>
-      <button class="modal-close" onclick="closeModal()" aria-label="关闭">&times;</button>
+      <button class="modal-close" id="modal-close" aria-label="关闭">&times;</button>
     </div>
     <pre id="modal-body"></pre>
   </div>
@@ -434,6 +437,6 @@
 <!-- Hidden: store last log timestamp for incremental polling -->
 <div id="log-since" style="display:none">0</div>
 
-<script>__ADMIN_JS__</script>
+<script nonce="__CSP_NONCE__">__ADMIN_JS__</script>
 </body>
 </html>

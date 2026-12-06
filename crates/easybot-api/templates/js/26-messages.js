@@ -15,6 +15,8 @@ function prependNewMessagesFromEvent(msg) {
   const tbody = document.getElementById('msg-list');
   const tr = renderMessageRow({
     timestamp: data.timestamp,
+    // 事件里的身份字段可能是 snake_case（落库结构）或 camelCase（适配器 payload）
+    bot_id: data.bot_id || data.botId,
     platform: data.platform,
     chat_id: data.chat_id,
     text: data.text,
@@ -84,6 +86,27 @@ document.getElementById('msg-platform-filter').addEventListener('change', () => 
 document.getElementById('msg-refresh').addEventListener('click', () => { msgCursor = null; loadedMsgIds.clear(); loadMessages(); });
 document.getElementById('msg-load-more').addEventListener('click', () => { loadMessages(true); });
 
+// 填充 Target 候选（datalist）：直接给会话 key（`botId:chatId`），
+// 手写 target 的首段最容易写成平台名 —— 多实例下会被服务端拒绝。
+async function refreshTargetOptions() {
+  const list = document.getElementById('msg-target-options');
+  if (!list) return;
+  try {
+    const data = await api('/api/v1/sessions');
+    const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    list.innerHTML = [...new Map(sessions
+      .filter(session => session.key && session.chat_id)
+      .map(session => [session.key, session]))
+      .values()]
+      .map(session => {
+        const name = session.custom_name || session.source?.chat_name || '';
+        const label = name ? `${session.key} · ${name}` : session.key;
+        return `<option value="${escapeHtml(String(session.key))}">${escapeHtml(String(label))}</option>`;
+      })
+      .join('');
+  } catch (_) { /* 候选只是辅助，失败不影响手工输入 */ }
+}
+
 async function loadMessages(append = false) {
   const loading = document.getElementById('messages-loading');
   const content = document.getElementById('messages-content');
@@ -106,6 +129,7 @@ async function loadMessages(append = false) {
     if (botFilter) params.set('bot', botFilter);
     if (msgCursor) params.set('before', msgCursor);
     const data = await api('/api/v1/messages?' + params.toString(), { signal });
+    refreshTargetOptions();
     const tbody = document.getElementById('msg-list');
     if (!append) tbody.innerHTML = '';
     for (const m of data.messages) {

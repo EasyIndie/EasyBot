@@ -36,3 +36,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run lint
+      # CSP 收紧（#242）：script-src 不得含 unsafe-inline / 外部域，
+      # 布局里的 <script> 必须带 nonce 占位符，源码不得残留 inline on*= 事件属性
+      - name: CSP / no-inline-script gate
+        working-directory: .
+        run: bash scripts/test-admin-xss.sh

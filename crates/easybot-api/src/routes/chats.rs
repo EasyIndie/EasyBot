@@ -41,10 +41,12 @@ pub async fn list_chats(
     let chats: Vec<serde_json::Value> = sessions
         .iter()
         .filter(|session| {
-            session.platform == platform
+            // 路径参数既可以是 bot id（路由身份），也可以是 transport 类型（历史用法）
+            (session.routing_id() == platform || session.platform == platform)
                 && (is_global
                     || grants.iter().any(|grant| {
-                        (grant.platform == "*" || grant.platform == session.platform)
+                        // 授权按 bot id 判定（同平台多实例下 platform 会重叠）
+                        (grant.bot_id == "*" || grant.bot_id == session.routing_id())
                             && (grant.chat_id == "*" || grant.chat_id == session.chat_id)
                             && grant
                                 .actions
@@ -82,12 +84,19 @@ pub async fn get_chat(
     Extension(actor): Extension<easybot_core::auth::AuthInfo>,
     Path((platform, chat_id)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    // 路径首段是路由身份（bot id）；写成平台名时按「该平台唯一实例」解析，
+    // 多实例则报错（与 /messages/send 同一套规则，避免授权判定错位）。
+    let bot_id = match state.adapter_manager.resolve_target_bot_id(&platform).await {
+        Ok(Some(bot_id)) => bot_id,
+        Ok(None) => platform.clone(),
+        Err(hint) => return Err(ApiError(GatewayError::InvalidRequest(hint))),
+    };
     if !easybot_core::auth::permissions::has_global_target_access(&actor) {
         match state
             .auth_manager
             .target_authorized(
                 &actor.subject_id,
-                &platform,
+                &bot_id,
                 &chat_id,
                 target_actions::SESSIONS_READ,
             )
@@ -96,13 +105,13 @@ pub async fn get_chat(
             Ok(true) => {}
             Ok(false) => {
                 return Err(ApiError(GatewayError::Forbidden(format!(
-                    "subject is not authorized for {platform}:{chat_id}"
+                    "subject is not authorized for {bot_id}:{chat_id}"
                 ))));
             }
             Err(error) => return Err(ApiError(GatewayError::StorageError(error))),
         }
     }
-    let key = format!("{}:{}", platform, chat_id);
+    let key = format!("{}:{}", bot_id, chat_id);
     match state.session_manager.get(&key) {
         Some(session) => Ok(Json(serde_json::json!({
             "chatId": session.chat_id,

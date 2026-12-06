@@ -52,6 +52,10 @@ logging:
   level: "info"
 api:
   raw_payload_enabled: true
+  # 本地测试环境显式公开 OpenAPI/Swagger（web_audit 用它做路由 ↔ 规格双向比对）；
+  # 生产默认关闭，见 docs/01「公网部署收敛暴露面」。
+  openapi_public: true
+  probe_details: true
 """
     gw = home / "gateway.yaml"
     gw.write_text(gateway, encoding="utf-8")

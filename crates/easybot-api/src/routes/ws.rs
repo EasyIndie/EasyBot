@@ -284,9 +284,9 @@ async fn handle_ws(socket: WebSocket, state: AppState, _permit: OwnedSemaphorePe
                                 // Management principals with the explicit `*`
                                 // permission are authorized for every target.
                             } else {
-                            let (Some(subject_id), Some(platform), Some(chat_id)) = (
+                            let (Some(subject_id), Some(bot_id), Some(chat_id)) = (
                                 subject_id.as_deref(),
-                                serialized.platform.as_deref(),
+                                serialized.bot_id.as_deref(),
                                 serialized.chat_id.as_deref(),
                             ) else {
                                 warn!(event_type = %serialized.event_type, "dropping target event without authorization scope");
@@ -296,7 +296,7 @@ async fn handle_ws(socket: WebSocket, state: AppState, _permit: OwnedSemaphorePe
                                 .auth_manager
                                 .target_authorized(
                                     subject_id,
-                                    platform,
+                                    bot_id,
                                     chat_id,
                                     target_action,
                                 )

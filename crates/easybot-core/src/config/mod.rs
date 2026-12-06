@@ -110,6 +110,42 @@ pub fn validate_production_config(
     }
 }
 
+/// 把 `api:` 段里文档惯用的 snake_case 键改成结构体期望的 camelCase。
+///
+/// 背景：`ApiConfig` 是 `rename_all = "camelCase"`，但脚手架模板、`docs/01`、
+/// 测试环境配置里都写 `raw_payload_enabled` / `openapi_public` / `probe_details`。
+/// serde 默认**静默忽略**未知键，表现为「按文档配了却不生效」；
+/// 而改用 `#[serde(alias = ...)]` 又会在 `gateway.local.yaml` 深合并时
+/// 产生 `openapiPublic` + `openapi_public` 两个键 → `duplicate field` → 整份
+/// 本地覆盖被丢弃。因此在**解析前改写键名**，两条路径都安全。
+pub fn normalize_api_keys(value: &mut serde_yaml::Value) {
+    const ALIASES: [(&str, &str); 4] = [
+        ("base_path", "basePath"),
+        ("raw_payload_enabled", "rawPayloadEnabled"),
+        ("openapi_public", "openapiPublic"),
+        ("probe_details", "probeDetails"),
+    ];
+    let Some(api) = value
+        .as_mapping_mut()
+        .and_then(|root| root.get_mut(serde_yaml::Value::from("api")))
+        .and_then(|api| api.as_mapping_mut())
+    else {
+        return;
+    };
+    for (snake, camel) in ALIASES {
+        let snake_key = serde_yaml::Value::from(snake);
+        let camel_key = serde_yaml::Value::from(camel);
+        if api.contains_key(&camel_key) {
+            // 两种写法同时出现时以 camelCase 为准（与结构体一致），丢弃别名键
+            api.remove(&snake_key);
+            continue;
+        }
+        if let Some(found) = api.remove(&snake_key) {
+            api.insert(camel_key, found);
+        }
+    }
+}
+
 /// 加载配置文件
 ///
 /// 从指定路径加载 YAML 配置，解析环境变量引用。
@@ -126,7 +162,11 @@ pub async fn load_config(path: &Path) -> Result<GatewayConfig, crate::types::err
     // 解析环境变量引用
     let resolved = resolve_env_vars(&content);
 
-    let config: GatewayConfig = serde_yaml::from_str(&resolved).map_err(|e| {
+    let mut value: serde_yaml::Value = serde_yaml::from_str(&resolved).map_err(|e| {
+        crate::types::error::GatewayError::ConfigError(format!("failed to parse config: {}", e))
+    })?;
+    normalize_api_keys(&mut value);
+    let config: GatewayConfig = serde_yaml::from_value(value).map_err(|e| {
         crate::types::error::GatewayError::ConfigError(format!("failed to parse config: {}", e))
     })?;
 
@@ -156,9 +196,12 @@ pub async fn load_config_value(
     // 解析环境变量引用
     let resolved = resolve_env_vars(&content);
 
-    serde_yaml::from_str(&resolved).map_err(|e| {
+    let mut value: serde_yaml::Value = serde_yaml::from_str(&resolved).map_err(|e| {
         crate::types::error::GatewayError::ConfigError(format!("failed to parse config: {}", e))
-    })
+    })?;
+    // 覆盖层同样规范化：否则 snake_case 键会在深合并时与 base 的 camelCase 键并存
+    normalize_api_keys(&mut value);
+    Ok(value)
 }
 
 /// 校验配置中的 webhook URL（防 SSRF）。
@@ -569,6 +612,18 @@ api:
     heartbeatIntervalSecs: 30
   # 透传各平台原始 payload（开发调试用），也可通过环境变量 EASYBOT_RAW_PAYLOAD_ENABLED 覆盖
   # raw_payload_enabled: ${EASYBOT_RAW_PAYLOAD_ENABLED:-false}
+  # 公开 OpenAPI 规格（/openapi.json + /swagger）。默认 false：
+  #   /openapi.json 需要 Bearer api-key，/swagger 不挂载。
+  #   只在本地开发/受信网络打开 —— 公开规格等于把完整攻击面交给扫描器（issue #240）。
+  # openapi_public: ${EASYBOT_OPENAPI_PUBLIC:-false}
+  # 在 /api/v1/live 与 /health 中返回 version / schema_version / uptime。
+  # 默认 false（公网探针不泄漏精确版本号）；内网监控可打开。
+  # probe_details: ${EASYBOT_PROBE_DETAILS:-false}
+  # Prometheus 指标：真实端点是 {basePath}{metrics.path}，
+  # 即默认 /api/v1/metrics（**不是** /metrics），且需要 Bearer api-key。
+  #   metrics:
+  #     enabled: true
+  #     path: "/metrics"        # 相对 basePath 的路径
 
 storage:
   storageType: "sqlite"

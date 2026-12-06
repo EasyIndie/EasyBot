@@ -15,12 +15,14 @@ use utoipa::ToSchema;
 ///
 /// 开发期（`EASYBOT_DEV_ASSETS=1` + debug 构建）改为**每次请求从磁盘组装**：
 /// 改 `templates/js/*.js` / `css/*.css` 后刷新浏览器即生效，不必重新编译。
-pub async fn admin_page() -> axum::response::Response {
+pub async fn admin_page(
+    Extension(csp): Extension<crate::csp::CspNonce>,
+) -> axum::response::Response {
     use axum::response::IntoResponse;
 
     #[cfg(debug_assertions)]
     if crate::dev_assets::enabled() {
-        return match crate::dev_assets::render_admin(true) {
+        return match crate::dev_assets::render_admin(true).map(|html| csp.stamp(&html)) {
             Ok(html) => (
                 [
                     (axum::http::header::CACHE_CONTROL, "no-store"),
@@ -37,7 +39,7 @@ pub async fn admin_page() -> axum::response::Response {
         };
     }
 
-    Html(include_str!("../../templates/gen/admin.html")).into_response()
+    Html(csp.stamp(include_str!("../../templates/gen/admin.html"))).into_response()
 }
 
 /// GET /admin/_dev/revision — 开发期模板指纹（供页面自动刷新）
@@ -343,7 +345,13 @@ pub struct CreateApiKeyResponse {
 
 #[derive(Deserialize, ToSchema)]
 pub struct CreateTargetGrantRequest {
-    pub platform: String,
+    /// bot 实例 id（路由身份）。**推荐使用**；与 `platform` 二选一。
+    #[serde(default)]
+    pub bot_id: Option<String>,
+    /// 兼容字段：RFC-0002 之前这里是路由身份；现在若只填它，
+    /// 会按「平台名 → 唯一实例」规则解析（多实例时报错，不猜测）。
+    #[serde(default)]
+    pub platform: Option<String>,
     pub chat_id: String,
     pub actions: Vec<String>,
 }
@@ -388,9 +396,21 @@ pub async fn create_target_grant(
     Path(subject_id): Path<String>,
     Json(body): Json<CreateTargetGrantRequest>,
 ) -> Result<Json<easybot_core::auth::TargetGrant>, ApiError> {
-    // `platform` 字段在 RFC-0002 之后表示路由身份（bot_id）；
-    // transport 类型由适配器管理器解析（单 bot 部署下二者相同）。
-    let bot_id = body.platform.clone();
+    // 路由身份 = bot id。优先 `bot_id`；只给 `platform` 时按「平台名 → 唯一实例」解析，
+    // 多实例直接报错（授权给哪个 bot 必须明确，不能猜测）。
+    let segment = match body.bot_id.as_deref().or(body.platform.as_deref()) {
+        Some(value) if !value.trim().is_empty() => value.trim().to_string(),
+        _ => {
+            return Err(ApiError(GatewayError::InvalidRequest(
+                "bot_id is required (or legacy field platform)".into(),
+            )));
+        }
+    };
+    let bot_id = match state.adapter_manager.resolve_target_bot_id(&segment).await {
+        Ok(Some(bot_id)) => bot_id,
+        Ok(None) => segment,
+        Err(hint) => return Err(ApiError(GatewayError::InvalidRequest(hint))),
+    };
     let platform_type = state
         .adapter_manager
         .resolve_transport(&bot_id)
@@ -416,6 +436,7 @@ pub async fn create_target_grant(
             &format!("target_grant:{}", grant.id),
             serde_json::json!({
                 "subject_id": grant.subject_id,
+                "bot_id": grant.bot_id,
                 "platform": grant.platform,
                 "chat_id": grant.chat_id,
                 "actions": grant.actions,

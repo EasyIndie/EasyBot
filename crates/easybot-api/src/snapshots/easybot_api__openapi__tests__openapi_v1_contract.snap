@@ -5383,6 +5383,14 @@ expression: "ApiDoc::openapi()"
           "metrics": {
             "$ref": "#/components/schemas/MetricsConfig"
           },
+          "openapiPublic": {
+            "type": "boolean",
+            "description": "是否**公开** OpenAPI 规格（`/openapi.json` + `/swagger`）。\n\n默认 `false`：`/openapi.json` 需要 Bearer api-key，`/swagger` 不挂载。\n公网实例上公开规格等于把完整攻击面清单（52 条管理路径）免费交给扫描器，\n因此只在受信网络/本地开发时打开。"
+          },
+          "probeDetails": {
+            "type": "boolean",
+            "description": "是否在公开探针 `/api/v1/live` 中返回版本号与 uptime。\n\n默认 `false`：探针只回 `{\"status\":\"alive\"}`。版本号会配合公开的 CHANGELOG\n直接定位已知问题，uptime 还能暴露\"什么时候重启过\"，需要时（内网监控）再打开。"
+          },
           "rateLimit": {
             "$ref": "#/components/schemas/RateLimitConfig"
           },
@@ -6661,7 +6669,6 @@ expression: "ApiDoc::openapi()"
       "CreateTargetGrantRequest": {
         "type": "object",
         "required": [
-          "platform",
           "chat_id",
           "actions"
         ],
@@ -6672,11 +6679,22 @@ expression: "ApiDoc::openapi()"
               "type": "string"
             }
           },
+          "bot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "bot 实例 id（路由身份）。**推荐使用**；与 `platform` 二选一。"
+          },
           "chat_id": {
             "type": "string"
           },
           "platform": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "兼容字段：RFC-0002 之前这里是路由身份；现在若只填它，\n会按「平台名 → 唯一实例」规则解析（多实例时报错，不猜测）。"
           }
         }
       },
@@ -7018,9 +7036,6 @@ expression: "ApiDoc::openapi()"
         "description": "健康检查响应",
         "required": [
           "status",
-          "version",
-          "schema_version",
-          "uptime",
           "adapters",
           "sessions"
         ],
@@ -7029,9 +7044,12 @@ expression: "ApiDoc::openapi()"
             "$ref": "#/components/schemas/AdapterSummary"
           },
           "schema_version": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "数据库 schema 版本"
+            "description": "数据库 schema 版本（仅 `api.probe_details: true`）"
           },
           "sessions": {
             "$ref": "#/components/schemas/SessionSummary"
@@ -7041,13 +7059,20 @@ expression: "ApiDoc::openapi()"
             "example": "healthy"
           },
           "uptime": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "服务运行时间（秒）"
+            "description": "服务运行时间（秒，仅 `api.probe_details: true`）"
           },
           "version": {
-            "type": "string",
-            "example": "0.1.0"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "仅在 `api.probe_details: true` 时返回（默认不泄漏精确版本号）",
+            "example": "0.0.49"
           }
         }
       },
@@ -7834,20 +7859,26 @@ expression: "ApiDoc::openapi()"
       "ProbeResponse": {
         "type": "object",
         "required": [
-          "status",
-          "version",
-          "uptime"
+          "status"
         ],
         "properties": {
           "status": {
             "type": "string"
           },
           "uptime": {
-            "type": "integer",
-            "format": "int64"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "仅在 `api.probe_details: true` 时返回"
           },
           "version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "仅在 `api.probe_details: true` 时返回（默认不泄漏精确版本号）"
           }
         }
       },

@@ -5,7 +5,7 @@
 use axum::{
     Router,
     extract::State,
-    http::{Method, Request, header},
+    http::{HeaderMap, Method, Request, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -323,12 +323,45 @@ fn matches_adapter_action(method: &Method, path: &str) -> bool {
     }
 }
 
+/// `/openapi.json`（`api.openapi_public: false` 时）：必须带有效 Bearer api-key。
+///
+/// 不挂在认证中间件链上（该链路会记录计量并要求 key 的权限），这里只做「是不是
+/// 持有有效 key」的最小判断：能认证通过就返回规格，否则 401 且不透露任何 schema。
+async fn openapi_authenticated(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let provided = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "));
+    match provided {
+        Some(key) if state.auth_manager.authenticate(key).await.is_ok() => {
+            let spec = ApiDoc::openapi();
+            match spec.to_json() {
+                Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
+                Err(error) => {
+                    tracing::error!(%error, "failed to serialize OpenAPI spec");
+                    ApiError(GatewayError::Internal(
+                        "failed to serialize OpenAPI spec".into(),
+                    ))
+                    .into_response()
+                }
+            }
+        }
+        _ => ApiError(GatewayError::Unauthorized(
+            "OpenAPI spec requires an API key (set api.openapi_public: true for local development)"
+                .into(),
+        ))
+        .into_response(),
+    }
+}
+
 /// CSP, anti-caching and correlation headers.
-async fn security_headers_middleware(req: Request<axum::body::Body>, next: Next) -> Response {
-    // NOTE: 'unsafe-inline' is required because all assets (CSS/JS) are embedded
-    // inline in a single HTML file by build.rs. This is a local admin panel, not
-    // a public-facing site — the inline content comes from trusted source files.
-    const CSP_VALUE: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data:; frame-ancestors 'none';";
+async fn security_headers_middleware(mut req: Request<axum::body::Body>, next: Next) -> Response {
+    // 页面脚本由 build.rs 内联进单个 HTML，不能靠 `script-src 'self'` 放行；
+    // 也不能留 `'unsafe-inline'`（XSS 可以直接执行注入脚本）。方案：每次响应
+    // 生成一个 nonce（#242），页面 handler 用 `CspNonce::stamp` 打到 `<script>` 上。
+    let nonce = crate::csp::CspNonce::generate();
+    req.extensions_mut().insert(nonce.clone());
+    let csp_value = crate::csp::policy(&nonce.0);
     let sensitive_response = req.uri().path().starts_with("/api/")
         || req.uri().path().starts_with("/admin")
         || req.uri().path().starts_with("/swagger")
@@ -364,11 +397,13 @@ async fn security_headers_middleware(req: Request<axum::body::Body>, next: Next)
         );
     }
 
-    // Content-Security-Policy
-    parts.headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        axum::http::HeaderValue::from_static(CSP_VALUE),
-    );
+    // Content-Security-Policy（nonce 每次响应不同，因此不能是静态 HeaderValue）
+    match axum::http::HeaderValue::from_str(&csp_value) {
+        Ok(value) => {
+            parts.headers.insert(header::CONTENT_SECURITY_POLICY, value);
+        }
+        Err(error) => tracing::error!(%error, "failed to build CSP header"),
+    }
 
     // Prevent clickjacking
     parts.headers.insert(
@@ -684,8 +719,17 @@ pub fn create_router(state: AppState) -> Router {
         ));
     let api_routes = api_routes.merge(ws_routes);
 
-    // OpenAPI 文档路径（Swagger UI，无需认证）
-    let swagger = SwaggerUi::new("/swagger").url("/openapi.json", ApiDoc::openapi());
+    // ── OpenAPI 规格 / Swagger UI ──
+    //
+    // 默认**不公开**（`api.openapi_public: false`）：
+    //   - `/openapi.json` 需要 Bearer api-key —— 自动化工具（客户端生成、契约测试）
+    //     仍能拿到规格，但匿名扫描器拿不到；
+    //   - `/swagger` 完全不挂载 —— 浏览器无法给 spec 请求附加认证头，挂载也没有意义。
+    //
+    // 理由：公开规格等于把完整攻击面（含 52 条管理路径及其参数结构）免费交给扫描器，
+    // 反代一旦漏配某个 location 的鉴权，暴露的就是整套控制面。
+    // 本地开发/受信网络用 `api.openapi_public: true`（或 `EASYBOT_OPENAPI_PUBLIC=true`）打开。
+    let openapi_public = state.config.api.openapi_public;
 
     // ── HTTP 指标中间件（记录请求计数和耗时）──
     let metrics_middleware =
@@ -776,12 +820,15 @@ pub fn create_router(state: AppState) -> Router {
 
     // 基础路径
     let base_path = &state.config.api.base_path;
-    Router::new()
-        .merge(homepage)
-        .merge(docs)
-        .merge(admin)
-        .merge(swagger)
-        .nest(base_path, api_routes)
+    let mut app = Router::new().merge(homepage).merge(docs).merge(admin);
+    app = if openapi_public {
+        // 显式开启：Swagger UI + 匿名可读的规格（仅限受信网络/本地开发）
+        app.merge(SwaggerUi::new("/swagger").url("/openapi.json", ApiDoc::openapi()))
+    } else {
+        // 默认：规格仍可通过 Bearer api-key 获取（自动化工具需要），UI 不挂载
+        app.route("/openapi.json", get(openapi_authenticated))
+    };
+    app.nest(base_path, api_routes)
         .layer(trace_layer)
         .layer(RequestBodyLimitLayer::new(10 * 1024 * 1024)) // 10MB
         .layer(cors)

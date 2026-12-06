@@ -116,7 +116,7 @@ pub fn render_admin(inject_reload: bool) -> Result<String, String> {
         .replace("__LOGO__", &png_to_data_uri(&root.join("logo.png")));
 
     if inject_reload {
-        let reload = r#"<script>
+        let reload = r#"<script nonce="__CSP_NONCE__">
 /* EasyBot dev assets: 轮询 revision，源码变更后自动刷新 */
 (function () {
   let current = '';

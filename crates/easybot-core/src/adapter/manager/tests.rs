@@ -1049,6 +1049,65 @@ async fn test_two_bots_same_platform_are_isolated() {
     assert!(manager.adapters.read().await.contains_key("mock-b"));
 }
 
+/// target 首段的三种情况：实例 id 原样、平台名 + 唯一实例 → 该实例、
+/// 平台名 + 多个实例 → 明确报错（**不猜测**，投错 bot 比报错危险得多）。
+#[tokio::test]
+async fn resolve_target_bot_id_handles_platform_names() {
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+
+    // 同平台两个实例 + 另一平台的单实例
+    let bots = BotsFile::new(vec![
+        bot_config("feishu_work", "test-mock", true),
+        bot_config("feishu_home", "test-mock", true),
+        bot_config("tg", "test-mock", true),
+    ]);
+    manager.set_bots(bots.clone()).await;
+
+    // 1) 实例 id → 原样
+    assert_eq!(
+        manager.resolve_target_bot_id("feishu_work").await.unwrap(),
+        Some("feishu_work".to_string())
+    );
+
+    // 2) 平台名 + 多个实例 → Err（列出全部实例，且不解析成任何一个）
+    let error = manager
+        .resolve_target_bot_id("test-mock")
+        .await
+        .expect_err("ambiguous platform must not be resolved silently");
+    assert!(
+        error.contains("feishu_home"),
+        "hint should list instances: {error}"
+    );
+    assert!(
+        error.contains("feishu_work"),
+        "hint should list instances: {error}"
+    );
+    assert!(error.contains("bot id"), "hint should say bot id: {error}");
+
+    // 3) 未知段 → None（由调用方按未知目标处理）
+    assert_eq!(
+        manager.resolve_target_bot_id("nope:nope").await.unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn resolve_target_bot_id_accepts_platform_when_single_instance() {
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+
+    // 平台下只有一个实例 → 平台名可解析到它（兼容 RFC-0002 之前的 target 写法）
+    let bots = BotsFile::new(vec![bot_config("feishu_orzmc", "test-mock", true)]);
+    manager.set_bots(bots).await;
+
+    assert_eq!(
+        manager.resolve_target_bot_id("test-mock").await.unwrap(),
+        Some("feishu_orzmc".to_string()),
+        "single-instance platform must resolve to that instance"
+    );
+}
+
 /// 重复 `start` 必须幂等：`POST /bots/{id}/start` 的契约是幂等，
 /// 前端按钮/运维脚本/健康监测都会重连调用；此前返回
 /// `Internal("already running")` → HTTP 500，看起来像服务端故障。

@@ -41,6 +41,29 @@ pub struct Session {
     pub custom_name: Option<String>,
 }
 
+impl Session {
+    /// 路由身份（bot 实例 id）。
+    ///
+    /// 会话 key 的首段就是 bot id；旧数据可能没有 `source.bot_id`，此时回退
+    /// `platform`（RFC-0002 之前 bot id 与平台名相同）。
+    ///
+    /// **授权/过滤必须用它，不能用 `platform`（transport 类型）**：同平台两个 bot
+    /// 在同一个群里会产生两条 `platform` 相同的会话，用 transport 判定会把
+    /// 「授权了 bot A」误当成「授权了 bot B」。
+    pub fn routing_id(&self) -> &str {
+        if let Some(bot_id) = self.source.bot_id.as_deref()
+            && !bot_id.is_empty()
+        {
+            return bot_id;
+        }
+        self.key
+            .split(':')
+            .next()
+            .filter(|segment| !segment.is_empty())
+            .unwrap_or(self.platform.as_str())
+    }
+}
+
 /// 会话来源
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionSource {

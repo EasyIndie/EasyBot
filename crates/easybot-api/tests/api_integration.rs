@@ -53,6 +53,163 @@ async fn test_server_with_metrics() -> (easybot_api::AppState, String, SocketAdd
     (state, key, addr)
 }
 
+/// 测试服务器：API 文档按**默认（安全）**配置——`openapi_public=false`、
+/// `probe_details=false`，用于验证 #240 的收敛行为。
+async fn test_server_secure_defaults() -> (easybot_api::AppState, String, SocketAddr) {
+    let (mut state, key) = common::test_app_state().await;
+    let mut config = (*state.config).clone();
+    config.api.openapi_public = false;
+    config.api.probe_details = false;
+    state.config = Arc::new(config);
+    let router = easybot_api::server::create_router(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    (state, key, addr)
+}
+
+/// #242：页面的 CSP 必须是 nonce 模式，且**头部 nonce 与 HTML 里的 nonce 一致**。
+///
+/// 这条断言守的是「收紧 CSP 但不能把自己锁死」：去掉 `'unsafe-inline'` 后，
+/// 只要 handler 忘了 stamp，所有脚本都会被浏览器拒绝执行（页面看起来像挂了）。
+#[tokio::test]
+async fn admin_page_csp_uses_matching_nonce() {
+    let (_state, _key, addr) = test_server().await;
+
+    let resp = client().get(url(&addr, "/admin")).send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let csp = resp
+        .headers()
+        .get("content-security-policy")
+        .expect("CSP header must be present")
+        .to_str()
+        .unwrap()
+        .to_string();
+    let script_src = csp
+        .split(';')
+        .map(str::trim)
+        .find(|directive| directive.starts_with("script-src"))
+        .expect("script-src directive must exist");
+    assert!(
+        !script_src.contains("unsafe-inline"),
+        "script-src must not allow inline scripts: {script_src}"
+    );
+    assert!(
+        !script_src.contains("http://") && !script_src.contains("https://"),
+        "script-src must not allowlist external hosts: {script_src}"
+    );
+    let nonce = script_src
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix("'nonce-"))
+        .and_then(|rest| rest.strip_suffix('\''))
+        .expect("script-src must carry a nonce");
+
+    let body = resp.text().await.unwrap();
+    assert!(
+        !body.contains("__CSP_NONCE__"),
+        "served HTML still contains the nonce placeholder (handler forgot to stamp)"
+    );
+    assert!(
+        body.contains(&format!(r#"<script nonce="{nonce}">"#)),
+        "every inline <script> must carry the response nonce"
+    );
+    // 内联事件属性会被 nonce CSP 拒绝执行，页面里不应再出现
+    assert!(
+        !body.contains(" onclick=") && !body.contains(" oninput="),
+        "inline event handler attributes are blocked by CSP and must be gone"
+    );
+}
+
+#[tokio::test]
+async fn security_defaults_hide_openapi_and_probe_details() {
+    let (_state, key, addr) = test_server_secure_defaults().await;
+
+    // 1) 匿名访问规格：401（不泄漏任何 schema）
+    let anon = client()
+        .get(url(&addr, "/openapi.json"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        anon.status(),
+        401,
+        "anonymous /openapi.json must be rejected by default"
+    );
+
+    // 2) 带 api-key 仍可拿到规格（自动化工具/契约测试需要）
+    let authed: Value = authed_client(&key)
+        .get(url(&addr, "/openapi.json"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        authed["paths"].get("/api/v1/bots").is_some(),
+        "authenticated spec must contain the routes"
+    );
+
+    // 3) Swagger UI 不挂载（浏览器无法给 spec 请求带认证头）
+    let swagger = client().get(url(&addr, "/swagger")).send().await.unwrap();
+    assert_eq!(
+        swagger.status(),
+        404,
+        "/swagger must not be mounted when openapi_public=false"
+    );
+
+    // 4) 公共探针不泄漏版本号与 uptime
+    let live: Value = client()
+        .get(url(&addr, "/api/v1/live"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(live["status"], "alive");
+    assert!(
+        live.get("version").is_none(),
+        "version must not leak by default: {live}"
+    );
+    assert!(
+        live.get("uptime").is_none(),
+        "uptime must not leak by default: {live}"
+    );
+}
+
+#[tokio::test]
+async fn openapi_public_opt_in_restores_public_spec() {
+    // 测试夹具显式开启（本地开发语义）：规格与 Swagger UI 都可用
+    let (_state, _key, addr) = test_server().await;
+    let resp = client()
+        .get(url(&addr, "/openapi.json"))
+        .send()
+        .await
+        .expect("public openapi.json when opted in");
+    assert_eq!(resp.status(), 200);
+
+    let swagger = client().get(url(&addr, "/swagger")).send().await.unwrap();
+    assert_eq!(swagger.status(), 200, "swagger UI mounted when opted in");
+
+    // 4) probe_details=true 时版本号可见（内网监控场景）
+    let live: Value = client()
+        .get(url(&addr, "/api/v1/live"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(live["status"], "alive");
+    assert!(
+        live.get("version").is_some(),
+        "probe_details=true exposes version"
+    );
+}
+
 /// 与 `test_server` 相同，但把消息存储标记为内存回退（非持久化）。
 async fn test_server_with_ephemeral_storage() -> (easybot_api::AppState, String, SocketAddr) {
     let (mut state, key) = common::test_app_state().await;
@@ -1042,6 +1199,89 @@ async fn test_audit_ledger_records_management_actions_and_enforces_permission() 
         .await
         .unwrap();
     assert_eq!(forbidden.status(), 403);
+}
+
+/// 回归（同平台多 bot）：授权给 bot A 的 subject 不能看到 bot B 的同一 chat 会话。
+///
+/// 旧实现用 `grant.platform == session.platform` 过滤 —— 两个 bot 的 platform 相同，
+/// 于是「授权了 A」被当成「授权了 B」（跨实例越权）。身份必须是 bot_id。
+#[tokio::test]
+async fn sessions_list_scopes_grants_by_bot_id_not_platform() {
+    use easybot_core::types::message::ChatType;
+    use easybot_core::types::session::SessionSource;
+
+    let (state, _admin_key, addr) = test_server().await;
+
+    // 同一个平台、同一个 chat，两个 bot 实例各一条会话
+    for bot_id in ["feishu_work", "feishu_home"] {
+        state
+            .session_manager
+            .get_or_create(
+                &format!("{bot_id}:oc_shared"),
+                SessionSource {
+                    platform: "feishu".into(),
+                    bot_id: Some(bot_id.into()),
+                    chat_id: "oc_shared".into(),
+                    chat_name: Some("shared group".into()),
+                    chat_type: ChatType::Group,
+                    user_id: None,
+                    user_name: None,
+                    is_bot: false,
+                    user_username: None,
+                    user_role: None,
+                },
+            )
+            .await;
+    }
+
+    // 只授权 feishu_work
+    let (_, subject_key) = state
+        .auth_manager
+        .create_key("bot-scoped-reader", vec!["sessionsread".into()], None)
+        .await
+        .unwrap();
+    let subject_id = state
+        .auth_manager
+        .authenticate(&subject_key)
+        .await
+        .unwrap()
+        .subject_id;
+    state
+        .auth_manager
+        .create_target_grant(
+            &subject_id,
+            "feishu_work",
+            "feishu",
+            "oc_shared",
+            vec!["sessions:read".into()],
+            "admin",
+        )
+        .await
+        .unwrap();
+
+    let visible: Value = authed_client(&subject_key)
+        .get(url(&addr, "/api/v1/sessions"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let keys: Vec<String> = visible["sessions"]
+        .as_array()
+        .expect("sessions array")
+        .iter()
+        .map(|s| s["key"].as_str().unwrap_or_default().to_string())
+        .collect();
+
+    assert!(
+        keys.iter().any(|key| key == "feishu_work:oc_shared"),
+        "granted bot's session must be visible: {keys:?}"
+    );
+    assert!(
+        !keys.iter().any(|key| key == "feishu_home:oc_shared"),
+        "other bot's session must NOT be visible (platform-level leak): {keys:?}"
+    );
 }
 
 #[tokio::test]

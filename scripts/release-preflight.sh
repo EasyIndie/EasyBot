@@ -45,7 +45,7 @@ grep -q '^# EASYBOT_ALLOW_PLAINTEXT=true$' "$PREFLIGHT_DIR/.env" || {
 bash -n scripts/easybot-backup.sh
 bash -n scripts/test-backup.sh
 bash -n scripts/commercial-launch-gate.sh scripts/test-commercial-launch-gate.sh
-bash -n scripts/test-admin-xss.sh
+bash -n scripts/test-admin-xss.sh scripts/check-csp-policy.sh
 bash -n scripts/test-container-contract.sh
 bash -n scripts/verify-container-image.sh scripts/test-container-image-verification.sh
 bash -n scripts/test-actions-pinning.sh
@@ -65,6 +65,7 @@ bash scripts/test-backup.sh >/dev/null
 bash scripts/test-release-assets.sh >/dev/null
 bash scripts/test-commercial-launch-gate.sh >/dev/null
 bash scripts/test-admin-xss.sh >/dev/null
+bash scripts/check-csp-policy.sh >/dev/null
 bash scripts/test-container-contract.sh >/dev/null
 bash scripts/test-container-image-verification.sh >/dev/null
 bash scripts/test-actions-pinning.sh >/dev/null

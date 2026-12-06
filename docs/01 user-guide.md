@@ -426,6 +426,10 @@ api:
     enabled: true
     requestsPerMinute: 60
     burstSize: 10
+  # 公开 OpenAPI（/openapi.json + /swagger）；默认 false，仅本地/内网打开
+  # openapi_public: false
+  # 探针返回 version/uptime；默认 false（公网不泄漏精确版本号）
+  # probe_details: false
 
 # ── 存储 ──
 storage:
@@ -810,16 +814,101 @@ curl http://localhost:8080/api/v1/health
 ```json
 {
   "status": "healthy",
-  "version": "0.0.49",
-  "uptime": 3600,
   "adapters": { "total": 5, "connected": 3 },
   "sessions": { "active": 42 }
 }
 ```
 
+> `version` / `schema_version` / `uptime` 默认**不返回**：公网探针泄漏精确版本号，
+> 配合公开的 CHANGELOG 可以直接定位已知问题。内网监控需要这些字段时设置
+> `api.probe_details: true`（或 `EASYBOT_PROBE_DETAILS=true`）。
+
 - `status`: `healthy`（≥1 个 bot 已连接）/ `degraded`（没有 bot 连接）
 - `adapters.total`: 已注册的 bot 实例总数（字段名为历史命名，未改以便兼容）
 - `adapters.connected`: 已成功连接的实例数
+
+### 6.6 可观测性（Prometheus 抓取）
+
+指标以 Prometheus 文本格式暴露在 **`{api.base_path}{api.metrics.path}`**
+（默认 `/api/v1/metrics`），并且**需要 Bearer api-key**（权限 `MetricsRead`）。
+启动日志会直接打印这条完整路径：
+
+```
+INFO easybot: Prometheus metrics enabled at /api/v1/metrics (requires Bearer api-key; ...)
+```
+
+Prometheus 侧用 `authorization.credentials` 带 key：
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: easybot
+    metrics_path: /api/v1/metrics        # 注意：不是 /metrics
+    scheme: http
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/easybot-api-key   # 只含 key 内容，权限 0600
+    static_configs:
+      - targets: ['easybot:8080']
+```
+
+验证：
+
+```bash
+curl -sS -H "Authorization: Bearer $API_KEY" http://localhost:8080/api/v1/metrics | head -5
+# → # HELP easybot_adapters_connected ...
+```
+
+如果想彻底避免在 Prometheus 侧存 key，可以：把 scrape 指向同机回环 + 用反代加白名单，
+或者创建一个**只授予 `MetricsRead`** 的独立 API Key（最小权限，可随时吊销）。
+
+其他端点分工：
+
+| 端点 | 用途 | 鉴权 |
+|---|---|---|
+| `/api/v1/live` | 进程存活（容器 healthcheck） | 公开，只回 `{"status":"alive"}` |
+| `/api/v1/ready` | 就绪（存储 + bot 连接） | 公开 |
+| `/api/v1/health` | 健康摘要（实例/会话计数） | 公开 |
+| `/api/v1/metrics` | Prometheus 指标 | Bearer key（`MetricsRead`） |
+| `/api/v1/system` | CPU/内存/版本/uptime | Bearer key |
+
+### 6.7 公网部署：收敛暴露面
+
+以下端点默认**不公开**，公网部署无需额外配置：
+
+| 端点 | 默认行为 | 打开方式 |
+|---|---|---|
+| `/openapi.json` | 需要 Bearer api-key（匿名 401） | `api.openapi_public: true`（仅本地/内网） |
+| `/swagger` | 404（不挂载） | 同上 |
+| `/api/v1/live`、`/health` 的 `version`/`uptime` | 不返回 | `api.probe_details: true`（仅内网监控） |
+
+原因：公开的 OpenAPI 规格等于把完整攻击面（含全部管理路径与参数结构）免费交给扫描器；
+精确版本号配合公开 CHANGELOG 可直接定位已知问题。自托管开发者本地调试时再打开这两项。
+
+若把实例放在公网反向代理后，建议再加一层兜底（即使将来默认值变化也不会漏）：
+
+```nginx
+location = /openapi.json { return 404; }
+location = /swagger      { return 404; }
+```
+
+页面（`/`、`/docs`、`/admin`）是产品功能，保持公开；`/admin` 本身需要密码登录
+（严格限流 5 次/分钟），管理会话只存内存、1 小时过期。
+
+### 6.8 内容安全策略（CSP）
+
+所有响应都带 nonce 模式的 CSP：
+
+```
+script-src 'nonce-<每次响应随机>' 'strict-dynamic'   ← 没有 'unsafe-inline'，也没有任何外部域
+style-src 'self' 'unsafe-inline'
+object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+含义：注入的 `<script>` 或 `on*=` 属性**不会被执行**（哪怕模板某处漏了转义）。
+因此页面脚本必须带 nonce（由服务端每次响应注入），前端也不允许写 inline 事件属性
+—— 这条由 `scripts/test-admin-xss.sh` + `scripts/check-csp-policy.sh` 与
+`templates/tests/csp.test.js` 三方守住。
 
 ### 6.5 查看 bot 实例状态
 
@@ -911,7 +1000,7 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/bots/{id}/start`、`/bots/{id}/stop` | POST | 按实例启停（需 `bots.yaml` 有定义） |
 | `/adapters/{platform}/start`、`/adapters/{platform}/stop` | POST | 按 **transport 类型**启停（不依赖 `bots.yaml`，供脚本/诊断） |
 | `/adapters/{platform}/status` | GET | 该 transport 的运行时状态（脚本/诊断） |
-| `/messages/send` | POST | 发送消息（`target: "<bot_id>:<chatId>"`；单实例时 bot_id 与平台名相同） |
+| `/messages/send` | POST | 发送消息（`target: "<bot_id>:<chatId>"`；该平台只有一个实例时可只写平台名） |
 | `/messages/batch-send` | POST | 批量发送 |
 | `/messages/{id}` | PUT | 编辑消息 |
 | `/messages/{id}` | DELETE | 删除消息 |
@@ -929,7 +1018,7 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/api-keys/types` | GET | 查看 API Key 类型 |
 | `/api-keys/{id}` | DELETE | 吊销 API Key |
 | `/api-keys/{id}/purge` | DELETE | 彻底删除 API Key |
-| `/subjects/{subject_id}/target-grants` | GET/POST | 查询/创建 Subject 的目标授权 |
+| `/subjects/{subject_id}/target-grants` | GET/POST | 查询/创建 Subject 的目标授权（`bot_id` + `chat_id` + `actions`） |
 | `/subjects/{subject_id}/target-grants/{grant_id}` | DELETE | 删除目标授权 |
 | `/plugins` | GET | 已安装插件（含加载失败清单与原因） |
 | `/plugins/catalog` | GET | 市场目录（`?query=` 搜索，5min 缓存） |

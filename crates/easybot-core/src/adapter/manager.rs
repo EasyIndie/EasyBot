@@ -154,48 +154,65 @@ impl AdapterManager {
         None
     }
 
-    /// 当 `key` 既不是运行中的实例、也不是已配置实例时，解释原因。
+    /// 把「target 首段」解析成 bot 实例 id（路由身份）。
     ///
-    /// 典型误用：`target` 首段写成**平台名**（如 `easybot-hello-adapter:chat`），
-    /// 而路由身份是 **bot id**（如 `hello:chat`）。单 bot 场景二者相同，问题被掩盖；
-    /// 一旦 bot id ≠ platform，调用方只会收到 "Adapter not connected"，
-    /// 完全看不出是「用错了首段」。返回值是要透给调用方的提示文案。
-    pub async fn explain_unknown_target(&self, key: &str) -> Option<String> {
-        if self.adapters.read().await.contains_key(key) {
-            return None;
+    /// 首段的语义是 **bot id**，但历史上（RFC-0002 之前）它就是平台名，单 bot 部署
+    /// 下两者相同。因此这里做**兼容解析**：
+    ///
+    /// | 首段 | 结果 |
+    /// |---|---|
+    /// | 已有实例（运行中或已配置） | 原样返回 |
+    /// | 平台名 + 该平台**恰好 1 个**实例 | 解析为该实例 id（老脚本/老配置继续可用） |
+    /// | 平台名 + 多个实例 | `Err`（有歧义，列出全部实例 id） |
+    /// | 已注册平台但 0 个实例 | `Err`（提示先创建实例） |
+    /// | 其它 | 返回 `None`，由调用方按「未知目标」处理 |
+    ///
+    /// 多实例时**不做猜测**：把同平台两个 bot 的消息投错地方比报错危险得多。
+    pub async fn resolve_target_bot_id(&self, segment: &str) -> Result<Option<String>, String> {
+        if self.adapters.read().await.contains_key(segment) {
+            return Ok(Some(segment.to_string()));
         }
         let bots = self.bots.read().await;
-        if bots.get(key).is_some() {
-            // 实例存在但没在跑 → 让调用方照常收到「未连接」错误
-            return None;
+        if bots.get(segment).is_some() {
+            // 已配置但未运行 → 交给下游报「未连接」，这里不改写身份
+            return Ok(Some(segment.to_string()));
         }
-        let siblings: Vec<String> = bots
+        let mut siblings: Vec<String> = bots
             .bots
             .iter()
-            .filter(|bot| bot.platform == key)
+            .filter(|bot| bot.platform == segment)
             .map(|bot| bot.id.clone())
             .collect();
-        if let Some(first) = siblings.first() {
-            return Some(format!(
-                "'{}' 是平台名，不是 bot id。该平台下的实例：{}。\
-                 target 首段应为 bot id，例如 target=\"{}:<chatId>\"",
-                key,
+        siblings.sort();
+        match siblings.len() {
+            0 => {
+                drop(bots);
+                if self.registry.has_platform(segment).await {
+                    return Err(format!(
+                        "平台 '{segment}' 还没有 bot 实例。请先在 Bots 页创建（POST /api/v1/bots），\
+                         或把 target 首段改成已有实例的 bot id"
+                    ));
+                }
+                Ok(None)
+            }
+            1 => {
+                debug!(
+                    "target segment '{}' resolved to the only instance '{}'",
+                    segment, siblings[0]
+                );
+                Ok(Some(siblings[0].clone()))
+            }
+            _ => Err(format!(
+                "'{segment}' 是平台名，该平台下有 {} 个实例：{}。\
+                 target 首段必须写 bot id（例如 target=\"{}:<chatId>\"）—— 多实例时不做猜测",
+                siblings.len(),
                 siblings.join(", "),
-                first
-            ));
+                siblings[0]
+            )),
         }
-        drop(bots);
-        if self.registry.has_platform(key).await {
-            return Some(format!(
-                "平台 '{}' 还没有 bot 实例。请先在 Bots 页创建（POST /api/v1/bots），\
-                 或把 target 首段改成已有实例的 bot id",
-                key
-            ));
-        }
-        None
     }
 
-    /// 解析某个 bot 的实例级数据目录（绝对路径）。
+    /// 解析某个 bot 的实例级数据目录（绝对路径）。    /// 解析某个 bot 的实例级数据目录（绝对路径）。
     ///
     /// `dataDir` 相对配置根目录；缺省 `{root}/bots/{bot_id}`。未注入根目录时
     /// 回退为相对路径 `bots/{bot_id}`（仅测试/嵌入式场景）。

@@ -498,6 +498,14 @@ fn test_openapi_has_security_scheme() {
 
     // 写入 port override（必须在 --init 之后，否则会被 init 覆盖）
     write_port_override(dir.path(), port);
+    // 规格默认需要 Bearer 认证（issue #240）；本测试只校验 spec 内容，
+    // 因此显式打开 `api.openapi_public`（等价于本地开发）。
+    let local_cfg = dir.path().join("gateway.local.yaml");
+    let mut cfg = std::fs::read_to_string(&local_cfg).unwrap_or_default();
+    if !cfg.contains("openapi_public") {
+        cfg.push_str("api:\n  openapi_public: true\n");
+        std::fs::write(&local_cfg, cfg).expect("failed to extend gateway.local.yaml");
+    }
 
     let mut child = Command::new(easybot_bin())
         .arg("--debug")
@@ -508,12 +516,25 @@ fn test_openapi_has_security_scheme() {
         .spawn()
         .expect("failed to start easybot");
 
-    // Wait for server to start with retry (handles parallel test runner slowdown)
+    // Wait for server to start with retry (handles parallel test runner slowdown).
+    // 注意：只重试「连不上」（连接被拒），遇到 HTTP 错误码立即失败 ——
+    // 否则 401/404 会被当成"还没起来"一直循环（曾经挂了 60s+）。
     let url = format!("http://localhost:{}/openapi.json", port);
     let resp = loop {
         match ureq::get(&url).call() {
             Ok(r) => break r,
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(1000)),
+            Err(e) => {
+                // ureq 3 里 HTTP 错误码也算 Err；只有「连不上」才重试，
+                // 否则 401/404 会被当成"还没起来"一直循环（曾经挂了 60s+）
+                let status = e.to_string();
+                if status.contains("status code")
+                    || status.contains("401")
+                    || status.contains("404")
+                {
+                    panic!("openapi.json unavailable: {e}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+            }
         }
     };
 

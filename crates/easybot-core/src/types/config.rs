@@ -297,6 +297,21 @@ pub struct ApiConfig {
     /// 开发/调试时开启便于排查适配问题，生产环境建议关闭。
     #[serde(default)]
     pub raw_payload_enabled: bool,
+
+    /// 是否**公开** OpenAPI 规格（`/openapi.json` + `/swagger`）。
+    ///
+    /// 默认 `false`：`/openapi.json` 需要 Bearer api-key，`/swagger` 不挂载。
+    /// 公网实例上公开规格等于把完整攻击面清单（52 条管理路径）免费交给扫描器，
+    /// 因此只在受信网络/本地开发时打开。
+    #[serde(default)]
+    pub openapi_public: bool,
+
+    /// 是否在公开探针 `/api/v1/live` 中返回版本号与 uptime。
+    ///
+    /// 默认 `false`：探针只回 `{"status":"alive"}`。版本号会配合公开的 CHANGELOG
+    /// 直接定位已知问题，uptime 还能暴露"什么时候重启过"，需要时（内网监控）再打开。
+    #[serde(default)]
+    pub probe_details: bool,
 }
 
 /// API 基础路径默认值
@@ -312,6 +327,8 @@ impl Default for ApiConfig {
             rate_limit: RateLimitConfig::default(),
             metrics: MetricsConfig::default(),
             raw_payload_enabled: false,
+            openapi_public: false,
+            probe_details: false,
         }
     }
 }

@@ -10,12 +10,16 @@ use utoipa::ToSchema;
 pub struct HealthResponse {
     #[schema(example = "healthy")]
     pub status: String,
-    #[schema(example = "0.1.0")]
-    pub version: String,
-    /// 数据库 schema 版本
-    pub schema_version: i64,
-    /// 服务运行时间（秒）
-    pub uptime: i64,
+    /// 仅在 `api.probe_details: true` 时返回（默认不泄漏精确版本号）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "0.0.49")]
+    pub version: Option<String>,
+    /// 数据库 schema 版本（仅 `api.probe_details: true`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<i64>,
+    /// 服务运行时间（秒，仅 `api.probe_details: true`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uptime: Option<i64>,
     pub adapters: AdapterSummary,
     pub sessions: SessionSummary,
 }
@@ -36,8 +40,12 @@ pub struct SessionSummary {
 #[derive(Serialize, ToSchema)]
 pub struct ProbeResponse {
     pub status: String,
-    pub version: String,
-    pub uptime: i64,
+    /// 仅在 `api.probe_details: true` 时返回（默认不泄漏精确版本号）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// 仅在 `api.probe_details: true` 时返回
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uptime: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -68,10 +76,13 @@ pub struct ReadinessResponse {
     responses((status = 200, body = ProbeResponse))
 )]
 pub async fn live(State(state): State<AppState>) -> Json<ProbeResponse> {
+    // 默认只回存活状态：公网探针不该泄漏精确版本号（配合公开 CHANGELOG 可定位已知问题）
+    // 与 uptime（能看出何时重启过）。内网监控需要时用 `api.probe_details: true` 打开。
+    let details = state.config.api.probe_details;
     Json(ProbeResponse {
         status: "alive".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
-        uptime: state.started_at.elapsed().as_secs() as i64,
+        version: details.then(|| env!("CARGO_PKG_VERSION").to_string()),
+        uptime: details.then(|| state.started_at.elapsed().as_secs() as i64),
     })
 }
 
@@ -202,9 +213,22 @@ pub async fn health_check(State(state): State<AppState>) -> Json<HealthResponse>
         } else {
             "healthy".to_string()
         },
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        schema_version: easybot_core::storage::migration::SCHEMA_VERSION,
-        uptime: state.started_at.elapsed().as_secs() as i64,
+        // 与 /live 同一策略：公网探针默认不暴露精确版本/schema 版本/uptime
+        version: state
+            .config
+            .api
+            .probe_details
+            .then(|| env!("CARGO_PKG_VERSION").to_string()),
+        schema_version: state
+            .config
+            .api
+            .probe_details
+            .then_some(easybot_core::storage::migration::SCHEMA_VERSION),
+        uptime: state
+            .config
+            .api
+            .probe_details
+            .then(|| state.started_at.elapsed().as_secs() as i64),
         adapters: AdapterSummary {
             total: statuses.len(),
             connected,

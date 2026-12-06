@@ -66,11 +66,26 @@ const TARGET_ACTIONS = ['inbound:read', 'messages:read', 'messages:send', 'sessi
 // Raw keys are only available when created and remain memory-only for this page lifecycle.
 const sessionRawApiKeys = new Map();
 
-function targetGrantActions(grants, platform, chatId) {
+// 授权按**路由身份**匹配：bot_id（多实例下 platform 会重叠）。
+// 旧数据可能只有 platform（RFC-0002 之前 bot_id == platform），回退兼容。
+function grantBotId(grant) {
+  return String(grant.bot_id || grant.platform || '');
+}
+
+function targetGrantActions(grants, botId, chatId) {
   return [...new Set((grants || [])
-    .filter(grant => (grant.platform === '*' || grant.platform === platform)
+    .filter(grant => (grantBotId(grant) === '*' || grantBotId(grant) === botId)
       && (grant.chat_id === '*' || grant.chat_id === chatId))
     .flatMap(grant => Array.isArray(grant.actions) ? grant.actions : []))];
+}
+
+// 会话的路由身份：source.bot_id 优先，其次会话 key 的首段（key = botId:chatId[:thread]）
+function sessionBotId(session) {
+  const fromSource = session?.source?.bot_id;
+  if (fromSource) return String(fromSource);
+  const key = String(session?.key || '');
+  const head = key.split(':')[0];
+  return head || String(session?.platform || '');
 }
 
 async function loadTargetCatalog(subjectId) {
@@ -82,20 +97,24 @@ async function loadTargetCatalog(subjectId) {
   ]);
   const sessions = Array.isArray(sessionResponse.sessions) ? sessionResponse.sessions : [];
   const targets = [...new Map(sessions
-    .filter(session => session.platform && session.chat_id)
-    .map(session => [`${session.platform}:${session.chat_id}`, session]))
+    .filter(session => session.chat_id && sessionBotId(session))
+    .map(session => [`${sessionBotId(session)}:${session.chat_id}`, session]))
     .values()]
     .map(session => {
-      const key = `${session.platform}:${session.chat_id}`;
+      const botId = sessionBotId(session);
+      const platform = String(session.platform || '');
+      const key = `${botId}:${session.chat_id}`;
       const sessionName = session.custom_name ? String(session.custom_name) : (session.source?.chat_name ? String(session.source.chat_name) : '');
-      const actions = targetGrantActions(grants, session.platform, session.chat_id);
+      const actions = targetGrantActions(grants, botId, session.chat_id);
       return {
         key,
-        platform: session.platform,
+        botId,
+        platform,
         chatId: session.chat_id,
         sessionName,
-        label: sessionName ? `${key} · ${sessionName}` : key,
-        searchText: `${key} ${sessionName} ${actions.join(' ')}`.toLowerCase(),
+        // 有会话名时：`botId:chatId · 名称 · [平台]`
+        label: sessionName ? `${key} · ${sessionName}${platform && platform !== botId ? ` · ${platform}` : ''}` : key,
+        searchText: `${key} ${botId} ${platform} ${sessionName} ${actions.join(' ')}`.toLowerCase(),
         actions,
         granted: actions.length > 0,
       };
@@ -120,7 +139,7 @@ function renderTargetPickerOptions(targets, options = {}) {
       ? (showGrantActions ? `已配置 ${target.actions.join(', ')}` : '已授权')
       : (showGrantActions ? '未配置授权' : '');
     return `<label class="target-picker-option${disabled ? ' is-disabled' : ''}" data-search="${escapeHtml(target.searchText)}">
-      <input type="${inputType}" class="${escapeHtml(inputClass)}"${inputName ? ` name="${escapeHtml(inputName)}"` : ''} data-platform="${escapeHtml(target.platform)}" data-chat-id="${escapeHtml(target.chatId)}" data-grant-actions="${escapeHtml(target.actions.join(','))}"${disabled ? ' disabled' : ''}>
+      <input type="${inputType}" class="${escapeHtml(inputClass)}"${inputName ? ` name="${escapeHtml(inputName)}"` : ''} data-bot-id="${escapeHtml(target.botId)}" data-platform="${escapeHtml(target.platform)}" data-chat-id="${escapeHtml(target.chatId)}" data-grant-actions="${escapeHtml(target.actions.join(','))}"${disabled ? ' disabled' : ''}>
       <span class="target-picker-copy">
         <span class="target-picker-label">${escapeHtml(target.label)}</span>
         ${status ? `<span class="target-picker-status">${escapeHtml(status)}</span>` : ''}
@@ -143,6 +162,8 @@ function bindTargetPicker(searchInput, list, onSelectionChange) {
 function selectedTargetPickerValues(list, inputClass) {
   if (!list) return [];
   return [...list.querySelectorAll(`.${inputClass}:checked`)].map(input => ({
+    // 路由身份：bot_id（老代码只认 platform，这里两者都带上，服务端优先 bot_id）
+    bot_id: input.dataset.botId,
     platform: input.dataset.platform,
     chat_id: input.dataset.chatId,
     actions: input.dataset.grantActions ? input.dataset.grantActions.split(',') : [],
@@ -319,12 +340,12 @@ async function showTargetGrantsDialog(subjectId, keyName) {
           <p style="color:var(--text-muted);font-size:13px">授权属于 Subject <code>${escapeHtml(subjectId)}</code>，不属于 API Key；轮换 Key 不会改变这些授权。</p>
           <section class="target-grants-section">
             <h4>已授权 Target</h4>
-            <div class="table-wrapper target-grants-current"><table><thead><tr><th>Platform</th><th>Chat ID</th><th>Actions</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
+            <div class="table-wrapper target-grants-current"><table><thead><tr><th>Bot ID</th><th>Chat ID</th><th>平台</th><th>Actions</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
           </section>
           <section class="target-grants-section">
             <h4>添加授权</h4>
             <label for="grant-target-search">从现有活跃 Target 中选择（可多选）</label>
-            <input id="grant-target-search" type="search" placeholder="搜索平台、Chat ID 或会话名称...">
+            <input id="grant-target-search" type="search" placeholder="搜索 Bot ID、平台、Chat ID 或会话名称...">
             <div id="grant-target-options" class="target-picker-list">
             ${targetOptions}
             </div>
@@ -353,10 +374,10 @@ async function showTargetGrantsDialog(subjectId, keyName) {
         );
         const actions = [...overlay.querySelectorAll('.target-action:checked')].map(input => input.value);
         const uniqueTargets = [...new Map(targets
-          .filter(target => target.platform && target.chat_id)
-          .map(target => [`${target.platform}:${target.chat_id}`, target]))
+          .filter(target => target.bot_id && target.chat_id)
+          .map(target => [`${target.bot_id}:${target.chat_id}`, target]))
           .values()];
-        const newTargets = uniqueTargets.filter(target => !grantedTargets.has(`${target.platform}:${target.chat_id}`));
+        const newTargets = uniqueTargets.filter(target => !grantedTargets.has(`${target.bot_id}:${target.chat_id}`));
         if (!newTargets.length || !actions.length) {
           endAction(actionKey, button);
           return showToast('请选择至少一个新 Target，并选择 action', 'error');
@@ -383,11 +404,12 @@ async function showTargetGrantsDialog(subjectId, keyName) {
 function renderTargetGrantRows(grants) {
   return grants.length ? grants.map(grant => `
     <tr>
-      <td>${escapeHtml(grant.platform)}</td>
+      <td><code>${escapeHtml(grantBotId(grant))}</code></td>
       <td><code>${escapeHtml(grant.chat_id)}</code></td>
+      <td>${escapeHtml(grant.platform || '-')}</td>
       <td>${grant.actions.map(action => `<span class="badge badge-gray">${escapeHtml(action)}</span>`).join(' ')}</td>
       <td><button class="btn btn-sm btn-danger target-grant-delete" data-id="${escapeHtml(grant.id)}">删除</button></td>
-    </tr>`).join('') : '<tr><td colspan="4" style="color:var(--text-muted)">当前 Subject 没有 Target 授权，不会接收或访问任何会话数据。</td></tr>';
+    </tr>`).join('') : '<tr><td colspan="5" style="color:var(--text-muted)">当前 Subject 没有 Target 授权，不会接收或访问任何会话数据。</td></tr>';
 }
 
 function bindTargetGrantDeleteButtons(overlay, subjectId, keyName) {

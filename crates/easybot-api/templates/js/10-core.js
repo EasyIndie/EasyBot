@@ -130,12 +130,20 @@ function finishModal(key) {
 
 // 统一消息行渲染（纯函数 msgTypeLabel / *BadgeClass / escapeHtml 见 utils.js）
 
+// 消息的路由身份：bot_id（多实例下 platform 只是 transport 类型）。
+// 兼容三种来源：落库消息 `bot_id`、WS 事件 `botId`、旧数据（回退 platform）。
+function messageBotId(m) {
+  return String((m && (m.bot_id || m.botId || m.platform)) || '');
+}
+
 function renderMessageRow(m) {
   const tr = document.createElement('tr');
   tr.style.cursor = 'pointer';
   const role = m.role || 'User';
   const typeLabel = msgTypeLabel(m.raw_data);
+  const botId = messageBotId(m);
   tr.innerHTML = `<td style="font-size:11px;color:var(--text-muted);white-space:nowrap">${new Date(m.timestamp).toLocaleTimeString()}</td>
+    <td style="font-size:12px;font-family:var(--font-mono)" title="bot 实例（路由身份）">${escapeHtml(botId)}</td>
     <td><span class="badge ${platformBadgeClass(m.platform)}">${escapeHtml(String(m.platform || ''))}</span></td>
     <td style="font-size:12px">${escapeHtml(String(m.chat_id || ''))}</td>
     <td><span class="badge ${msgRoleBadgeClass(role)}">${escapeHtml(String(role))}</span></td>
@@ -144,7 +152,9 @@ function renderMessageRow(m) {
     <td><button class="btn btn-sm btn-reply" title="回复该会话">回复</button></td>`;
   tr.querySelector('.btn-reply').addEventListener('click', e => {
     e.stopPropagation();
-    const target = m.platform + ':' + m.chat_id;
+    // 回复目标的**首段是 bot id**（路由身份），不是平台名。
+    // 同平台多实例时用 platform 会投到错误实例或直接被拒（issue：接收正常、回复报错）。
+    const target = botId + ':' + m.chat_id;
     document.getElementById('msg-target').value = target;
     const textarea = document.getElementById('msg-text');
     textarea.focus();
@@ -242,5 +252,7 @@ function promptDialog(title, initialValue = '', opts = {}) {
 // ESC 关闭 + 点击遮罩关闭
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeCreateDialog(); closeModal(); } });
 document.getElementById('detail-modal').addEventListener('click', e => { if (e.target === e.currentTarget) closeModal(); });
+// 关闭按钮：CSP 收紧后不能再写 inline onclick，这里绑定一次
+document.getElementById('modal-close')?.addEventListener('click', closeModal);
 
 

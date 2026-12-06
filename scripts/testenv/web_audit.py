@@ -39,6 +39,8 @@ def call(path, key=None, method="GET"):
 def main():
     # ── 1) 页面可用性 ──
     print("== 页面 ==")
+    # 测试环境设置了 api.openapi_public: true，因此 /swagger 与 /openapi.json 公开；
+    # 默认部署下两者分别为 404 / 401（见 crates/easybot-api/tests/routes.rs 的断言）。
     for path in ("/admin", "/docs", "/swagger", "/openapi.json", "/", "/api/v1/live"):
         status, body, _ = call(path)
         # 页面要求有内容；API 探针只要求 200

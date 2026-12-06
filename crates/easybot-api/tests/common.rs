@@ -87,6 +87,9 @@ pub async fn test_app_state() -> (AppState, String) {
                 path: "/metrics".to_string(),
             },
             raw_payload_enabled: false,
+            // 测试夹具显式开启：验证「公开模式」下的行为
+            openapi_public: true,
+            probe_details: true,
         },
         ..GatewayConfig::default()
     };

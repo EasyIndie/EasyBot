@@ -259,11 +259,7 @@ pub async fn send_message(
     headers: HeaderMap,
     Json(req): Json<SendMessageRequest>,
 ) -> Result<Response, ApiError> {
-    let (platform, chat_id) = parse_target(&req.target).ok_or_else(|| {
-        api_error(GatewayError::InvalidRequest(
-            "Invalid target format. Expected 'platform:chatId'".to_string(),
-        ))
-    })?;
+    let (platform, chat_id) = resolve_target(&state, &req.target).await?;
     require_target_action(
         &state,
         &actor,
@@ -272,16 +268,6 @@ pub async fn send_message(
         target_actions::MESSAGES_SEND,
     )
     .await?;
-
-    // 首段写成平台名（而不是 bot id）时给出可操作的提示，
-    // 否则调用方只看到 "Adapter not connected"，看不出是寻址问题。
-    if let Some(hint) = state
-        .adapter_manager
-        .explain_unknown_target(&platform)
-        .await
-    {
-        return Err(api_error(GatewayError::InvalidRequest(hint)));
-    }
 
     // SECURITY: Validate message length
     if req.text.len() > MAX_MESSAGE_LENGTH {
@@ -686,11 +672,7 @@ pub async fn batch_send(
     let mut pre_blocked: Vec<(String, &'static str, String)> = Vec::new(); // (target, status, error)
     let global_access = easybot_core::auth::permissions::has_global_target_access(&actor);
     for target in &req.targets {
-        let Some((platform, chat_id)) = parse_target(target) else {
-            return Err(api_error(GatewayError::InvalidRequest(
-                "Invalid target; expected bounded platform:chatId".into(),
-            )));
-        };
+        let (platform, chat_id) = resolve_target(&state, target).await?;
         if !unique_targets.insert(target) {
             return Err(api_error(GatewayError::InvalidRequest(format!(
                 "duplicate target: {target}"
@@ -1060,11 +1042,7 @@ pub async fn edit_message(
     Path(message_id): Path<String>,
     Json(req): Json<EditMessageRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (platform, chat_id) = parse_target(&req.target).ok_or_else(|| {
-        api_error(GatewayError::InvalidRequest(
-            "Invalid target format. Expected 'platform:chatId'".to_string(),
-        ))
-    })?;
+    let (platform, chat_id) = resolve_target(&state, &req.target).await?;
     require_target_action(
         &state,
         &actor,
@@ -1138,11 +1116,7 @@ pub async fn delete_message(
     Path(message_id): Path<String>,
     Json(req): Json<DeleteMessageRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (platform, chat_id) = parse_target(&req.target).ok_or_else(|| {
-        api_error(GatewayError::InvalidRequest(
-            "Invalid target format. Expected 'platform:chatId'".to_string(),
-        ))
-    })?;
+    let (platform, chat_id) = resolve_target(&state, &req.target).await?;
     require_target_action(
         &state,
         &actor,
@@ -1287,6 +1261,23 @@ fn sanitize_error_message(err: &str) -> String {
 }
 
 /// 解析 "platform:chatId" 格式
+/// 解析 `target` 并规范化为 `(bot_id, chat_id)`。
+///
+/// 首段语义是 **bot id**；写成平台名时，若该平台**恰好一个**实例则自动解析到它
+/// （兼容单 bot 部署与旧脚本），多个实例则返回 400 并列出实例 id。
+async fn resolve_target(state: &AppState, target: &str) -> Result<(String, String), ApiError> {
+    let (segment, chat_id) = parse_target(target).ok_or_else(|| {
+        api_error(GatewayError::InvalidRequest(
+            "Invalid target format. Expected '<bot_id>:<chatId>'".to_string(),
+        ))
+    })?;
+    match state.adapter_manager.resolve_target_bot_id(&segment).await {
+        Ok(Some(bot_id)) => Ok((bot_id, chat_id)),
+        Ok(None) => Ok((segment, chat_id)),
+        Err(hint) => Err(api_error(GatewayError::InvalidRequest(hint))),
+    }
+}
+
 fn parse_target(target: &str) -> Option<(String, String)> {
     if target.len() > MAX_TARGET_LENGTH || target.chars().any(char::is_control) {
         return None;
