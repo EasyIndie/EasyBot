@@ -1,19 +1,20 @@
 // ─── API 文档 Tab ──────────────────────────────
-// 为什么放在管理后台：Swagger UI（utoipa）用无 nonce 的 `<script src>` 加载，
-// 与当前 CSP（`script-src 'nonce-…' 'strict-dynamic'`）不兼容 —— 那条路只会白屏。
+// 为什么在管理后台：Swagger UI 用无 nonce 的 `<script src>` 加载，与当前 CSP
+// （`script-src 'nonce-…' 'strict-dynamic'`）不兼容 —— 那条路只会白屏。
 //
-// 布局按「接口文档」的通行做法（Swagger / Redoc / Stripe 都是这个骨架）：
-//   左侧固定目录（搜索 + 按 tag 分组的方法列表）
-//   右侧当前接口的详情（说明 / 参数表 / 请求体 schema / 响应 / curl）
-// 只有持有效管理会话的浏览器能读到规格，减少对外暴露面。
+// 版式对齐 **Swagger UI 的观感**（用户明确要求）：单列、按 tag 分节、
+// 每个接口一张卡片（左侧方法色块 + 路径 + 摘要 + 折叠箭头），展开后依次是
+// Parameters / Request body（Example Value ⇄ Schema）/ Responses（状态码 + 示例）。
+// 说明与字段全部来自网关自身的 `/openapi.json`。
 
 let apiDocsSpec = null;
 let apiDocsFilter = '';
-let apiDocsTag = '';
-let apiDocsSelected = null; // "get /api/v1/bots"
-const apiDocsExpanded = new Set();
+const apiDocsCollapsed = new Set();   // 折叠的接口（默认全展开，和 Swagger 一致）
+const apiDocsExampleMode = new Map(); // opKey → 'example' | 'schema'
 
 const HTTP_METHOD_ORDER = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
+
+const opKey = op => `${op.method} ${op.path}`;
 
 document.getElementById('apidocs-refresh')?.addEventListener('click', async event => {
   const button = event.currentTarget;
@@ -36,11 +37,6 @@ async function loadApiDocs() {
     const res = await fetch('/openapi.json', { headers: { 'Authorization': `Bearer ${apiKey}` } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     apiDocsSpec = await res.json();
-    const operations = flattenOperations(apiDocsSpec);
-    // 默认选中第一个接口（右侧不留空白），除非之前选过
-    if (!apiDocsSelected && operations.length) {
-      apiDocsSelected = opKey(operations[0]);
-    }
     renderApiDocs();
     loading.style.display = 'none';
     content.style.display = 'block';
@@ -55,25 +51,21 @@ async function loadApiDocs() {
   }
 }
 
-const opKey = op => `${op.method} ${op.path}`;
-
 /** 把 spec 拍平成「路径 × 方法」的操作列表。 */
 function flattenOperations(spec) {
   const operations = [];
   for (const [path, item] of Object.entries(spec?.paths || {})) {
     for (const [method, op] of Object.entries(item || {})) {
       if (!HTTP_METHOD_ORDER.includes(method)) continue; // 跳过 parameters/summary 等键
-      const tags = Array.isArray(op.tags) && op.tags.length ? op.tags : ['未分类'];
       operations.push({
         path,
         method,
         summary: op.summary || '',
         description: op.description || '',
-        tags,
+        tags: Array.isArray(op.tags) && op.tags.length ? op.tags : ['default'],
         parameters: op.parameters || [],
         requestBody: op.requestBody || null,
         responses: op.responses || {},
-        security: op.security,
       });
     }
   }
@@ -92,48 +84,198 @@ function groupOperations(spec, operations) {
   }
   return [...groups.entries()]
     .filter(([, ops]) => ops.length)
-    .map(([name, ops]) => ({ name, ops: ops.slice().sort((a, b) => a.path.localeCompare(b.path)) }));
+    .map(([name, ops]) => ({
+      name,
+      description: (spec?.tags || []).find(tag => tag.name === name)?.description || '',
+      ops: ops.slice().sort((a, b) => a.path.localeCompare(b.path)),
+    }));
 }
 
-/** 解析 `$ref`（`#/components/schemas/Xxx`）并合并 allOf/oneOf 的第一层属性。 */
+/* ── schema 解析 / 示例值生成（Swagger 的「Example Value」）──────────── */
+
+/** 解析 `$ref` / `allOf`，返回 {name, type, properties[], required[], variants[]}。 */
 function resolveSchema(schema, depth = 0) {
-  if (!schema || depth > 3) return null;
+  if (!schema || depth > 4) return null;
   if (schema.$ref) {
     const name = schema.$ref.split('/').pop();
-    const target = apiDocsSpec?.components?.schemas?.[name];
-    const resolved = resolveSchema(target, depth + 1);
-    return resolved ? { name, ...resolved } : { name, properties: [] };
+    const resolved = resolveSchema(apiDocsSpec?.components?.schemas?.[name], depth + 1);
+    return resolved ? { name, ...resolved } : { name, properties: [], required: [] };
   }
   if (schema.allOf) {
-    const merged = { name: '', properties: [], required: new Set() };
+    const merged = { name: '', properties: [], required: [] };
     for (const part of schema.allOf) {
       const sub = resolveSchema(part, depth + 1);
       if (!sub) continue;
       merged.name = merged.name || sub.name || '';
       merged.properties.push(...(sub.properties || []));
-      for (const req of sub.required || []) merged.required.add(req);
+      merged.required.push(...(sub.required || []));
     }
     return merged;
   }
   if (schema.oneOf || schema.anyOf) {
-    const variants = (schema.oneOf || schema.anyOf)
-      .map(part => resolveSchema(part, depth + 1))
-      .filter(Boolean);
-    return { name: '', properties: [], variants: variants.map(item => item.name || 'object') };
+    const variants = (schema.oneOf || schema.anyOf).map(part => {
+      const sub = resolveSchema(part, depth + 1);
+      return sub?.name || sub?.type || 'object';
+    });
+    return { name: '', type: 'oneOf', properties: [], required: [], variants };
   }
-  const properties = Object.entries(schema.properties || {}).map(([name, prop]) => ({
-    name,
-    type: (prop && (prop.$ref ? prop.$ref.split('/').pop() : prop.type)) || 'object',
-    required: (schema.required || []).includes(name),
-    description: (prop && prop.description) || '',
-  }));
+  const required = schema.required || [];
   return {
     name: '',
     type: schema.type || '',
-    properties,
-    required: schema.required || [],
+    properties: Object.entries(schema.properties || {}).map(([name, prop]) => ({
+      name,
+      type: prop?.$ref ? prop.$ref.split('/').pop() : (prop?.type || (prop?.items ? 'array' : 'object')),
+      required: required.includes(name),
+      description: prop?.description || '',
+      schema: prop,
+    })),
+    required,
     variants: [],
   };
+}
+
+/** 按 schema 生成一段示例 JSON（Swagger「Example Value」的作用）。 */
+function sampleFromSchema(schema, depth = 0) {
+  const resolved = resolveSchema(schema, depth);
+  if (!resolved) return null;
+  if (resolved.variants?.length) return sampleFromSchema(resolveSchema(schema.oneOf?.[0] || schema.anyOf?.[0] || {}), depth + 1);
+  if (resolved.properties?.length) {
+    const obj = {};
+    for (const prop of resolved.properties.slice(0, 24)) {
+      obj[prop.name] = sampleValue(prop, depth + 1);
+    }
+    return obj;
+  }
+  if (resolved.type === 'array') return [sampleValue({ schema: schema.items }, depth + 1)];
+  return sampleValue({ schema }, depth + 1);
+}
+
+function sampleValue(prop, depth) {
+  const schema = prop.schema || {};
+  if (prop.description && /id\b/i.test(prop.name)) return 'string';
+  if (schema.example !== undefined) return schema.example;
+  if (schema.enum?.length) return schema.enum[0];
+  if (schema.$ref || schema.properties || schema.allOf) return sampleFromSchema(schema, depth) ?? {};
+  switch (schema.type) {
+    case 'integer': return 0;
+    case 'number': return 0;
+    case 'boolean': return false;
+    case 'array': return [sampleValue({ name: prop.name, schema: schema.items || {} }, depth + 1)];
+    case 'object': return {};
+    default: return 'string';
+  }
+}
+
+/* ── 渲染 ─────────────────────────────────────────────── */
+
+const METHOD_TONE = {
+  get: 'get', post: 'post', put: 'put', patch: 'patch', delete: 'delete', head: 'other', options: 'other',
+};
+
+function renderParamRows(params) {
+  return params.map(param => {
+    const type = param.schema?.type
+      || (param.schema?.$ref ? param.schema.$ref.split('/').pop() : 'string');
+    return `<tr>
+      <td class="swagger-param-name"><code>${escapeHtml(String(param.name))}</code>${param.required
+        ? '<span class="swagger-required">required</span>' : ''}</td>
+      <td class="swagger-param-type">${escapeHtml(String(param.in || 'query'))}<br><code>${escapeHtml(String(type))}</code></td>
+      <td class="swagger-param-desc">${escapeHtml(String(param.description || ''))}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderExamplePanel(op, schema, kind) {
+  const key = opKey(op);
+  const mode = apiDocsExampleMode.get(key) || 'example';
+  const sample = mode === 'example' ? sampleFromSchema(schema) : null;
+  const resolved = resolveSchema(schema);
+
+  const schemaTable = resolved?.properties?.length
+    ? `<table class="swagger-table">
+        <thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead>
+        <tbody>${resolved.properties.map(prop => `<tr>
+          <td class="swagger-param-name"><code>${escapeHtml(prop.name)}</code>${prop.required ? '<span class="swagger-required">required</span>' : ''}</td>
+          <td class="swagger-param-type"><code>${escapeHtml(String(prop.type))}</code></td>
+          <td class="swagger-param-desc">${escapeHtml(String(prop.description || ''))}</td>
+        </tr>`).join('')}</tbody>
+      </table>`
+    : `<p class="swagger-hint">${resolved?.name ? `<code>${escapeHtml(resolved.name)}</code>` : '无字段说明'}</p>`;
+
+  return `<div class="swagger-example">
+    <div class="swagger-example-tabs" role="tablist">
+      <button class="swagger-tab${mode === 'example' ? ' active' : ''}" data-action="example-mode"
+              data-mode="example" data-op-key="${escapeHtml(key)}" data-panel="${kind}">Example Value</button>
+      <button class="swagger-tab${mode === 'schema' ? ' active' : ''}" data-action="example-mode"
+              data-mode="schema" data-op-key="${escapeHtml(key)}" data-panel="${kind}">Schema</button>
+    </div>
+    ${mode === 'example'
+      ? `<pre class="swagger-code">${escapeHtml(JSON.stringify(sample ?? {}, null, 2))}</pre>`
+      : schemaTable}
+  </div>`;
+}
+
+function renderOperation(op) {
+  const key = opKey(op);
+  const collapsed = apiDocsCollapsed.has(key);
+  const params = op.parameters.filter(param => param.in !== 'header');
+  const requestSchema = op.requestBody?.content?.['application/json']?.schema
+    || op.requestBody?.content?.['*/*']?.schema;
+  const responses = Object.entries(op.responses || {});
+
+  return `<div class="swagger-op${collapsed ? ' collapsed' : ''}">
+    <button class="swagger-op-head" data-action="toggle-op" data-op-key="${escapeHtml(key)}"
+            aria-expanded="${!collapsed}">
+      <span class="swagger-method swagger-method-${METHOD_TONE[op.method] || 'other'}">${op.method.toUpperCase()}</span>
+      <code class="swagger-path">${escapeHtml(op.path)}</code>
+      <span class="swagger-summary">${escapeHtml(op.summary || '')}</span>
+      <span class="swagger-chevron">${icon('chevronRight', { size: 14 })}</span>
+    </button>
+    <div class="swagger-op-body">
+      ${op.description ? `<div class="swagger-op-desc">${escapeHtml(op.description)}</div>` : ''}
+      <div class="swagger-op-meta">Authorization: Bearer &lt;API_KEY&gt;</div>
+
+      ${params.length ? `<div class="swagger-section">
+        <div class="swagger-section-title">Parameters</div>
+        <table class="swagger-table">
+          <thead><tr><th>Name</th><th>In / Type</th><th>Description</th></tr></thead>
+          <tbody>${renderParamRows(params)}</tbody>
+        </table>
+      </div>` : ''}
+
+      ${requestSchema ? `<div class="swagger-section">
+        <div class="swagger-section-title">Request body <span class="swagger-required">required</span></div>
+        ${renderExamplePanel(op, requestSchema, 'request')}
+      </div>` : ''}
+
+      ${responses.length ? `<div class="swagger-section">
+        <div class="swagger-section-title">Responses</div>
+        <table class="swagger-table swagger-responses">
+          <thead><tr><th>Code</th><th>Description</th><th>Example</th></tr></thead>
+          <tbody>${responses.map(([code, response]) => {
+            const schema = response?.content?.['application/json']?.schema;
+            const sample = schema ? sampleFromSchema(schema) : null;
+            return `<tr>
+              <td class="swagger-code-cell"><span class="swagger-status${code.startsWith('2') ? ' ok' : ''}">${escapeHtml(code)}</span></td>
+              <td class="swagger-param-desc">${escapeHtml(String(response?.description || ''))}</td>
+              <td class="swagger-example-cell">${sample
+                ? `<pre class="swagger-code swagger-code-inline">${escapeHtml(JSON.stringify(sample, null, 2))}</pre>`
+                : '<span class="swagger-hint">—</span>'}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>
+      </div>` : ''}
+
+      <div class="swagger-section">
+        <div class="swagger-section-title">cURL</div>
+        <pre class="swagger-code">${escapeHtml(curlFor(op))}</pre>
+        <button class="btn btn-sm" data-action="copy-curl" data-path="${escapeHtml(op.path)}" data-method="${op.method}">
+          ${icon('copy', { size: 12 })}复制
+        </button>
+      </div>
+    </div>
+  </div>`;
 }
 
 function curlFor(op) {
@@ -145,171 +287,45 @@ function curlFor(op) {
   return parts.join(' \\\n  ');
 }
 
-function renderParamRow(param) {
-  const type = (param.schema && (param.schema.type || param.schema.$ref?.split('/').pop())) || '-';
-  return `<tr>
-    <td class="apidocs-param-name"><code>${escapeHtml(String(param.name))}</code>${param.required ? '<span class="apidocs-required">必填</span>' : ''}</td>
-    <td class="apidocs-param-type"><code>${escapeHtml(String(type))}</code></td>
-    <td class="apidocs-param-in">${escapeHtml(String(param.in || ''))}</td>
-    <td class="apidocs-param-desc">${escapeHtml(String(param.description || ''))}</td>
-  </tr>`;
-}
-
-function renderResponseRows(responses) {
-  return Object.entries(responses || {}).map(([code, response]) => {
-    const type = response?.content?.['application/json']?.schema;
-    const typeLabel = type
-      ? (type.$ref ? type.$ref.split('/').pop() : (type.type || 'object'))
-      : '';
-    return `<tr>
-      <td><code class="apidocs-status${code.startsWith('2') ? ' ok' : ''}">${escapeHtml(code)}</code></td>
-      <td class="apidocs-param-desc">${escapeHtml(String(response?.description || ''))}</td>
-      <td class="apidocs-param-type">${typeLabel ? `<code>${escapeHtml(typeLabel)}</code>` : ''}</td>
-    </tr>`;
-  }).join('');
-}
-
-function renderSchemaTable(schema) {
-  const resolved = resolveSchema(schema);
-  if (!resolved) return '';
-  if (resolved.variants?.length) {
-    return `<p class="apidocs-hint">联合类型：${resolved.variants.map(v => `<code>${escapeHtml(v)}</code>`).join(' / ')}</p>`;
-  }
-  if (!resolved.properties?.length) {
-    return resolved.name ? `<p class="apidocs-hint">请求体：<code>${escapeHtml(resolved.name)}</code></p>` : '';
-  }
-  const title = resolved.name ? `<code>${escapeHtml(resolved.name)}</code>` : '内联对象';
-  return `
-    <p class="apidocs-hint">${title}</p>
-    <table class="apidocs-table">
-      <thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead>
-      <tbody>${resolved.properties.map(prop => `<tr>
-        <td class="apidocs-param-name"><code>${escapeHtml(prop.name)}</code>${prop.required ? '<span class="apidocs-required">必填</span>' : ''}</td>
-        <td class="apidocs-param-type"><code>${escapeHtml(String(prop.type))}</code></td>
-        <td class="apidocs-param-desc">${escapeHtml(String(prop.description || ''))}</td>
-      </tr>`).join('')}</tbody>
-    </table>`;
-}
-
-/** 右侧：当前接口的详情。 */
-function renderOperationDetail(op) {
-  if (!op) {
-    return uiEmptyState({
-      iconName: 'search',
-      title: '选择一个接口',
-      description: '左侧目录里点任一接口，这里会显示参数、请求体、响应与 curl。',
-    });
-  }
-  const params = op.parameters.filter(param => param.in !== 'header');
-  const schema = op.requestBody?.content?.['application/json']?.schema;
-
-  return `
-    <div class="apidocs-detail-head">
-      <div class="apidocs-detail-title-row">
-        <span class="http-method http-method-${op.method}">${op.method.toUpperCase()}</span>
-        <code class="apidocs-detail-path">${escapeHtml(op.path)}</code>
-      </div>
-      ${op.summary ? `<p class="apidocs-detail-summary">${escapeHtml(op.summary)}</p>` : ''}
-      ${op.description && op.description !== op.summary
-        ? `<p class="apidocs-detail-desc">${escapeHtml(op.description)}</p>` : ''}
-      <div class="apidocs-detail-meta">
-        <span class="badge badge-gray">${escapeHtml(op.tags[0])}</span>
-        <span class="apidocs-meta-item">鉴权：<code>Authorization: Bearer &lt;API_KEY&gt;</code></span>
-      </div>
-    </div>
-
-    ${params.length ? `<section class="apidocs-block">
-      <h3 class="apidocs-block-title">参数</h3>
-      <table class="apidocs-table">
-        <thead><tr><th>名称</th><th>类型</th><th>位置</th><th>说明</th></tr></thead>
-        <tbody>${params.map(renderParamRow).join('')}</tbody>
-      </table>
-    </section>` : ''}
-
-    ${schema ? `<section class="apidocs-block">
-      <h3 class="apidocs-block-title">请求体 <span class="apidocs-muted">application/json</span></h3>
-      ${renderSchemaTable(schema)}
-    </section>` : ''}
-
-    ${Object.keys(op.responses || {}).length ? `<section class="apidocs-block">
-      <h3 class="apidocs-block-title">响应</h3>
-      <table class="apidocs-table">
-        <thead><tr><th>状态</th><th>说明</th><th>类型</th></tr></thead>
-        <tbody>${renderResponseRows(op.responses)}</tbody>
-      </table>
-    </section>` : ''}
-
-    <section class="apidocs-block">
-      <h3 class="apidocs-block-title">示例</h3>
-      <pre class="apidocs-curl">${escapeHtml(curlFor(op))}</pre>
-      <button class="btn btn-sm" data-action="copy-curl" data-path="${escapeHtml(op.path)}" data-method="${op.method}">
-        ${icon('copy', { size: 12 })}复制 curl
-      </button>
-    </section>`;
-}
-
-/** 左侧：搜索 + 分组目录。 */
-function renderNav(operations, groups) {
-  const filter = apiDocsFilter.trim().toLowerCase();
-  const visible = groups
-    .filter(group => !apiDocsTag || group.name === apiDocsTag)
-    .map(group => ({
-      name: group.name,
-      ops: group.ops.filter(op => !filter
-        || op.path.toLowerCase().includes(filter)
-        || op.method.includes(filter)
-        || op.summary.toLowerCase().includes(filter)
-        || op.description.toLowerCase().includes(filter)),
-    }))
-    .filter(group => group.ops.length);
-
-  const tags = groups
-    .map(group => `<option value="${escapeHtml(group.name)}"${apiDocsTag === group.name ? ' selected' : ''}>${escapeHtml(group.name)}（${group.ops.length}）</option>`)
-    .join('');
-
-  const body = visible.length
-    ? visible.map(group => `
-      <div class="apidocs-nav-group">
-        <div class="apidocs-nav-group-title">${escapeHtml(group.name)}<span class="apidocs-group-count">${group.ops.length}</span></div>
-        ${group.ops.map(op => {
-          const active = apiDocsSelected === opKey(op);
-          return `<button class="apidocs-nav-item${active ? ' active' : ''}" data-action="select-op"
-                  data-op-key="${escapeHtml(opKey(op))}" ${active ? 'aria-current="true"' : ''}>
-            <span class="http-method http-method-${op.method}">${op.method.toUpperCase()}</span>
-            <span class="apidocs-nav-path">${escapeHtml(op.path)}</span>
-          </button>`;
-        }).join('')}
-      </div>`).join('')
-    : '<p class="apidocs-hint">没有匹配的接口。换一个关键词，或把分组切回「全部分组」。</p>';
-
-  return `
-    <div class="apidocs-nav-head">
-      <input type="search" id="apidocs-search" class="toolbar-input" placeholder="搜索路径 / 说明"
-             value="${escapeHtml(apiDocsFilter)}" autocomplete="off">
-      <select id="apidocs-tag" class="toolbar-select">
-        <option value="">全部分组</option>
-        ${tags}
-      </select>
-    </div>
-    <div class="apidocs-nav-list" id="apidocs-nav-list">${body}</div>`;
-}
-
 function renderApiDocs() {
   const content = document.getElementById('apidocs-content');
   if (!content || !apiDocsSpec) return;
   const operations = flattenOperations(apiDocsSpec);
   const groups = groupOperations(apiDocsSpec, operations);
-  const current = operations.find(op => opKey(op) === apiDocsSelected) || null;
+  const filter = apiDocsFilter.trim().toLowerCase();
+
+  const visible = groups.map(group => ({
+    ...group,
+    ops: group.ops.filter(op => !filter
+      || op.path.toLowerCase().includes(filter)
+      || op.method.includes(filter)
+      || op.summary.toLowerCase().includes(filter)
+      || op.description.toLowerCase().includes(filter)),
+  })).filter(group => group.ops.length);
+
+  const shown = visible.reduce((sum, group) => sum + group.ops.length, 0);
 
   content.innerHTML = `
-    <div class="apidocs-layout">
-      <aside class="apidocs-nav" aria-label="接口目录">
-        <div class="apidocs-nav-toolbar">
-          ${renderNav(operations, groups)}
-        </div>
-        <div class="apidocs-nav-foot">共 ${operations.length} 个接口 · 规格来自 <code>/openapi.json</code></div>
-      </aside>
-      <article class="apidocs-main" id="apidocs-main">${renderOperationDetail(current)}</article>
+    <div class="swagger-page">
+      <div class="swagger-toolbar">
+        <input type="search" id="apidocs-search" class="swagger-filter" placeholder="Filter by path or description"
+               value="${escapeHtml(apiDocsFilter)}" autocomplete="off" aria-label="过滤接口">
+        <span class="swagger-count">${shown}/${operations.length}</span>
+        <button class="btn btn-sm" data-action="expand-all-ops">Expand all</button>
+        <button class="btn btn-sm" data-action="collapse-all-ops">Collapse all</button>
+        <a class="btn btn-sm" href="/docs" target="_blank" rel="noopener">${icon('book', { size: 12 })}文档中心</a>
+      </div>
+      ${visible.length ? visible.map(group => `
+        <section class="swagger-tag-block">
+          <h3 class="swagger-tag">${escapeHtml(group.name)}</h3>
+          ${group.description ? `<p class="swagger-tag-desc">${escapeHtml(group.description)}</p>` : ''}
+          ${group.ops.map(renderOperation).join('')}
+        </section>`).join('')
+        : uiEmptyState({
+          iconName: 'search',
+          title: '没有匹配的接口',
+          description: '换一个关键词试试，例如 bots / messages / sessions。',
+        })}
     </div>`;
 
   const search = document.getElementById('apidocs-search');
@@ -322,20 +338,28 @@ function renderApiDocs() {
       next.setSelectionRange(next.value.length, next.value.length);
     }
   });
-  document.getElementById('apidocs-tag')?.addEventListener('change', event => {
-    apiDocsTag = event.currentTarget.value;
-    renderApiDocs();
-  });
 }
 
-/** 本页自己的动作（与 API Key 弹窗的 DIALOG_ACTIONS 分离，避免互相污染）。 */
+/** 本页动作（与 API Key 弹窗的 DIALOG_ACTIONS 分离，避免互相污染）。 */
 const APIDOCS_ACTIONS = {
   'reload-api-docs': () => loadApiDocs(),
-  'select-op': el => {
-    apiDocsSelected = el.dataset.opKey;
+  'toggle-op': el => {
+    const key = el.dataset.opKey;
+    if (apiDocsCollapsed.has(key)) apiDocsCollapsed.delete(key);
+    else apiDocsCollapsed.add(key);
     renderApiDocs();
-    // 窄屏：选中后滚到详情区，避免用户以为没反应
-    document.getElementById('apidocs-main')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  },
+  'expand-all-ops': () => {
+    apiDocsCollapsed.clear();
+    renderApiDocs();
+  },
+  'collapse-all-ops': () => {
+    for (const op of flattenOperations(apiDocsSpec)) apiDocsCollapsed.add(opKey(op));
+    renderApiDocs();
+  },
+  'example-mode': el => {
+    apiDocsExampleMode.set(el.dataset.opKey, el.dataset.mode);
+    renderApiDocs();
   },
   'copy-curl': el => {
     const op = flattenOperations(apiDocsSpec)

@@ -164,7 +164,9 @@ fn main() {
             .replace("__ADMIN_JS__", &admin_js)
             .replace("__FAVICON__", &favicon_data)
             .replace("__LOGO_SMALL__", &logo_small_data)
-            .replace("__LOGO__", &logo_data);
+            .replace("__LOGO__", &logo_data)
+            // 登录门面页脚显示版本（原来只有落地页有，落地页已并入管理后台）
+            .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
         std::fs::write(&admin_output_path, admin_html).unwrap();
     }
 

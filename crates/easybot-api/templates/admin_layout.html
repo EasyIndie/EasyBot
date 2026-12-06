@@ -11,22 +11,18 @@
 <!-- Login Overlay -->
 <div class="login-overlay" id="login-overlay" role="dialog" aria-modal="true" aria-label="管理员登录">
   <div class="login-box">
-    <div class="login-brand">
-      <img src="__LOGO__" alt="EasyBot" width="72" height="72">
+    <div class="login-hero">
+      <img src="__LOGO__" alt="EasyBot" width="96" height="96">
       <h1>EasyBot</h1>
       <p class="login-tagline">IM Gateway — 统一多平台即时通讯网关</p>
     </div>
-    <form id="login-form">
-      <div class="form-group">
-        <label for="login-password" class="sr-only">管理员密码</label>
-        <input type="password" id="login-password" placeholder="输入管理员密码" autocomplete="current-password">
-      </div>
+    <form id="login-form" class="login-form">
+      <label for="login-password" class="sr-only">管理员密码</label>
+      <input type="password" id="login-password" placeholder="输入管理员密码" autocomplete="current-password">
       <button type="submit" class="btn btn-primary login-submit" id="login-btn">登录</button>
+      <p id="login-error" class="login-error-msg"></p>
     </form>
-    <p id="login-error" class="login-error-msg"></p>
-    <p class="login-foot">
-      <a href="/docs" target="_blank" rel="noopener"><span data-icon="book" data-icon-size="13"></span>项目文档</a>
-    </p>
+    <p class="login-foot">EasyBot __VERSION__ &middot; <a href="https://github.com/EasyIndie/EasyBot" target="_blank" rel="noopener">GitHub</a> &middot; GPL-3.0</p>
   </div>
 </div>
 

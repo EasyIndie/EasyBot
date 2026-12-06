@@ -177,8 +177,10 @@ async fn security_defaults_hide_openapi_and_probe_details() {
     let home_html = home.text().await.unwrap();
     for (needle, why) in [
         ("login-overlay", "首页应当是登录门面"),
-        ("login-brand", "登录门面需要品牌区（logo + 标题）"),
+        ("login-hero", "登录门面需要 hero 区（logo + 标题 + 副标题）"),
+        ("login-tagline", "登录门面需要副标题"),
         ("login-password", "登录门面需要密码输入框"),
+        ("login-foot", "登录门面需要页脚（版本 / 仓库）"),
     ] {
         assert!(
             home_html.contains(needle),
@@ -190,8 +192,8 @@ async fn security_defaults_hide_openapi_and_probe_details() {
         "home page must not link to the retired /swagger"
     );
     assert!(
-        home_html.contains("href=\"/docs\""),
-        "documentation entry must live in the admin page now"
+        !home_html.contains("login-foot\"><a href=\"/docs\""),
+        "登录门面不应放文档入口（文档入口在管理后台 header）"
     );
     assert!(
         !home_html.contains("__SWAGGER_CARD__") && !home_html.contains("__LOGO__"),

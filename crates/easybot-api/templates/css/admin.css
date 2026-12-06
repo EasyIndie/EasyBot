@@ -161,18 +161,43 @@ label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom
 .login-overlay.fade-out { opacity: 0; }
 .success-msg { color: var(--success); font-size: 13px; }
 .login-overlay { position: fixed; inset: 0; background: var(--bg-primary); display: none; align-items: center; justify-content: center; z-index: 1000; }
-.login-box { background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: 14px; padding: 44px 40px 32px; width: 420px; max-width: 92vw; text-align: center; }
-.login-brand { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 26px; }
-.login-brand img { display: block; margin-bottom: 4px; }
-.login-brand h1 { font-size: 28px; font-weight: 700; color: var(--accent); letter-spacing: -0.5px; }
-.login-tagline { color: var(--text-muted); font-size: 13px; }
-.login-box form { margin-bottom: 4px; }
-.login-box input { margin-bottom: 12px; }
-.login-submit { width: 100%; justify-content: center; }
-.login-error-msg { color: var(--danger); font-size: 12px; min-height: 16px; margin: 10px 0 0; }
-.login-foot { margin: 18px 0 0 !important; padding-top: 14px; border-top: 1px solid var(--border-muted); font-size: 12px; }
-.login-foot a { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); text-decoration: none; }
-.login-foot a:hover { color: var(--accent); }
+/* 登录浮层同时充当「首页」：整屏 hero（原落地页的观感），中部是密码 + 登录。 */
+.login-box {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0 24px;
+  width: 100%;
+  max-width: 420px;
+  text-align: center;
+}
+.login-hero { display: flex; flex-direction: column; align-items: center; margin-bottom: 34px; }
+.login-hero img { display: block; margin-bottom: 14px; }
+.login-hero h1 {
+  font-size: 48px; font-weight: 700; letter-spacing: -1px;
+  color: var(--accent); line-height: 1.1; margin-bottom: 10px;
+}
+.login-tagline { font-size: 18px; color: var(--text-muted); }
+.login-form { display: flex; flex-direction: column; gap: 10px; }
+.login-form input {
+  width: 100%; margin: 0; padding: 11px 14px; font-size: 14px; text-align: center;
+}
+.login-submit { width: 100%; justify-content: center; padding: 11px 16px; font-size: 14px; }
+.login-error-msg { color: var(--danger); font-size: 12px; min-height: 16px; margin: 2px 0 0; }
+.login-foot {
+  margin: 44px 0 0 !important; padding: 0; border: 0;
+  font-size: 13px; color: var(--text-faint);
+}
+.login-foot a { display: inline; color: var(--text-faint); text-decoration: none; }
+.login-foot a:hover { color: var(--accent); text-decoration: underline; }
+
+@media (max-width: 640px) {
+  .login-hero h1 { font-size: 34px; }
+  .login-tagline { font-size: 15px; }
+  .login-hero { margin-bottom: 26px; }
+  .login-foot { margin-top: 30px !important; }
+}
 
 .mbar { height: 6px; background: var(--border-muted); border-radius: 3px; overflow: hidden; min-width: 40px; }
 .mbar .fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
@@ -417,9 +442,26 @@ tr.debug-row .debug-panel { border: 0; border-radius: 0 0 var(--radius) var(--ra
 /* 会话页工具条：搜索 + 过滤 + 分组/排序 + 批量操作同处一行，
    会话多了以后靠它把「找」和「清」从重复劳动里省掉 */
 .toolbar-card { margin-bottom: 12px; }
+/* 一行工具条：所有控件统一高度与字号（此前按钮 12px/小内边距、标签 12px，
+   与 13–14px 的输入框/下拉摆在一起显得参差）。 */
 .toolbar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.toolbar-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.toolbar-row > input,
+.toolbar-row > select,
+.toolbar-row > .btn,
+.toolbar-row > .file-btn {
+  height: 34px;
+  font-size: 13px;
+}
+.toolbar-row > .btn { padding: 0 12px; }
+.toolbar-label {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 34px; font-size: 13px; color: var(--text-muted); white-space: nowrap;
+}
 .toolbar-input { width: 220px; flex: 1 1 200px; min-width: 140px; }
+
+/* 页头动作区与文档工具条同理：与同排控件同高 */
+.page-actions > .btn { height: 34px; padding: 0 14px; }
+.swagger-toolbar > .btn { height: 34px; padding: 0 12px; font-size: 13px; }
 .toolbar-spacer { flex: 1 1 auto; }
 .toolbar-selection { font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums; }
 
@@ -653,113 +695,128 @@ tr:hover td.col-actions { background: #1c1e2e; }
 .btn-header:hover { color: var(--text-primary); border-color: var(--text-faint); background: var(--border-muted); }
 .modal-sm { width: 420px; }
 
-/* ── API 文档页：左侧目录 + 右侧详情（Swagger / Redoc 常见骨架）─────── */
-.apidocs-layout {
-  display: grid; grid-template-columns: 320px minmax(0, 1fr);
-  gap: 18px; align-items: start;
-}
-.apidocs-nav {
-  position: sticky; top: 12px;
-  border: 1px solid var(--border-default); border-radius: 10px;
-  background: var(--bg-secondary); overflow: hidden;
-}
-.apidocs-nav-toolbar { padding: 12px; border-bottom: 1px solid var(--border-muted); }
-.apidocs-nav-head { display: flex; flex-direction: column; gap: 8px; }
-.apidocs-nav-head .toolbar-input { width: 100%; }
-.apidocs-nav-head select.toolbar-select { width: 100%; max-width: none; }
-.apidocs-nav-list { max-height: calc(100vh - 260px); overflow-y: auto; padding: 6px 6px 10px; }
-.apidocs-nav-group + .apidocs-nav-group { margin-top: 6px; }
-.apidocs-nav-group-title {
-  display: flex; align-items: center; gap: 8px;
-  padding: 8px 8px 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--text-faint);
-}
-.apidocs-nav-item {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  padding: 6px 8px; border: 0; border-radius: 6px; background: transparent;
-  cursor: pointer; text-align: left; color: var(--text-secondary); font: inherit;
-}
-.apidocs-nav-item:hover { background: var(--bg-tertiary); }
-.apidocs-nav-item.active { background: var(--bg-tertiary); box-shadow: inset 2px 0 0 var(--accent); }
-.apidocs-nav-item.active .apidocs-nav-path { color: var(--text-primary); }
-.apidocs-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.apidocs-nav-path {
-  font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr;
-}
-.apidocs-nav-foot {
-  padding: 8px 12px; border-top: 1px solid var(--border-muted);
-  font-size: 11px; color: var(--text-faint);
-}
-.apidocs-nav-foot code { font-size: 11px; }
+/* ── API 文档页：Swagger UI 观感 ────────────────────────────────
+   版式：单列（最大 1080px 居中）、按 tag 分节、每个接口一张卡片，
+   头部是「方法色块 + 路径 + 摘要 + 折叠箭头」，展开后是
+   Parameters / Request body（Example Value ⇄ Schema）/ Responses / cURL。 */
+.swagger-page { max-width: 1080px; }
 
-.apidocs-main {
-  border: 1px solid var(--border-default); border-radius: 10px;
-  background: var(--bg-secondary); padding: 20px 22px; min-height: 240px;
+.swagger-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.swagger-filter {
+  flex: 1 1 260px; height: 34px; min-height: 34px; max-height: 34px;
+  padding: 0 12px; font-size: 13px; border-radius: 6px; width: auto;
 }
-.apidocs-detail-head { padding-bottom: 14px; border-bottom: 1px solid var(--border-muted); }
-.apidocs-detail-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.apidocs-detail-path { font-family: var(--font-mono); font-size: 15px; color: var(--text-primary); }
-.apidocs-detail-summary { margin-top: 10px; font-size: 14px; color: var(--text-secondary); line-height: 1.6; }
-.apidocs-detail-desc { margin-top: 6px; font-size: 13px; color: var(--text-muted); line-height: 1.65; }
-.apidocs-detail-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; color: var(--text-muted); }
-.apidocs-meta-item code { background: var(--bg-tertiary); border: 1px solid var(--border-muted); border-radius: 5px; padding: 1px 5px; font-size: 11.5px; }
-.apidocs-block { margin-top: 20px; }
-.apidocs-block-title {
-  display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
-  font-size: 13px; font-weight: 650; color: var(--text-primary);
-}
-.apidocs-muted { font-size: 11px; font-weight: 400; color: var(--text-faint); }
-.apidocs-hint { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
-.apidocs-hint code { background: var(--bg-tertiary); border: 1px solid var(--border-muted); border-radius: 4px; padding: 0 4px; }
+.swagger-count { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 
-/* 文档内的表格：不复用主表格的 sticky 首列（这里不需要横向滚动） */
-.apidocs-table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 0; }
-.apidocs-table th, .apidocs-table td {
-  position: static; text-align: left; padding: 7px 10px;
-  border-bottom: 1px solid var(--border-muted); background: transparent;
+.swagger-tag-block { margin-bottom: 26px; }
+.swagger-tag {
+  font-size: 20px; font-weight: 700; color: var(--text-primary);
+  padding-bottom: 8px; margin-bottom: 14px;
+  border-bottom: 1px solid var(--border-default);
 }
-.apidocs-table th { background: var(--bg-tertiary); color: var(--text-faint); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
-.apidocs-table tr:hover td { background: transparent; }
-.apidocs-param-name { white-space: nowrap; }
-.apidocs-param-name code { font-family: var(--font-mono); color: var(--text-primary); }
-.apidocs-param-type code { font-family: var(--font-mono); color: var(--accent); font-size: 11.5px; }
-.apidocs-param-in { color: var(--text-faint); font-size: 11px; }
-.apidocs-param-desc { color: var(--text-muted); line-height: 1.55; }
-.apidocs-required {
-  margin-left: 6px; font-size: 10px; color: var(--warning);
-  border: 1px solid #6b4f14; border-radius: 4px; padding: 0 3px;
+.swagger-tag-desc { font-size: 12.5px; color: var(--text-muted); margin: -8px 0 14px; line-height: 1.6; }
+
+/* 接口卡片 */
+.swagger-op {
+  border: 1px solid var(--border-default); border-radius: 6px;
+  margin-bottom: 10px; overflow: hidden; background: var(--bg-secondary);
 }
-.apidocs-curl {
-  margin: 0 0 10px; padding: 12px 14px; background: var(--bg-tertiary);
-  border: 1px solid var(--border-muted); border-radius: 8px;
-  font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary);
-  white-space: pre-wrap; word-break: break-all;
+.swagger-op-head {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 8px 12px; border: 0; cursor: pointer; text-align: left;
+  background: var(--bg-tertiary); color: inherit; font: inherit;
+}
+.swagger-op-head:hover { background: #1c2030; }
+.swagger-op-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.swagger-op.collapsed .swagger-op-body { display: none; }
+.swagger-op.collapsed .swagger-chevron { transform: rotate(0deg); }
+.swagger-chevron { display: inline-flex; color: var(--text-faint); transform: rotate(90deg); transition: transform 0.15s; }
+
+/* Swagger 的方法色块：实心、白字、固定宽度 */
+.swagger-method {
+  flex: 0 0 auto; width: 74px; text-align: center;
+  font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.03em;
+  color: #fff; padding: 5px 0; border-radius: 3px; text-shadow: 0 1px 0 rgba(0,0,0,0.2);
+}
+.swagger-method-get    { background: #61affe; }
+.swagger-method-post   { background: #49cc90; }
+.swagger-method-put    { background: #fca130; }
+.swagger-method-patch  { background: #50e3c2; }
+.swagger-method-delete { background: #f93e3e; }
+.swagger-method-other  { background: #9012fe; }
+
+.swagger-path { font-family: var(--font-mono); font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+.swagger-summary {
+  flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* HTTP 方法徽标（固定宽度，保证路径列左对齐成一条线） */
-.http-method {
-  font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
-  padding: 2px 6px; border-radius: 4px; min-width: 52px; text-align: center; flex: 0 0 auto;
-  border: 1px solid transparent;
+.swagger-op-body { padding: 4px 16px 16px; border-top: 1px solid var(--border-muted); }
+.swagger-op-desc { font-size: 13px; color: var(--text-secondary); line-height: 1.65; padding: 10px 0 0; }
+.swagger-op-meta {
+  font-size: 11.5px; color: var(--text-faint); font-family: var(--font-mono);
+  padding: 8px 0 2px;
 }
-.http-method-get    { color: #58a6ff; background: #10243d; border-color: #1f3b63; }
-.http-method-post   { color: #3fb950; background: #10281a; border-color: #1f6f3f; }
-.http-method-put    { color: #d29922; background: #2b2110; border-color: #6b4f14; }
-.http-method-patch  { color: #d29922; background: #2b2110; border-color: #6b4f14; }
-.http-method-delete { color: #f85149; background: #2d1414; border-color: #7b2a26; }
-.http-method-head,
-.http-method-options { color: var(--text-muted); background: var(--bg-tertiary); border-color: var(--border-muted); }
+.swagger-section { margin-top: 16px; }
+.swagger-section-title {
+  font-size: 13px; font-weight: 700; color: var(--text-primary);
+  display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+}
+.swagger-required {
+  font-size: 10px; font-weight: 600; text-transform: uppercase;
+  color: #f93e3e; border: 1px solid #f93e3e; border-radius: 3px; padding: 0 3px;
+}
+.swagger-hint { font-size: 12px; color: var(--text-faint); }
 
-@media (max-width: 900px) {
-  .apidocs-layout { grid-template-columns: 1fr; }
-  .apidocs-nav { position: static; }
-  .apidocs-nav-list { max-height: 320px; }
+/* Swagger 的表格：有边框、表头浅底、三个信息列 */
+.swagger-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 0; }
+.swagger-table th, .swagger-table td {
+  position: static; text-align: left; padding: 8px 10px;
+  border: 1px solid var(--border-muted); background: transparent; vertical-align: top;
+}
+.swagger-table th {
+  background: var(--bg-tertiary); color: var(--text-faint);
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+}
+.swagger-table tr:hover td { background: transparent; }
+.swagger-param-name code { font-family: var(--font-mono); color: var(--text-primary); font-size: 12.5px; }
+.swagger-param-name .swagger-required { margin-left: 6px; }
+.swagger-param-type { color: var(--text-faint); font-size: 11.5px; white-space: nowrap; }
+.swagger-param-type code { font-family: var(--font-mono); color: var(--accent); }
+.swagger-param-desc { color: var(--text-muted); line-height: 1.55; }
+.swagger-code-cell { white-space: nowrap; width: 72px; }
+.swagger-status {
+  font-family: var(--font-mono); font-size: 12px; font-weight: 700;
+  color: #f93e3e; border: 1px solid #f93e3e; border-radius: 3px; padding: 1px 5px;
+}
+.swagger-status.ok { color: #49cc90; border-color: #49cc90; }
+.swagger-example-cell { width: 45%; }
+
+/* Example Value ⇄ Schema */
+.swagger-example { border: 1px solid var(--border-muted); border-radius: 6px; overflow: hidden; }
+.swagger-example-tabs { display: flex; background: var(--bg-tertiary); border-bottom: 1px solid var(--border-muted); }
+.swagger-tab {
+  padding: 7px 14px; border: 0; background: transparent; cursor: pointer;
+  font-size: 12px; color: var(--text-muted); border-bottom: 2px solid transparent;
+}
+.swagger-tab:hover { color: var(--text-primary); }
+.swagger-tab.active { color: var(--text-primary); border-bottom-color: #49cc90; }
+.swagger-code {
+  margin: 0; padding: 12px 14px; background: #11131c;
+  font-family: var(--font-mono); font-size: 12px; line-height: 1.55;
+  color: #a5d6ff; white-space: pre-wrap; word-break: break-word;
+  max-height: 320px; overflow: auto;
+}
+.swagger-code-inline { padding: 8px 10px; font-size: 11px; max-height: 160px; }
+
+@media (max-width: 720px) {
+  .swagger-summary { display: none; }
+  .swagger-method { width: 60px; font-size: 11px; }
+  .swagger-example-cell { display: none; }
 }
 
 /* ── 下拉框：统一「右侧箭头 + 内容自适应宽度」 ─────────────────────
-   用户反馈：箭头紧贴右边框、选项很短但控件很宽（内部右侧大片空白）。
-   修法：隐藏原生箭头，换成自带的 SVG（右侧留 34px），宽度按最长选项自适应。 */
+   箭头不再紧贴边框（右侧留 36px），宽度按最长选项自适应（不再写死像素）。 */
 select {
   appearance: none;
   -webkit-appearance: none;
@@ -779,17 +836,8 @@ select {
 select:hover { border-color: var(--text-faint); }
 select:focus { outline: none; border-color: var(--accent); }
 select:disabled { opacity: 0.55; cursor: not-allowed; }
-/* 表单里的下拉占满一行，但同样保留箭头内边距 */
 .form-group select { width: 100%; }
-/* 工具条里的下拉：宽度自适应内容，不再写死 160/180/200px。
-   必须写在全局 `input, textarea, select { width: 100% }` 之后、且特异度更高。 */
-select.toolbar-select {
-  width: auto;
-  min-width: 132px;
-  max-width: 280px;
-  flex: 0 0 auto;
-}
-/* 窄屏：下拉占满可用宽度，避免箭头又把内容挤成一团 */
-@media (max-width: 640px) {
-  select.toolbar-select { width: 100%; max-width: none; }
-}
+select.toolbar-select { width: auto; min-width: 132px; max-width: 280px; flex: 0 0 auto; }
+/* 搜索类输入框不要被 flex 拉成巨大方块（API 文档页曾出现「超高搜索框」） */
+.swagger-filter { height: 34px; min-height: 34px; max-height: 34px; flex: 0 1 320px; width: auto; }
+@media (max-width: 640px) { select.toolbar-select { width: 100%; max-width: none; } }

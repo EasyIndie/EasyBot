@@ -62,7 +62,7 @@ describe('设计系统类', () => {
     '.page-header', '.page-title', '.page-desc', '.page-actions',
     '.section-title', '.card-flat', '.card-title',
     '.cell-primary', '.cell-sub', '.cell-muted', '.table-empty',
-    '.http-method', '.apidocs-layout', '.apidocs-nav-item', '.apidocs-main',
+    '.swagger-page', '.swagger-tag', '.swagger-op', '.swagger-method', '.swagger-table',
   ];
   it('布局用到的语义类都在 CSS 里定义', () => {
     for (const cls of required) {
@@ -77,18 +77,23 @@ describe('设计系统类', () => {
     expect(layout).not.toContain('href="/swagger"');
   });
 
-  it('首页即登录页：登录门面有 logo / 标题 / 副标题 / 密码框 / 文档入口', () => {
+  it('首页即登录页：hero（logo/标题/副标题）+ 密码框 + 登录按钮', () => {
     const box = document.querySelector('.login-box');
     expect(box, '缺少登录框').toBeTruthy();
-    expect(box.querySelector('.login-brand img'), '缺少 logo').toBeTruthy();
-    expect(box.querySelector('.login-brand h1')?.textContent).toContain('EasyBot');
+    expect(box.querySelector('.login-hero img'), '缺少 logo').toBeTruthy();
+    expect(box.querySelector('.login-hero h1')?.textContent).toContain('EasyBot');
     expect(box.querySelector('.login-tagline'), '缺少副标题').toBeTruthy();
     expect(box.querySelector('#login-password'), '缺少密码框').toBeTruthy();
     expect(box.querySelector('.login-submit'), '缺少登录按钮').toBeTruthy();
-    // 项目文档入口在管理后台（登录框下方 + header）
-    const docsLinks = [...document.querySelectorAll('a[href="/docs"]')];
-    expect(docsLinks.length).toBeGreaterThanOrEqual(2);
-    expect(box.querySelector('a[href="/docs"]'), '登录框下方缺少文档入口').toBeTruthy();
+    // 首页不再放文档入口（用户要求）：文档入口只在管理后台 header 里
+    expect(box.querySelector('a[href="/docs"]'), '登录门面不应含文档入口').toBeNull();
+    expect(document.querySelector('header a[href="/docs"]'), '管理后台缺少文档入口').toBeTruthy();
+  });
+
+  it('登录门面页脚显示版本号（模板占位符需被注入）', () => {
+    const foot = document.querySelector('.login-foot');
+    expect(foot, '缺少登录页脚').toBeTruthy();
+    expect(foot.textContent).toContain('__VERSION__');
   });
 
   it('下拉框统一用 .toolbar-select，不再写死像素宽度', () => {

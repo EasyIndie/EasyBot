@@ -113,7 +113,9 @@ pub fn render_admin(inject_reload: bool) -> Result<String, String> {
             "__LOGO_SMALL__",
             &png_to_data_uri(&root.join("logo-small.png")),
         )
-        .replace("__LOGO__", &png_to_data_uri(&root.join("logo.png")));
+        .replace("__LOGO__", &png_to_data_uri(&root.join("logo.png")))
+        // 与 build.rs 保持一致：登录门面页脚显示版本号
+        .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
 
     if inject_reload {
         let reload = r#"<script nonce="__CSP_NONCE__">
