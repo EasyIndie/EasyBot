@@ -44,6 +44,11 @@ pub struct BotItem {
     pub enabled: bool,
     /// 是否已配置主凭据（值永不回显）
     pub token_configured: bool,
+    /// 主凭据存放位置：`managed`（本程序托管 `secrets/bot-<id>.token`）/
+    /// `file`（运维自己的 tokenFile）/ `env`（`${VAR}`）/ `inline`（写在 bots.yaml，
+    /// 不推荐）/ `none`。**不含任何密钥内容**。
+    #[schema(example = "managed")]
+    pub token_source: String,
     /// 平台标识（`extra.app_id`：飞书/QQ 的 AppID；其它平台为 null）
     #[schema(example = "102345678")]
     pub app_id: Option<String>,
@@ -103,6 +108,8 @@ impl From<BotView> for BotItem {
     fn from(view: BotView) -> Self {
         // 先取出复合字段，避免部分 move 后再借用 config
         let app_id = view.config.extra_identifier("app_id");
+        // 先算好（拿到 id/platform 之后 config 被 partially moved）
+        let token_source = view.config.token_source().to_string();
         Self {
             id: view.config.id,
             platform: view.config.platform,
@@ -110,6 +117,7 @@ impl From<BotView> for BotItem {
             // tokenFile 同样是「已配置」：加载时会解析成 token，但刚写完文件的
             // 视图里 token 可能是空的（值只在文件里），不能因此显示「缺凭据」。
             token_configured: view.config.token.is_some() || view.config.token_file.is_some(),
+            token_source,
             app_id,
             data_dir: view.data_dir.display().to_string(),
             tags: view.config.tags,

@@ -346,13 +346,81 @@ easybot bots list          # 确认结果（凭据只显示「已配置」）
 
 #### 密钥存放位置
 
-| 位置 | 内容 | 备份/截图是否安全 |
-|---|---|---|
-| `bots.yaml` | `tokenFile: secrets/bot-<id>.token`（只有路径） | ✅ 可以 |
-| `secrets/bot-<id>.token` | 真正的 Token / AppSecret（目录 0700、文件 0600） | ❌ 需按密钥对待 |
-| `.env` | 仅在你**主动**选择 `${VAR}` 引用时才需要 | ❌ |
+凭据**永不写进 `bots.yaml`**，配置里只有引用路径。界面「配置」列会显示来源：
 
-删除 bot 时托管密钥文件会一起删除；`tokenFile` 指向你自己维护的文件时不会被删除。
+| 徽章 | `token_source` | 含义 | 备份/截图安全 |
+|---|---|---|---|
+| 凭据·托管 | `managed` | `{config_dir}/secrets/bot-<id>.token`（页面填写时由服务端生成，目录 0700、文件 0600） | ❌ |
+| 凭据·文件 | `file` | 你自己的 `tokenFile`（如 Docker secrets `/run/secrets/x`、测试环境 `~/.easybot-test/secrets/x.token`） | ❌ |
+| 凭据·环境变量 | `env` | 配置里写 `${VAR}`，值来自环境变量或 `{config_dir}/secrets/<VAR>.secret` | ❌ |
+| 凭据·配置内 | `inline` | 明文写在 `bots.yaml`（托管文件写不进去时的兜底，**不建议**） | ❌ |
+| 缺凭据 | `none` | 还没配（微信不需要凭据，扫码即可） | — |
+
+`bots.yaml` 本身只含 `tokenFile:`/`extra.app_id` 这类**非密钥**内容，可以放心备份/贴图。
+飞书 / QQ 的 **App ID** 是标识符（不是密钥），存在 `bots.yaml` 的 `extra.app_id`；
+**App Secret / Token** 才走上面的密钥文件。
+
+删除 bot 时**只删托管的那份**（`secrets/bot-<id>.token`）；`tokenFile` 指向你自己的文件时不会被动。
+
+#### 换一批凭据（轮换 / 换账号）
+
+三条路，按场景选：
+
+**A. 管理后台（推荐，改完立即生效）**
+
+1. Bots 页 → 该实例「编辑」；
+2. 在 Token / App Secret 里填**新值**（App ID 若也换了，一并填）；
+3. 保存 → 服务端写 `secrets/bot-<id>.token`（0600）→ 自动停掉旧连接、用新凭据重连。
+
+行为细节（避免误解）：
+
+| 当前来源 | 填写新值后 |
+|---|---|
+| 凭据·托管 | 覆盖同一个托管文件 |
+| 凭据·文件（你的 `tokenFile`） | **改用托管文件**（`bots.yaml` 的 `tokenFile` 指向 `secrets/bot-<id>.token`）；你原来的文件保持不动，可随时改回 |
+| 凭据·环境变量 | 改用托管文件（环境变量不再被使用） |
+
+想**原地替换**自己的文件（例如 `~/.easybot-test/secrets/feishu-prod.token`）而不切换来源：
+改文件内容 → 点该行的「修复」（重新读配置并重连）。这是唯一能改「你自己的文件」的做法 ——
+服务端从不写外部 `tokenFile`。
+
+**B. CLI（适合脚本/无人值守）**
+
+```bash
+# 换 App ID（标识符，非密钥；飞书/QQ 换账号时）
+easybot bots set feishu-prod --app-id cli_xxx
+
+# 指向你的凭据文件（Docker secrets / 测试环境 secrets/）
+easybot bots set feishu-prod --token-file ~/.easybot-test/secrets/feishu-prod.token
+
+# 用环境变量引用（${FEISHU_PROD_TOKEN}，值放 .env 或 secrets/FEISHU_PROD_TOKEN.secret）
+easybot bots set feishu-prod --token-env FEISHU_PROD_TOKEN
+
+# 清空凭据
+easybot bots set feishu-prod --clear-token
+
+easybot bots list        # 确认「凭据已配置」与来源
+```
+
+> CLI 只写**路径/引用**，不会写密钥值；要把新密钥落到文件，用管理后台（自动写
+> `secrets/bot-<id>.token`）或自行写文件后 `--token-file` 指过去。
+> 加 `--hot` 可省掉重启（走管理 API 立即生效）。
+
+**C. 测试环境（`~/.easybot-test`）**
+
+```bash
+bash scripts/setup-test-secrets.sh                 # 交互录入（不回显、不进 shell 历史）
+bash scripts/setup-test-secrets.sh --verify        # 只打印文件名/权限，可安全分享
+bash scripts/testenv.sh init                       # 按 secrets/*.token 重新生成 bots.yaml
+bash scripts/testenv.sh start                      # （无 restart 子命令：先 stop 再 start 亦可）
+```
+
+测试环境的约定：`secrets/<bot-id>.token`（+ `<bot-id>.app_id`），`bots.yaml` 用**绝对路径**
+`tokenFile` 引用。在管理后台改过凭据的实例会改用 `secrets/bot-<bot-id>.token`；
+`testenv.sh init` 也认这种命名（`bot-` 前缀会被剥掉再推导平台），不会把实例丢掉。
+
+> 换凭据后建议确认三件事：配置列徽章来源正确、状态列回到「运行中」、
+> 日志里该 bot 的连接结果没有 401/Unauthorized。微信无需换 Token：重新扫码即可。
 
 #### 「已注册但还没有实例」的提示卡是什么
 

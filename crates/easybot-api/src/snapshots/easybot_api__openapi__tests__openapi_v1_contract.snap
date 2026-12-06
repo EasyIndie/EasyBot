@@ -5816,6 +5816,7 @@ expression: "ApiDoc::openapi()"
           "platform",
           "enabled",
           "token_configured",
+          "token_source",
           "data_dir",
           "tags",
           "state",
@@ -5905,6 +5906,11 @@ expression: "ApiDoc::openapi()"
           "token_configured": {
             "type": "boolean",
             "description": "是否已配置主凭据（值永不回显）"
+          },
+          "token_source": {
+            "type": "string",
+            "description": "主凭据存放位置：`managed`（本程序托管 `secrets/bot-<id>.token`）/\n`file`（运维自己的 tokenFile）/ `env`（`${VAR}`）/ `inline`（写在 bots.yaml，\n不推荐）/ `none`。**不含任何密钥内容**。",
+            "example": "managed"
           }
         }
       },

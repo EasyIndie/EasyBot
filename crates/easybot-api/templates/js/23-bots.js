@@ -231,13 +231,7 @@ function renderBotsTable(bots) {
       : '<span class="badge badge-gray">已停用</span>';
     // 微信没有「可填的凭据」：状态由扫码登录决定，不能因为它没 token 就显示「待扫码」。
     const isWechat = b.platform === 'wechat';
-    const tokenBadge = b.token_configured
-      ? '<span class="badge badge-blue">凭据已配置</span>'
-      : (isWechat
-        ? (b.connected
-          ? '<span class="badge badge-blue">已扫码登录</span>'
-          : '<span class="badge badge-yellow">待扫码登录</span>')
-        : '<span class="badge badge-yellow">缺凭据</span>');
+    const tokenBadge = renderCredentialBadge(b, isWechat);
 
     const toggle = b.connected
       ? uiButton({ label: '停止', icon: 'stop', size: 'sm', dataset: { bot: b.id, action: 'stop' }, className: 'bot-action' })
@@ -392,6 +386,46 @@ async function applySuggestedBotId() {
 }
 
 // 按平台渲染凭据字段：该平台不需要的字段直接隐藏（不留下会误导人的空输入框）。
+// 凭据来源（token_source）→ 界面文案。
+// 「凭据已配置」不够用：用户需要知道密钥到底在哪 —— 托管文件、自己的 tokenFile、
+// 环境变量，还是（不推荐的）明文写在 bots.yaml 里。
+const CREDENTIAL_SOURCE_LABELS = {
+  managed: { text: '凭据·托管', title: '由 EasyBot 托管：{config_dir}/secrets/bot-<id>.token（0600）' },
+  file: { text: '凭据·文件', title: '来自你自己的 tokenFile（路径见 bots.yaml）；EasyBot 只读不改' },
+  env: { text: '凭据·环境变量', title: '配置里是 ${VAR} 引用，值来自环境变量或 secrets/*.secret 文件' },
+  inline: { text: '凭据·配置内', title: '明文写在 bots.yaml（建议改到 secrets/ 或环境变量）' },
+};
+
+function renderCredentialBadge(bot, isWechat) {
+  if (!bot.token_configured) {
+    if (isWechat) {
+      return bot.connected
+        ? '<span class="badge badge-blue">已扫码登录</span>'
+        : '<span class="badge badge-yellow">待扫码登录</span>';
+    }
+    return '<span class="badge badge-yellow">缺凭据</span>';
+  }
+  const source = CREDENTIAL_SOURCE_LABELS[bot.token_source] || CREDENTIAL_SOURCE_LABELS.managed;
+  return `<span class="badge badge-blue" title="${escapeHtml(source.title)}">${escapeHtml(source.text)}</span>`;
+}
+
+// 凭据字段说明：换了会发生什么（编辑弹窗内展示）
+function credentialSourceHint(bot) {
+  if (!bot) return '';
+  const source = bot.token_source || 'none';
+  if (source === 'managed') {
+    return '当前凭据由 EasyBot 托管（secrets/bot-<id>.token）。在下面填写新值会覆盖它。';
+  }
+  if (source === 'file') {
+    return '当前凭据来自你自己的 tokenFile（bots.yaml 里的路径）。在这里填写新值会改用托管文件'
+      + '（原文件保持不动，可随时改回去）；想直接替换原文件，请改文件后点「修复」。';
+  }
+  if (source === 'env') {
+    return '当前凭据来自环境变量（${VAR}）。在这里填写新值会覆盖为托管文件。';
+  }
+  return '';
+}
+
 function renderBotCredentialFields(platform, bot) {
   const spec = botCredentialSpec(platform);
   const appIdGroup = document.getElementById('bot-form-app-id-group');
@@ -425,7 +459,11 @@ function renderBotCredentialFields(platform, bot) {
 
   if (hint) {
     hint.style.display = needsCredentials ? '' : 'none';
-    hint.innerHTML = needsCredentials ? (spec.hint || '') : '';
+    // 编辑既有实例时，先说清「当前凭据从哪来、换了会发生什么」
+    const sourceHint = needsCredentials ? credentialSourceHint(bot) : '';
+    hint.innerHTML = needsCredentials
+      ? `${spec.hint || ''}${sourceHint ? `<div class="credential-source-hint">${escapeHtml(sourceHint)}</div>` : ''}`
+      : '';
   }
   if (note) {
     note.innerHTML = needsCredentials

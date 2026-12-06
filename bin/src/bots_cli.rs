@@ -73,6 +73,9 @@ pub enum BotsCmd {
         /// 覆盖主凭据为 `${VAR}` 引用
         #[arg(long)]
         token_env: Option<String>,
+        /// 覆盖平台标识 `extra.app_id`（飞书/QQ 换账号时需要；不是密钥）
+        #[arg(long)]
+        app_id: Option<String>,
         /// 覆盖 tokenFile
         #[arg(long)]
         token_file: Option<String>,
@@ -166,6 +169,7 @@ pub async fn handle(cmd: BotsCmd, dir: Option<String>) -> anyhow::Result<()> {
             enable,
             disable,
             token_env,
+            app_id,
             token_file,
             clear_token,
             data_dir,
@@ -204,6 +208,15 @@ pub async fn handle(cmd: BotsCmd, dir: Option<String>) -> anyhow::Result<()> {
                     }
                     if let Some(file) = token_file {
                         bot.token_file = Some(file);
+                    }
+                }
+                if let Some(app_id) = app_id {
+                    // app_id 是标识符（非密钥），存在 extra.app_id（与 Web 页一致）
+                    if !bot.extra.is_object() {
+                        bot.extra = serde_json::json!({});
+                    }
+                    if let Some(object) = bot.extra.as_object_mut() {
+                        object.insert("app_id".to_string(), serde_json::Value::String(app_id));
                     }
                 }
                 if let Some(dir) = data_dir {

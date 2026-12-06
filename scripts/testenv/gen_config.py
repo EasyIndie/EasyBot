@@ -64,7 +64,10 @@ api:
     entries = []
     summary = []
     for token_file in sorted(secrets.glob("*.token")):
-        bot_id = token_file.name[: -len(".token")]
+        stem = token_file.name[: -len(".token")]
+        # 管理后台托管的密钥文件是 `bot-<id>.token`（见 BotConfig::managed_secret_path）；
+        # 去掉 `bot-` 前缀后 id 本身仍带平台前缀（如 bot-telegram-prod → telegram-prod）。
+        bot_id = stem[len("bot-"):] if stem.startswith("bot-") else stem
         platform = bot_id.split("-", 1)[0]
         if platform not in PLATFORMS:
             print(f"skip (unknown platform prefix): {bot_id}", file=os.sys.stderr)

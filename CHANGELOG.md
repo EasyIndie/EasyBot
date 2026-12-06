@@ -25,7 +25,28 @@
     （每个 `data-action` 都有处理器）；运行期断言在 `tests/api_integration.rs`
     （响应头 nonce 与页面 nonce 一致，且页面不残留占位符）。
 
+### Added
+
+- **凭据来源可见（`token_source`）**：`GET /bots` 新增字段，界面「配置」列从
+  笼统的「凭据已配置」改成 **凭据·托管 / 凭据·文件 / 凭据·环境变量 / 凭据·配置内**
+  （悬停有完整说明）。此前用户无法判断密钥到底存在 `secrets/bot-<id>.token`、
+  自己的 `tokenFile`、还是环境变量里 —— 换凭据时容易改错地方或误以为没生效。
+  编辑弹窗也会就当前来源提示「填新值会改到哪个文件」。
+- **`easybot bots set --app-id`**：飞书 / QQ 换账号时 App ID 也能用 CLI 改（此前只能
+  在 Web 页或手工编辑 `bots.yaml`）。
+- **`docs/01`「换一批凭据（轮换 / 换账号）」**：三条路径（Web / CLI / 测试环境）
+  与各自的行为差异，含「想原地替换自己的 `tokenFile` 该怎么改」。
+
 ### Fixed
+
+- **Web 换凭据后 `token_source` 误报 `inline`**：`BotAdmin::update` 返回的视图用的是
+  **物化前**的配置（`token=明文`、`token_file=None`），而文件早已写成
+  `secrets/bot-<id>.token` —— 界面因此把「托管」显示成「凭据在配置内」。
+  现在与 `create` 一致，物化后以文件版本为准。
+- **`testenv.sh init` 会丢掉在 Web 上改过凭据的实例**：托管密钥文件叫
+  `secrets/bot-<id>.token`，旧逻辑只认 `<id>.token`，`bot-` 前缀被判为
+  「未知平台前缀」直接跳过 → 重新 init 后 bots.yaml 少了几个 bot。
+  现在会剥掉 `bot-` 前缀再推导平台。
 
 - **管理后台「回复」按钮用平台名当 target，导致回复必然失败**（用户反馈：
   「接收消息正常，回复时发生错误」）：`renderMessageRow` 拼的是

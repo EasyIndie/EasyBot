@@ -383,6 +383,9 @@ impl BotAdmin {
         self.materialize(&mut model)
             .await
             .map_err(|error| BotAdminError::Invalid(vec![error.to_string()]))?;
+        // 物化后以文件版本为准：否则返回的视图里仍是「明文 token、无 tokenFile」，
+        // 会被 `token_source()` 判成 `inline`（界面就会误报「凭据在配置内」）。
+        let desired = model.get(id).cloned().unwrap_or(desired);
         if patch.clear_token {
             // 只删自己托管的那份（用户的 tokenFile 不碰）
             if previous.get(id).is_some_and(|bot| bot.has_managed_secret()) {

@@ -235,10 +235,11 @@ describe('renderBotsTable', () => {
     expect(html).toContain('data-action="import-bot"');
   });
 
-  it('凭据只显示“已配置”，不渲染明文', () => {
-    const html = renderBotsTable([{ ...baseBot, token: 'SECRET-TOKEN-XYZ' }]);
+  it('凭据只显示来源，不渲染明文', () => {
+    // 徽章按来源区分（托管/文件/环境变量/配置内），但绝不出现密钥值
+    const html = renderBotsTable([{ ...baseBot, token: 'SECRET-TOKEN-XYZ', token_source: 'managed' }]);
     expect(html).not.toContain('SECRET-TOKEN-XYZ');
-    expect(html).toContain('凭据已配置');
+    expect(html).toContain('凭据·托管');
   });
 
   it('对 id 与错误文本做 HTML 转义（XSS 防护）', () => {

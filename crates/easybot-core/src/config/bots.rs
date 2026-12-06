@@ -191,6 +191,32 @@ impl BotConfig {
         self.token_file.as_deref() == Some(Self::managed_secret_path(&self.id).as_str())
     }
 
+    /// 主凭据的存放位置（供界面展示，**不含任何密钥内容**）。
+    ///
+    /// | 返回值 | 含义 |
+    /// |---|---|
+    /// | `none` | 没有凭据（微信扫码登录属正常） |
+    /// | `managed` | 由本程序托管：`{config_dir}/secrets/bot-<id>.token`（Web 页填写时生成） |
+    /// | `file` | 运维自己的 `tokenFile`（如测试环境 `~/.easybot-test/secrets/<id>.token`） |
+    /// | `env` | 配置里是 `${VAR}` 引用 |
+    /// | `inline` | 明文写在 `bots.yaml`（仅当托管文件写不进去时的兜底，不建议） |
+    pub fn token_source(&self) -> &'static str {
+        let Some(token_file) = self.token_file.as_deref().filter(|path| !path.is_empty()) else {
+            return match self.token.as_deref() {
+                Some(token) if Self::is_env_reference(token) => "env",
+                Some(token) if !token.is_empty() => "inline",
+                _ => "none",
+            };
+        };
+        if self.has_managed_secret() {
+            "managed"
+        } else if Self::is_env_reference(token_file) {
+            "env"
+        } else {
+            "file"
+        }
+    }
+
     /// 凭据指纹，用于「同一凭据被两个 bot 使用」检测。
     ///
     /// 按 `(platform, 主凭据)` 去重：不同平台共用同一串 token 无害，
@@ -1003,6 +1029,63 @@ bots:
 
         let yaml = file.to_yaml().unwrap();
         assert!(yaml.contains("${TELEGRAM_BOT_TOKEN}"));
+    }
+}
+
+#[cfg(test)]
+mod token_source_tests {
+    use super::*;
+
+    fn bot(id: &str) -> BotConfig {
+        BotConfig {
+            id: id.to_string(),
+            platform: "feishu".to_string(),
+            enabled: true,
+            token: None,
+            token_file: None,
+            api_key: None,
+            base_url: None,
+            extra: serde_json::Value::Null,
+            data_dir: None,
+            tags: Vec::new(),
+        }
+    }
+
+    /// 界面靠这个字段告诉用户「密钥到底在哪」，判定错了会误导运维去找错文件。
+    #[test]
+    fn token_source_reports_where_the_secret_lives() {
+        let mut b = bot("feishu-prod");
+        assert_eq!(b.token_source(), "none");
+
+        // 托管：secrets/bot-<id>.token（Web 页填写时生成）
+        b.token_file = Some(BotConfig::managed_secret_path("feishu-prod"));
+        assert_eq!(b.token_source(), "managed");
+
+        // 运维自己的文件（绝对路径 / 自定义位置）
+        b.token_file = Some("/run/secrets/feishu-prod".to_string());
+        assert_eq!(b.token_source(), "file");
+        b.token_file = Some("~/.easybot-test/secrets/feishu-prod.token".to_string());
+        assert_eq!(b.token_source(), "file");
+
+        // 环境变量引用
+        b.token_file = Some("${FEISHU_PROD_TOKEN_FILE}".to_string());
+        assert_eq!(b.token_source(), "env");
+        b.token_file = None;
+        b.token = Some("${FEISHU_PROD_TOKEN}".to_string());
+        assert_eq!(b.token_source(), "env");
+
+        // 明文写在配置里（兜底，不推荐）
+        b.token = Some("literal-secret".to_string());
+        assert_eq!(b.token_source(), "inline");
+    }
+
+    #[test]
+    fn empty_token_file_is_not_counted_as_configured() {
+        let mut b = bot("empty");
+        b.token_file = Some(String::new());
+        assert_eq!(b.token_source(), "none");
+        b.token_file = Some("   ".to_string());
+        assert_eq!(b.token_source(), "file");
     }
 }
 
