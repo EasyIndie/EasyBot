@@ -133,10 +133,34 @@ OpenAPI / 写操作流程），条件是本机存在 `~/.easybot-test/{gateway.y
 - CI / 未配凭据 → 打印 `⏭ 跳过管理后台验收`，**不阻断**发版
 - 想临时关掉：`EASYBOT_PREFLIGHT_SKIP_WEB=1 bash scripts/release-preflight.sh`
 
+## 5.2 已知某个 bot 凭据待换时怎么验收
+
+`verify` 的默认期望是「所有 `enabled` 实例都 Connected」。如果某个 bot 的凭据正在更换
+（例如平台上被 revoke 了），可以先把它排除出期望集合：
+
+```bash
+bash scripts/testenv.sh verify --allow-partial
+```
+
+输出会 **明确列出被排除的实例与原因**（`WARN`，不是静默跳过），其余矩阵
+（同平台多实例、`/bots?platform=`、metrics 覆盖、授权 403、生命周期隔离、泄漏审计）
+照常全量验证。长期状态请修凭据，而不是长期挂 `--allow-partial`。
+
+> 一轮验收只登录一次：`/admin/login` 有速率限制（5 次/分钟、burst 2），而
+> `verify` 会连着跑 status → isolation → leak_audit。脚本现在先签一个管理会话并通过
+> `EASYBOT_TEST_KEY` 传给子脚本（`scripts/testenv/_auth.py` 也会在 429 时按
+> `Retry-After` 退避重试），不会再把「自己把自己限流」显示成验收失败。
+
+> 泄漏审计只匹配**凭据本身**的形态（Telegram token / Discord token / `QQBot ...`）。
+> 飞书 `cli_...` 是 **App ID**（公开标识符，没有 App Secret 无法使用），
+> `/api/v1/bots` 故意返回它供管理后台展示/编辑，因此不算泄漏；真正的 secret
+> 由「读取 `secrets/*.token` 内容并在各处输出里搜索」这条硬检查覆盖。
+
 ## 6. 变更记录
 
 | 日期 | 变更 |
 |---|---|
+| v0.0.50 开发期 | `verify --allow-partial` 真正实现（列出被排除的实例与原因，不静默跳过）；一轮验收只登录一次（`scripts/testenv/_auth.py` + `EASYBOT_TEST_KEY`，429 按 `Retry-After` 退避）；泄漏审计只匹配凭据形态（`cli_...` 是飞书 App ID，不算泄漏） |
 | v0.0.50 开发期 | 新增 §7 局域网访问：`EASYBOT_TEST_HOST` / `EASYBOT_DEV_HOST`（默认仍 127.0.0.1）+ `scripts/lan-expose.sh`（WSL2 NAT 转发/防火墙，自动识别 mirrored 模式） |
 | v0.0.49 开发期 | 首次落地：`testenv.sh`（secrets/init/check/start/stop/status/verify/clean）+ 占用检测 + 泄漏审计；并修复「Telegram 错误日志带 bot token」的泄漏 |
 

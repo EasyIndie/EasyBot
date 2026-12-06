@@ -63,6 +63,31 @@ configured_host() {
   printf '%s' "${host:-127.0.0.1}"
 }
 
+# 一轮验收里只登录一次：/admin/login 有速率限制（5/min、burst 2），
+# 连续跑 status → isolation → leak_audit 各登录一次就会自己把自己限流成 429，
+# 看起来像「验收失败」。这里签一次会话并导出给子脚本（_auth.py 会复用它）。
+ensure_admin_key() {
+  if [ -n "${EASYBOT_TEST_KEY:-}" ]; then
+    return 0
+  fi
+  local key
+  if key=$(python3 - "$(base_url)" "$PASSWORD" <<'PY'
+import sys
+sys.path.insert(0, "scripts/testenv")
+from _auth import LoginError, login
+try:
+    print(login(sys.argv[1].rstrip("/"), sys.argv[2]))
+except LoginError as error:
+    print(f"ERROR: {error}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+  ); then
+    export EASYBOT_TEST_KEY="$key"
+  else
+    die "获取管理会话失败（见上），确认实例在运行：bash scripts/testenv.sh start"
+  fi
+}
+
 # 非回环监听时列出可访问地址（用于提示，不参与任何校验）
 print_access_urls() {
   local port=$1 host=$2
@@ -255,6 +280,7 @@ cmd_stop() {
 }
 
 cmd_status() {
+  ensure_admin_key
   python3 scripts/testenv/status.py "$(base_url)" "$PASSWORD" "$@"
 }
 
@@ -267,12 +293,14 @@ cmd_verify() {
     if python3 scripts/testenv/status.py "$url" "$PASSWORD" >/dev/null 2>&1; then break; fi
     sleep 1
   done
+  ensure_admin_key
   echo
   python3 scripts/testenv/status.py "$url" "$PASSWORD" || true
   echo
   info "隔离矩阵"
   local rc=0
-  python3 scripts/testenv/isolation.py "$url" "$PASSWORD" || rc=1
+  # 传参给 isolation（支持 --allow-partial：已知某 bot 凭据待换时仍能看其余矩阵结果）
+  python3 scripts/testenv/isolation.py "$url" "$PASSWORD" "$@" || rc=1
   echo
   info "泄漏审计"
   python3 scripts/testenv/leak_audit.py "$HOME_DIR" "$url" "$PASSWORD" "$BIN" || rc=1
@@ -288,6 +316,7 @@ cmd_verify() {
 cmd_e2e() {
   need_bin
   cmd_start
+  ensure_admin_key
   local url; url=$(base_url)
   python3 scripts/testenv/e2e.py "$url" "$PASSWORD" "$@"
 }
@@ -295,6 +324,7 @@ cmd_e2e() {
 cmd_web() {
   need_bin
   cmd_start
+  ensure_admin_key
   local url; url=$(base_url)
   local rc=0
   echo "» 页面 / DOM 契约 / API / OpenAPI 审计"

@@ -43,11 +43,13 @@ def check(name, ok, detail=""):
 def main():
     base = sys.argv[1].rstrip("/")
     password = sys.argv[2]
-    status, login = call(base, "/admin/login", method="POST", body={"password": password})
-    if status != 200:
-        print(f"登录失败 HTTP {status}", file=sys.stderr)
+    from _auth import LoginError, login as admin_login
+
+    try:
+        admin = admin_login(base, password)
+    except LoginError as error:
+        print(str(error), file=sys.stderr)
         return 1
-    admin = login["key"]
 
     _, data = call(base, "/api/v1/bots?limit=500", admin)
     bots = {b["id"]: b for b in data.get("bots", [])}
@@ -57,7 +59,20 @@ def main():
         return 1
 
     connected = [i for i in enabled if bots[i]["connected"]]
-    check(f"enabled bot 全部 Connected ({len(connected)}/{len(enabled)})", len(connected) == len(enabled))
+    # `--allow-partial`：把当前未连接的实例从「期望集合」里排除（例如它的凭据正在更换），
+    # 但必须打印出来 —— 静默跳过等于把「有 bot 坏了」藏起来。
+    allow_partial = "--allow-partial" in sys.argv
+    excluded = [i for i in enabled if i not in connected] if allow_partial else []
+    expected = [i for i in enabled if i not in excluded]
+    if excluded:
+        reasons = ", ".join(
+            f"{i}（{(bots[i].get('last_error') or '未连接')[:40]}）" for i in excluded
+        )
+        print(f"WARN --allow-partial：暂时不要求这些实例连接：{reasons}")
+    check(
+        f"enabled bot 全部 Connected ({len([i for i in expected if bots[i]['connected']])}/{len(expected)})",
+        all(bots[i]["connected"] for i in expected),
+    )
 
     check(
         "实例 dataDir 互不相同",
@@ -84,7 +99,8 @@ def main():
         req = urllib.request.Request(base + "/api/v1/metrics", headers={"Authorization": f"Bearer {admin}"})
         with urllib.request.urlopen(req, timeout=15) as r:
             metrics = r.read().decode()
-        missing = [i for i in enabled if f'bot="{i}"' not in metrics]
+        # 未连接的实例本来就不会有 status 序列（见 AdapterManager::purge/forget 语义）
+        missing = [i for i in expected if f'bot="{i}"' not in metrics]
         check("metrics 覆盖所有 enabled bot", not missing, str(missing))
     except Exception as e:  # noqa: BLE001
         check("metrics 可读", False, str(e))
@@ -113,8 +129,11 @@ def main():
         check(f"未授权目标 {target} → 403", status == 403, f"HTTP {status}")
 
     # 生命周期隔离
-    if len(enabled) >= 2:
-        victim = others[0] if others else enabled[-1]
+
+    if len(expected) >= 2:
+        # 受害者从 expected 里挑（拿一个已坏的实例做对照，测不出任何东西）
+        candidates = [i for i in others if i in expected]
+        victim = candidates[0] if candidates else expected[-1]
         call(base, f"/api/v1/bots/{victim}/stop", admin, method="POST")
         import time
 
@@ -122,7 +141,7 @@ def main():
         _, after_data = call(base, "/api/v1/bots?limit=500", admin)
         after = {b["id"]: b for b in after_data.get("bots", [])}
         check(f"停止 {victim} → Stopped", after[victim]["state"] == "Stopped")
-        survivors = [i for i in enabled if i != victim]
+        survivors = [i for i in expected if i != victim]
         check(
             f"其余 {len(survivors)} 个实例不受影响",
             all(after[i]["connected"] for i in survivors),

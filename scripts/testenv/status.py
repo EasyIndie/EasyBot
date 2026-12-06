@@ -40,11 +40,13 @@ def main():
     password = sys.argv[2]
     as_json = "--json" in sys.argv
 
-    status, login = call(base, "/admin/login", method="POST", body={"password": password})
-    if status != 200:
-        print(f"登录失败 HTTP {status}: {login}", file=sys.stderr)
+    from _auth import LoginError, login as admin_login
+
+    try:
+        key = admin_login(base, password)
+    except LoginError as error:
+        print(str(error), file=sys.stderr)
         return 1
-    key = login["key"]
 
     _, bots = call(base, "/api/v1/bots?limit=500", key)
     items = bots.get("bots", [])

@@ -9,10 +9,13 @@ import subprocess
 import sys
 import urllib.request
 
+# 只放「**凭据本身**的形态」。注意 `cli_...` 是飞书 **App ID**（公开标识符，
+# 没有 App Secret 无法使用），`/api/v1/bots` 会故意返回它供管理后台展示/编辑，
+# 所以它不能出现在这里；真正的 secret 由下方「读 secrets/*.token 内容搜索」覆盖。
 TOKEN_SHAPES = [
-    r"[0-9]{8,10}:[A-Za-z0-9_-]{30,}",
-    r"[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}",
-    r"cli_[A-Za-z0-9]{16,}",
+    r"[0-9]{8,10}:[A-Za-z0-9_-]{30,}",                                    # Telegram bot token
+    r"[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}",  # Discord bot token
+    r"QQBot\s+[A-Za-z0-9._-]{10,}",                                       # QQ 授权头
 ]
 
 
@@ -46,12 +49,13 @@ def main():
     log = home / "server.log"
     ok &= scan("server.log", log.read_text(errors="ignore") if log.exists() else "")
 
-    req = urllib.request.Request(
-        base + "/admin/login", data=json.dumps({"password": password}).encode(), method="POST"
-    )
-    req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        key = json.load(resp)["key"]
+    from _auth import LoginError, login as admin_login
+
+    try:
+        key = admin_login(base, password)
+    except LoginError as error:
+        print(f"FAIL 登录失败：{error}")
+        return 1
 
     def get(path):
         r = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {key}"})
