@@ -468,6 +468,53 @@ async fn test_audit_chain_persists_and_detects_tampering() {
     assert!(!reloaded.verify_audit_chain().await);
 }
 
+/// 回归：进程内 `audit_head` 缓存与数据库脱节时，审计写入**不能**永久失败。
+///
+/// 真实故障：备份还原/回滚演练把 `gateway.db` 换成另一个快照后，运行中的进程
+/// 仍用旧 head 做乐观更新 → 命中 0 行 → `record_audit` 报
+/// "audit chain anchor does not match current head" → **管理员登录 500**
+/// （登录必须先写审计），必须刷新页面/重启才能恢复。
+#[tokio::test]
+async fn audit_append_survives_stale_in_memory_head() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    crate::storage::sqlite::run_migrations(&pool).await.unwrap();
+    let manager = ApiKeyManager::new(Some(pool.clone()));
+    manager
+        .record_audit("actor", "first", "res", serde_json::json!({}))
+        .await
+        .unwrap();
+
+    // 模拟「另一个写入者」（多实例 / 还原后的库）追加了一条事件：
+    // 数据库 head 前进，但本进程的缓存没有更新。
+    let other = ApiKeyManager::new(Some(pool.clone()));
+    other
+        .record_audit(
+            "actor",
+            "written-by-other-process",
+            "res",
+            serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+
+    // 本进程继续追加：必须以库里的最新 head 为锚点成功写入
+    let appended = manager
+        .record_audit(
+            "actor",
+            "after-external-write",
+            "res",
+            serde_json::json!({}),
+        )
+        .await
+        .expect("stale in-memory head must not break audit appends");
+    assert_eq!(appended.action, "after-external-write");
+
+    // 两条链必须仍然完整（缓存刷新后 verify 通过）
+    assert!(manager.verify_audit_chain().await);
+    assert!(other.verify_audit_chain().await);
+    assert_eq!(manager.list_audit_events(10).await.len(), 3);
+}
+
 #[tokio::test]
 async fn audit_chain_anchor_detects_tail_deletion_and_full_truncation() {
     let pool = SqlitePool::connect(":memory:").await.unwrap();

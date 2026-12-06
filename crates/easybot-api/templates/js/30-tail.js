@@ -222,6 +222,8 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error?.message || data.message || '登录失败');
     setKey(data.key);
+    // 成功登录后立即复位按钮，避免下次回到登录页时停在「登录中…」
+    resetLoginForm();
     document.getElementById('login-overlay').style.display = 'none';
     document.getElementById('logout-btn').style.display = 'block';
     const passwordBtn = document.getElementById('admin-password-btn');
@@ -282,8 +284,9 @@ async function submitAdminPassword(button) {
     });
     closeAdminPasswordModal();
     showToast('密码已更新，请用新密码重新登录', 'success');
-    // 后端已注销所有管理会话：前端回到登录页
+    // 后端已注销所有管理会话：前端回到登录页（登录按钮必须可点，否则要刷新页面）
     clearKey();
+    resetLoginForm();
     document.querySelectorAll('#ov-stats, #bots-content, #sessions-content').forEach(e => { e.innerHTML = ''; });
     setTimeout(showLogin, 600);
   } catch (e) {

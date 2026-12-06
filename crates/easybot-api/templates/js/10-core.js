@@ -7,6 +7,30 @@ function setKey(k) { apiKey = k; }
 function clearKey() { apiKey = ''; sessionStorage.removeItem(LS_KEY); }
 
 
+/**
+ * 把登录表单恢复到「可以输入密码并点击」的初始状态。
+ *
+ * 为什么需要单独一个函数：登录提交时按钮被置为 `disabled` + 「登录中…」，
+ * 只有**失败**分支才复位；成功登录时浮层被隐藏，按钮就一直是「登录中…」。
+ * 之后若回到登录页（退出登录、改密码后强制重登、会话过期），
+ * 用户看到的是一个点不动的按钮，必须刷新页面才能登录。
+ */
+function resetLoginForm() {
+  const btn = document.getElementById('login-btn');
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = '登录';
+  }
+  const input = document.getElementById('login-password');
+  if (input) input.value = '';
+  const err = document.getElementById('login-error');
+  if (err) {
+    err.style.display = 'none';
+    err.className = 'login-error-msg';
+    err.textContent = '';
+  }
+}
+
 // ─── API 请求包装 ──────────────────────────────
 function showLogin() {
   // 已显示登录框时不再重复重置（防止轮询 401 打断输入）
@@ -18,8 +42,7 @@ function showLogin() {
   stopLogPolling();
   overlay.style.display = 'flex';
   document.getElementById('logout-btn').style.display = 'none';
-  document.getElementById('login-password').value = '';
-  document.getElementById('login-error').style.display = 'none';
+  resetLoginForm();
 }
 
 /**
