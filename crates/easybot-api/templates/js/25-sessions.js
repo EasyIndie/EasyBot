@@ -168,18 +168,21 @@ function renderSessionsToolbar() {
   ];
   bar.innerHTML = `
     <div class="toolbar-row">
-      <label class="toolbar-label" for="sessions-search">${icon('search', { size: 12 })}搜索</label>
-      <input type="search" id="sessions-search" class="toolbar-input" placeholder="名称 / 会话 key / chat id" value="${escapeHtml(sessionsView.search)}" autocomplete="off">
-      <select id="sessions-platform-filter" class="toolbar-select"><option value="">所有平台</option></select>
-      <select id="sessions-bot-filter" class="toolbar-select"><option value="">所有 bot 实例</option></select>
-      <label class="toolbar-label" for="sessions-group">分组</label>
-      <select id="sessions-group" class="toolbar-select">
-        <option value="none">不分组</option>
-        <option value="platform">按平台</option>
-        <option value="bot">按 bot 实例</option>
+      <input type="search" id="sessions-search" class="toolbar-input search-input"
+             placeholder="搜索名称 / 会话 key / chat id" value="${escapeHtml(sessionsView.search)}"
+             autocomplete="off" aria-label="搜索会话">
+      <select id="sessions-platform-filter" class="toolbar-select" title="按平台过滤" aria-label="按平台过滤">
+        <option value="">所有平台</option>
       </select>
-      <label class="toolbar-label" for="sessions-sort">排序</label>
-      <select id="sessions-sort" class="toolbar-select">
+      <select id="sessions-bot-filter" class="toolbar-select" title="按 bot 实例过滤" aria-label="按 bot 实例过滤">
+        <option value="">所有 bot 实例</option>
+      </select>
+      <select id="sessions-group" class="toolbar-select" title="分组方式" aria-label="分组方式">
+        <option value="none">不分组</option>
+        <option value="platform">按平台分组</option>
+        <option value="bot">按 bot 实例分组</option>
+      </select>
+      <select id="sessions-sort" class="toolbar-select" title="排序方式" aria-label="排序方式">
         ${sortOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}
       </select>
       <span class="toolbar-spacer"></span>

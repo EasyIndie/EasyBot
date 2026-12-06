@@ -841,3 +841,65 @@ select.toolbar-select { width: auto; min-width: 132px; max-width: 280px; flex: 0
 /* 搜索类输入框不要被 flex 拉成巨大方块（API 文档页曾出现「超高搜索框」） */
 .swagger-filter { height: 34px; min-height: 34px; max-height: 34px; flex: 0 1 320px; width: auto; }
 @media (max-width: 640px) { select.toolbar-select { width: 100%; max-width: none; } }
+/* ── 搜索框：放大镜内嵌在输入框里（不再用「搜索」前置文字 + 图标）────────── */
+.search-input {
+  padding-left: 32px !important;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236e7681' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='7'/><line x1='21' y1='21' x2='16.65' y2='16.65'/></svg>") !important;
+  background-repeat: no-repeat !important;
+  background-position: left 10px center !important;
+}
+.search-input:focus {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2358a6ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='7'/><line x1='21' y1='21' x2='16.65' y2='16.65'/></svg>") !important;
+}
+
+/* ── Swagger「Try it out / Execute」──────────────────────────── */
+.swagger-section-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.swagger-tryout {
+  border: 1px solid var(--border-default); border-radius: 6px;
+  background: var(--bg-tertiary); padding: 12px 14px; margin-bottom: 12px;
+}
+.swagger-tryout-title {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 12.5px; font-weight: 700; color: var(--text-primary); margin-bottom: 10px;
+}
+.swagger-tryout-warn { font-size: 11.5px; font-weight: 500; color: var(--warning); }
+.swagger-tryout-hint { font-size: 11.5px; font-weight: 400; color: var(--text-faint); }
+.swagger-tryout-group { margin-bottom: 10px; }
+.swagger-tryout-group-title {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
+  color: var(--text-faint); margin-bottom: 6px;
+}
+.swagger-tryout-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.swagger-tryout-label { font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+.swagger-tryout-label code { font-family: var(--font-mono); color: var(--text-secondary); font-size: 11.5px; }
+.swagger-tryout-in { font-size: 10.5px; color: var(--text-faint); border: 1px solid var(--border-muted); border-radius: 4px; padding: 0 4px; }
+.swagger-tryout-input {
+  height: 32px; padding: 0 10px; font-size: 12.5px; font-family: var(--font-mono);
+  background: var(--bg-secondary); border: 1px solid var(--border-muted); border-radius: 5px; width: 100%;
+}
+.swagger-tryout-body {
+  width: 100%; min-height: 150px; padding: 10px; font-size: 12px; line-height: 1.55;
+  font-family: var(--font-mono); background: var(--bg-secondary);
+  border: 1px solid var(--border-muted); border-radius: 5px; color: var(--text-secondary);
+  resize: vertical;
+}
+.swagger-tryout-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.swagger-tryout-result:empty { display: none; }
+.swagger-result {
+  margin-top: 12px; border: 1px solid var(--border-default); border-radius: 6px; overflow: hidden;
+  background: var(--bg-secondary);
+}
+.swagger-result.ok { border-color: #1f6f3f; }
+.swagger-result.bad { border-color: #7b2a26; }
+.swagger-result-head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-muted); font-size: 12px;
+}
+.swagger-result-head code { font-family: var(--font-mono); color: var(--text-secondary); font-size: 11.5px; }
+.swagger-result-ms { margin-left: auto; color: var(--text-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.swagger-result-label {
+  padding: 6px 12px 0; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.05em; color: var(--text-faint);
+}
+.swagger-result .swagger-code { border-radius: 0; }

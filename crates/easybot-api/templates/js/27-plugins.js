@@ -89,7 +89,7 @@ function renderPlugins(installed, catalog) {
         <button class="btn btn-sm btn-primary" id="plugin-install-btn">${icon('download', { size: 12 })}安装</button>
       </div>
       <div class="toolbar-row" style="margin-bottom:10px">
-        <input type="search" id="plugin-search" class="toolbar-input" placeholder="搜索市场插件（名称 / 描述 / 标签）..." autocomplete="off">
+        <input type="search" id="plugin-search" class="toolbar-input search-input" placeholder="搜索市场插件（名称 / 描述 / 标签）..." autocomplete="off">
         <button class="btn btn-sm" id="plugin-search-btn">${icon('search', { size: 12 })}搜索</button>
       </div>
       <div class="table-wrapper"><table>
