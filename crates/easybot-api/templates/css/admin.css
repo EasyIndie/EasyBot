@@ -766,6 +766,8 @@ tr:hover td.col-actions { background: #1c1e2e; }
   font-size: 13px; font-weight: 700; color: var(--text-primary);
   display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
 }
+/* 分区标题里保留的 Swagger 英文原词（如 Parameters / Responses），弱化显示 */
+.swagger-muted { font-size: 11px; font-weight: 400; color: var(--text-faint); letter-spacing: 0; }
 .swagger-required {
   font-size: 10px; font-weight: 600; text-transform: uppercase;
   color: #f93e3e; border: 1px solid #f93e3e; border-radius: 3px; padding: 0 3px;

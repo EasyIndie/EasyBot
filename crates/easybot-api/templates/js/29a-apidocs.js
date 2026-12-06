@@ -43,6 +43,9 @@ async function loadApiDocs() {
     const res = await fetch('/openapi.json', { headers: { 'Authorization': `Bearer ${apiKey}` } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     apiDocsSpec = await res.json();
+    // 默认全部折叠（接口多时一屏能扫到 tag 与路径）；用户可「展开全部」或逐个点开
+    apiDocsCollapsed.clear();
+    for (const op of flattenOperations(apiDocsSpec)) apiDocsCollapsed.add(opKey(op));
     renderApiDocs();
     loading.style.display = 'none';
     content.style.display = 'block';
@@ -212,9 +215,9 @@ function renderExamplePanel(op, schema, kind) {
   return `<div class="swagger-example">
     <div class="swagger-example-tabs" role="tablist">
       <button class="swagger-tab${mode === 'example' ? ' active' : ''}" data-action="example-mode"
-              data-mode="example" data-op-key="${escapeHtml(key)}">Example Value</button>
+              data-mode="example" data-op-key="${escapeHtml(key)}">示例</button>
       <button class="swagger-tab${mode === 'schema' ? ' active' : ''}" data-action="example-mode"
-              data-mode="schema" data-op-key="${escapeHtml(key)}">Schema</button>
+              data-mode="schema" data-op-key="${escapeHtml(key)}">字段结构</button>
     </div>
     ${mode === 'example'
       ? `<pre class="swagger-code">${escapeHtml(JSON.stringify(sample ?? {}, null, 2))}</pre>`
@@ -258,7 +261,7 @@ function renderTryOutForm(op) {
 
   return `<div class="swagger-tryout">
     <div class="swagger-tryout-title">
-      ${icon('play', { size: 12 })}Try it out
+      ${icon('play', { size: 12 })}调试
       ${MUTATING_METHODS.has(op.method)
         ? '<span class="swagger-tryout-warn">该请求会真实修改服务端数据</span>'
         : '<span class="swagger-tryout-hint">以当前管理会话的 API Key 发起真实请求</span>'}
@@ -274,7 +277,7 @@ function renderTryOutForm(op) {
     </div>` : ''}
     <div class="swagger-tryout-actions">
       <button class="btn btn-sm btn-primary" data-action="execute-op" data-op-key="${escapeHtml(key)}">
-        ${icon('play', { size: 12 })}Execute
+        ${icon('play', { size: 12 })}执行
       </button>
       <button class="btn btn-sm" data-action="cancel-tryout" data-op-key="${escapeHtml(key)}">Cancel</button>
       <span class="swagger-tryout-hint">同源请求 · Key 取自当前登录会话</span>
@@ -305,7 +308,7 @@ function renderTryOutResult(op) {
       <code>${escapeHtml(result.method)} ${escapeHtml(result.url)}</code>
       <span class="swagger-result-ms">${result.ms} ms</span>
     </div>
-    <div class="swagger-result-label">Response body</div>
+    <div class="swagger-result-label">响应内容</div>
     <pre class="swagger-code">${escapeHtml(pretty || '(空)')}</pre>
     <div class="swagger-result-label">cURL</div>
     <pre class="swagger-code swagger-code-inline">${escapeHtml(result.curl)}</pre>
@@ -335,22 +338,22 @@ function renderOperation(op) {
       <div class="swagger-op-meta">Authorization: Bearer &lt;API_KEY&gt;</div>
 
       ${allParams.length ? `<div class="swagger-section">
-        <div class="swagger-section-title">Parameters</div>
+        <div class="swagger-section-title">参数 <span class="swagger-muted">Parameters</span></div>
         <table class="swagger-table">
-          <thead><tr><th>Name</th><th>In / Type</th><th>Description</th></tr></thead>
+          <thead><tr><th>名称</th><th>位置 / 类型</th><th>说明</th></tr></thead>
           <tbody>${renderParamRows(allParams)}</tbody>
         </table>
       </div>` : ''}
 
       ${requestSchema ? `<div class="swagger-section">
-        <div class="swagger-section-title">Request body <span class="swagger-required">required</span></div>
+        <div class="swagger-section-title">请求体 <span class="swagger-muted">Request body</span> <span class="swagger-required">必填</span></div>
         ${renderExamplePanel(op, requestSchema, 'request')}
       </div>` : ''}
 
       ${responses.length ? `<div class="swagger-section">
-        <div class="swagger-section-title">Responses</div>
+        <div class="swagger-section-title">响应 <span class="swagger-muted">Responses</span></div>
         <table class="swagger-table swagger-responses">
-          <thead><tr><th>Code</th><th>Description</th><th>Example</th></tr></thead>
+          <thead><tr><th>状态码</th><th>说明</th><th>示例</th></tr></thead>
           <tbody>${responses.map(([code, response]) => {
             const schema = response?.content?.['application/json']?.schema;
             const sample = schema ? sampleFromSchema(schema) : null;
@@ -368,7 +371,7 @@ function renderOperation(op) {
       <div class="swagger-section">
         <div class="swagger-section-actions">
           <button class="btn btn-sm" data-action="toggle-tryout" data-op-key="${escapeHtml(key)}">
-            ${icon('play', { size: 12 })}${tryOut ? 'Hide try it out' : 'Try it out'}
+            ${icon('play', { size: 12 })}${tryOut ? '收起调试' : '调试（Try it out）'}
           </button>
           <button class="btn btn-sm" data-action="copy-curl" data-path="${escapeHtml(op.path)}"
                   data-method="${op.method}">${icon('copy', { size: 12 })}复制 cURL</button>
@@ -379,9 +382,9 @@ function renderOperation(op) {
       </div>
 
       ${params.length ? `<div class="swagger-section">
-        <div class="swagger-section-title">Other parameters</div>
+        <div class="swagger-section-title">其它参数</div>
         <table class="swagger-table">
-          <thead><tr><th>Name</th><th>In / Type</th><th>Description</th></tr></thead>
+          <thead><tr><th>名称</th><th>位置 / 类型</th><th>说明</th></tr></thead>
           <tbody>${renderParamRows(params)}</tbody>
         </table>
       </div>` : ''}
@@ -483,8 +486,8 @@ function renderApiDocs() {
                placeholder="过滤接口（路径 / 说明）"
                value="${escapeHtml(apiDocsFilter)}" autocomplete="off" aria-label="过滤接口">
         <span class="swagger-count">${shown}/${operations.length}</span>
-        <button class="btn btn-sm" data-action="expand-all-ops">Expand all</button>
-        <button class="btn btn-sm" data-action="collapse-all-ops">Collapse all</button>
+        <button class="btn btn-sm" data-action="expand-all-ops">展开全部</button>
+        <button class="btn btn-sm" data-action="collapse-all-ops">收起全部</button>
       </div>
       ${visible.length ? visible.map(group => `
         <section class="swagger-tag-block">

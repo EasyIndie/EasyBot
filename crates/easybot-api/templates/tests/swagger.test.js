@@ -33,10 +33,21 @@ describe('API 文档页（Swagger 版式）', () => {
     expect(apidocs).toContain('该请求会真实修改服务端数据');
   });
 
-  it('示例 JSON 由 schema 生成（Example Value），并有 Schema 视图', () => {
+  it('示例 JSON 由 schema 生成，并有「示例 / 字段结构」两个视图', () => {
     expect(apidocs).toContain('function sampleFromSchema');
     expect(apidocs).toContain("'example-mode'");
-    expect(apidocs).toContain('Example Value');
+    expect(apidocs).toContain('>示例<');
+    expect(apidocs).toContain('字段结构');
+  });
+
+  it('默认全部折叠，工具条按钮为中文', () => {
+    // 加载后把每个接口都放进 collapsed 集合
+    const loader = apidocs.slice(apidocs.indexOf('async function loadApiDocs'));
+    expect(loader.slice(0, 1200)).toContain('apiDocsCollapsed.add(opKey(op))');
+    expect(apidocs).toContain('展开全部');
+    expect(apidocs).toContain('收起全部');
+    expect(apidocs).not.toContain('Expand all');
+    expect(apidocs).not.toContain('Collapse all');
   });
 
   it('过滤框用内嵌图标的 .search-input，且高度固定（不被 flex 拉高）', () => {

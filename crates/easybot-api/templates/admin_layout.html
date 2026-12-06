@@ -31,7 +31,9 @@
 <header class="header">
   <h1 class="header-title"><img class="header-logo" src="__LOGO_SMALL__" alt="" width="28" height="28"> EasyBot 管理后台</h1>
   <div class="right">
-    <a href="/docs" target="_blank" rel="noopener" class="header-link"><span data-icon="book" data-icon-size="14"></span>文档</a>
+    <!-- 同标签页打开：管理后台只应保持一条 WebSocket 连接，
+         若新开标签页会与原标签页同时在线（多一条连接、事件双份） -->
+    <a href="/docs" class="header-link"><span data-icon="book" data-icon-size="14"></span>文档</a>
     <button class="btn-header" id="admin-password-btn" style="display:none" title="修改管理后台密码"><span data-icon="key" data-icon-size="13"></span>改密码</button>
     <button class="btn-logout" id="logout-btn" style="display:none">登出</button>
   </div>
