@@ -1,12 +1,22 @@
 ## [Unreleased]
 
+（暂无）
+
+## [0.0.50] - 2026-12-07
+
+> 主题：**安全收敛与管理后台体验**。放开/收紧的都对公众可见地写清楚：
+> `/openapi.json` 默认 401、`/swagger` 改为说明页、探针默认不含版本号（#240）；
+> CSP 去掉 `'unsafe-inline'` 改为 nonce（#242）；后台首页即登录门面，文档与后台
+> 同在标签页内跳转（只有一条 WebSocket）。
+
 ### Security
 
 - **收紧公网暴露面（#240）**：`/openapi.json` 与 `/swagger` 默认关闭，
   `/api/v1/live`、`/health` 默认不再返回版本号/uptime。
   - `/openapi.json` 匿名访问现在是 **401**（仍可用 Bearer api-key 获取，自动化工具/契约测试
-    不受影响）；`/swagger` 默认 **404**（浏览器无法给 spec 请求附认证头，挂载也没有意义）。
-    本地开发/内网用 `api.openapi_public: true`（`EASYBOT_OPENAPI_PUBLIC=true`）打开。
+    不受影响）。本地开发/内网用 `api.openapi_public: true`（`EASYBOT_OPENAPI_PUBLIC=true`）打开。
+  - `/swagger` 不再是 Swagger UI（它的 HTML 用无 nonce 的 inline script，在收紧后的 CSP 下必然
+    白屏），改为**说明页**指向管理后台的「API 文档」标签页；`utoipa-swagger-ui` 依赖随之移除。
   - `version` / `schema_version` / `uptime` 由 `api.probe_details`（默认 `false`）控制，
     内网监控需要时打开（`EASYBOT_PROBE_DETAILS=true`）。
   - 理由：公开规格等于把完整攻击面（52 条管理路径及参数结构）免费交给扫描器；

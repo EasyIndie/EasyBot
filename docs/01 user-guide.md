@@ -95,7 +95,7 @@ curl http://localhost:8080/api/v1/health
 ```json
 {
   "status": "healthy",
-  "version": "0.0.49",
+  "version": "0.0.50",
   "uptime": 12,
   "adapters": { "total": 1, "connected": 1 },
   "sessions": { "active": 0 }
@@ -243,10 +243,10 @@ vim ~/.easybot/.env
 
 ```bash
 # Linux (x86_64)
-curl -LO https://github.com/EasyIndie/EasyBot/releases/download/v0.0.49/easybot-x86_64-unknown-linux-musl
+curl -LO https://github.com/EasyIndie/EasyBot/releases/download/v0.0.50/easybot-x86_64-unknown-linux-musl
 
 # macOS (Apple Silicon)
-curl -LO https://github.com/EasyIndie/EasyBot/releases/download/v0.0.49/easybot-aarch64-apple-darwin
+curl -LO https://github.com/EasyIndie/EasyBot/releases/download/v0.0.50/easybot-aarch64-apple-darwin
 
 chmod +x easybot-*
 ./easybot-x86_64-unknown-linux-musl --init --dir ~/.easybot
@@ -1629,4 +1629,4 @@ wscat -c ws://localhost:8080/api/v1/ws
 
 ---
 
-*最后更新：2026-12-03 · EasyBot v0.0.49*
+*最后更新：2026-12-07 · EasyBot v0.0.50*
