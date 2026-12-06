@@ -1,119 +1,97 @@
-# EasyBot 默认配置
+# EasyBot 默认配置（由 `easybot --init` 生成）
 #
-# 配置文件支持环境变量引用: ${VAR_NAME}
-# 使用 gateway.local.yaml 覆盖本配置中的值（不上传到版本控制）
+# 文件分工（RFC-0002 之后）：
+#   gateway.yaml          ← 本文件：服务端/存储/日志/插件等**全局**配置
+#   gateway.local.yaml    ← 本机覆盖（不进版本控制）
+#   bots.yaml             ← **bot 实例的唯一真值**（管理后台「Bots」页 / `easybot bots`）
+#   .env / 环境变量        ← 只放密钥（bots.yaml 用 ${VAR} 引用；也可用 secrets/ 文件）
 #
-# 机器人（bot）不在这里配置！
-# bot 定义的唯一真值是 {配置目录}/bots.yaml（RFC-0002）：
-#   - 管理界面：Admin → Bots 页（新增/编辑/启停，立即生效）
-#   - 命令行：  easybot bots import | list | path
-# 旧版的 adapters: 段与「设环境变量即自动启用」已取消。
+# 注意：旧版的 `adapters:` 段与「设了凭据环境变量就自动启用」已取消（v0.0.48）。
+# gateway.yaml 里出现 `adapters:` 会直接拒绝启动。
 #
-# .env / 环境变量只放**密钥**，bots.yaml 里用 ${VAR} 引用：
-#   Telegram:  ${TELEGRAM_BOT_TOKEN}
-#   Discord:   ${DISCORD_BOT_TOKEN}
-#   飞书:      ${FEISHU_APP_ID} + ${FEISHU_APP_SECRET}
-#   QQ:        ${QQ_APP_ID} + ${QQ_CLIENT_SECRET}
-#   个人微信:  扫码登录（无需环境变量）
+# 配置文件支持环境变量引用语法：${VAR_NAME}（未设置时展开为空字符串）
 
 server:
-  host: "127.0.0.1"
+  host: "127.0.0.1"              # 生产环境改 0.0.0.0（或用反代）
   port: 8080
-  tls:
-    enabled: false
-    certFile: ""
-    keyFile: ""
+  # 管理后台登录密码；也可用 EASYBOT_ADMIN_PASSWORD 环境变量（或 *_FILE）。
+  # 留空 = 禁用管理后台登录；生产环境建议 ≥ 12 个字符。
+  adminPassword: ""
+  # Windows NSSM 服务名（easybot update/rollback 的回滚保护检测用）。
+  serviceName: "EasyBot"
+  # TLS 不由本监听器终止：请用受信反向代理；EASYBOT_ALLOW_PLAINTEXT=true 仅用于容器内网。
 
 api:
   basePath: "/api/v1"
-
-  # ── WebSocket 实时事件推送 ──────────────────────────────
   websocket:
-    enabled: true
-    maxClients: 1000
-    heartbeatIntervalSecs: 30
-
-  # ── Prometheus 指标 ─────────────────────────────────────
-  # metrics:
-  #   enabled: true           # 默认开启
-  #   path: "/metrics"        # 相对 basePath → 实际端点是 /api/v1/metrics（不是 /metrics）
-  #                           # 需要 Bearer api-key；抓取配置见 docs/01「可观测性」
-
-  # ── 暴露面（公网实例保持默认即可）───────────────────────
-  # openapi_public: false     # true 时 /openapi.json 与 /swagger 匿名可读（仅本地/内网）
-  # probe_details: false      # true 时 /api/v1/live 与 /health 返回 version/uptime
-
-  # ── API 速率限制 ────────────────────────────────────────
+    maxClients: 1000             # 并发 WebSocket 客户端上限
+    heartbeatIntervalSecs: 30    # 心跳间隔（秒，5–300）
+  # Prometheus 指标：端点是 {basePath}{metrics.path} → 默认 /api/v1/metrics
+  # （**不是** /metrics），且需要 Bearer api-key（MetricsRead 权限）。
+  #   metrics:
+  #     enabled: true
+  #     path: "/metrics"         # 相对 basePath 的路径
+  # 透传各平台原始 payload 到 WebSocket 事件（仅调试用，默认关闭）
+  # rawPayloadEnabled: ${EASYBOT_RAW_PAYLOAD_ENABLED:-false}
+  # 公开 OpenAPI 规格（/openapi.json + /swagger）。默认 false：
+  #   /openapi.json 需要 Bearer api-key；/swagger 不挂载。
+  # 只在本地开发 / 受信网络打开 —— 公开规格等于把完整攻击面交给扫描器。
+  # openapiPublic: ${EASYBOT_OPENAPI_PUBLIC:-false}
+  # 在 /api/v1/live 与 /health 中返回 version / schema_version / uptime。
+  # 默认 false（公网探针不泄漏精确版本号）；内网监控可打开。
+  # probeDetails: ${EASYBOT_PROBE_DETAILS:-false}
+  # 速率限制（按 API Key / IP 滑动窗口）
   # rateLimit:
-  #   enabled: true           # 默认开启
-  #   requestsPerMinute: 60  # 每分钟允许请求数
-  #   burstSize: 10          # 1 秒内允许的峰值请求
+  #   enabled: true
+  #   requestsPerMinute: 60
+  #   burstSize: 10
 
 storage:
-  storageType: "sqlite"    # sqlite / postgres
-  path: ""                 # 数据库文件路径（空 = 自动使用 ~/.easybot/data/gateway.db）
-  # connectionString: ""   # PostgreSQL 连接字符串（仅 postgres 类型需要）
-  # poolSize: 10           # PostgreSQL 连接池大小
-  # sslMode: "prefer"      # PostgreSQL SSL 模式: disable / prefer / require
-
-  # ── 内存会话上限（多 bot / 多租户建议设置）─────────────
-  # 会话数 = bot 数 × 活跃聊天数。超限时**最旧的会话仅从内存淘汰**，
-  # 数据库行与历史消息保留（重启会重新加载）。
-  # 100 bot 级部署建议 20000–50000，并配合 retention.sessionTtlDays 一起收敛。
-  # maxSessions: 20000
-
-  # ── TTL 数据保留策略 ────────────────────────────────────
-  # retention:
-  #   messageTtlDays: 90          # 消息保留天数
-  #   sessionTtlDays: 365         # 会话保留天数
-  #   cleanupIntervalSecs: 3600  # 清理间隔（秒，默认 1 小时）
-  #
-  # 注意：TTL 清理会自动触发 PRAGMA wal_checkpoint(TRUNCATE)
-  # 回收 WAL 文件空间，防止长期运行后磁盘占满。
+  storageType: "sqlite"          # sqlite / postgres（postgres 用 connectionString 或 DATABASE_URL）
+  path: ""                       # 空 = {配置目录}/data/gateway.db
+  connectionString: ""
+  poolSize: 10                   # 仅 postgres
+  # maxSessions: 20000           # 内存会话上限（多 bot 大部署建议显式设置）
+  retention:
+    messageTtlDays: 90           # 消息保留天数
+    sessionTtlDays: 365          # 会话保留天数
+    cleanupIntervalSecs: 3600    # 清理 + WAL checkpoint 间隔
 
 logging:
-  level: "info"             # debug / info / warn / error
-  format: "text"            # text / json
-  output: "stdout"          # stdout / file
-  timezone: "local"         # local（跟随 TZ，RFC3339 带偏移）/ utc（Z 结尾）；EASYBOT_LOG_TIMEZONE 可覆盖
+  level: "info"                  # debug / info / warn / error
+  format: "text"                 # text / json
+  output: "stdout"               # stdout / file
+  timezone: "local"              # local（RFC3339 带偏移）/ utc（Z 结尾）
+  # file:                        # 仅 output: "file" 时生效（按大小轮转）
+  #   path: ""                   # 空 = {配置目录}/logs/easybot.log
+  #   maxSizeMB: 50              # 单文件上限；0 = 不按大小轮转
+  #   maxFiles: 5
+  #   compress: true
 
-  # 仅 output: "file" 生效。容器里推荐 leave stdout + Docker log-opts（见 docs/01）。
-  # file:
-  #   path: ""              # 空 = {配置目录}/logs/easybot.log；相对路径按配置目录解析
-  #   maxSizeMB: 50         # 单文件上限（MB），0 = 不按大小轮转
-  #   maxFiles: 5           # 保留份数（不含当前文件）
-  #   compress: true        # 旧文件 gzip
-
-# ── Webhook 回调配置 ────────────────────────────────────
+# ── Webhook（事件外发，可选）────────────────────────────────
 # webhooks:
 #   - name: "my-service"
 #     url: "https://example.com/webhook"
-#     secret: "your-webhook-secret"    # 可选，HMAC 签名密钥
-#     events:
-#       - "message.inbound"
-#       - "adapter.connected"
-#       - "adapter.disconnected"
-#     platforms:                       # 可选，限定平台
-#       - telegram
-#       - discord
+#     secret: "${WEBHOOK_SECRET}"
+#     events: ["message.inbound"]
+#     bots: ["telegram-work"]        # 只外发指定 bot 的事件（可选）
 
-# ── 适配器自定义配置（按需覆盖默认值）──────────────────
-# 启用规则：`enabled` 缺省 = 自动（凭据环境变量齐全则启用）
-#           `true` = 强制启用；`false` = 强制关闭（健康监控不会把它重新拉起）
-# 个人微信无凭据，**默认关闭**，需显式 `wechat.enabled: true` 才启动扫码登录
-# adapters:
-#   wechat:
-#     enabled: true                      # 个人微信：opt-in，默认不启动
-#   telegram:
-#     apiUrl: "https://api.telegram.org"  # 自定义 API 地址（代理 / 自建）
-#   discord:
-#     gatewayUrl: "wss://gateway.discord.gg"  # Discord Gateway 地址
-#   feishu:
-#     apiUrl: "https://open.feishu.cn"    # 飞书 / Lark API 地址
-#   qq:
-#     sandbox: true                       # QQ 沙箱模式
-
-# ── 插件目录（动态加载第三方适配器）────────────────────
-# plugins:
-#   directory: "plugins"       # 相对于配置目录的插件路径
-#   autoLoad: true            # 启动时自动加载
+# ── 插件系统（市场 + 开发者工作流）──────────────────────────
+# 插件目录默认为 {config_dir}/plugins；可在 gateway.local.yaml 覆盖。
+# 生产模式（--production / EASYBOT_ENV=production）要求插件已签名且发布者受信任。
+plugins:
+  directory: "plugins"
+  autoLoad: true
+  verifySignatures: true
+  allowUntrusted: false
+  # 受信任发布者公钥（发布者标识 → base64 ed25519 公钥）。
+  # 官方发布者公钥随版本内置；社区发布者通过 PR 登记，或用户显式信任：
+  #   easybot plugin trust <publisher> --public-key "<base64 公钥>"
+  trustedPublishers:
+    EasyIndie: "rNLowg/ZHXoUKgbHiOfD55PIDT2f0F0EdyUaZnSldtg="
+  # 插件注册源（Taps 模型）：可添加任意第三方目录仓库作为社区源
+  registries:
+    - name: "official"
+      kind: "github"
+      owner: "EasyIndie"
+      repo: "EasyBot-Registry"

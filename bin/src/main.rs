@@ -1206,28 +1206,24 @@ async fn init_wizard(paths: &easybot_core::config::EasyBotPaths) -> anyhow::Resu
     };
 
     if !env_var.is_empty() {
-        print!("粘贴 {label} 的凭据（直接回车跳过，稍后写 .env）: ");
+        print!("粘贴 {label} 的凭据（直接回车跳过，稍后可写 secrets/ 或在 Web 页填）: ");
         std::io::stdout().flush()?;
         let mut secret = String::new();
         std::io::stdin().read_line(&mut secret)?;
         let secret = secret.trim();
         if !secret.is_empty() {
-            // 写入 .env（0600）+ bots.yaml 引用 ${VAR}：密钥不落在 bots.yaml
-            let env_path = &paths.env_path;
-            let mut env_content = std::fs::read_to_string(env_path).unwrap_or_default();
-            if !env_content.ends_with('\n') && !env_content.is_empty() {
-                env_content.push('\n');
-            }
-            env_content.push_str(&format!("{env_var}={secret}\n"));
-            std::fs::write(env_path, env_content)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(env_path, std::fs::Permissions::from_mode(0o600));
-            }
-            println!("  ✓ 已写入 .env（{env_var}=***，文件 0600）");
+            // 与 Web 页 / `bots set` 一致：密钥落到 secrets/bot-<id>.token（0600），
+            // bots.yaml 只留相对路径 tokenFile。这样「换凭据」永远只有一个去处。
+            let managed = easybot_core::config::BotConfig::managed_secret_path(&bot.id);
+            let target = paths.secrets_dir.join(format!("bot-{}.token", bot.id));
+            easybot_core::config::write_secret_file(&paths.secrets_dir, &target, secret)
+                .map_err(|error| anyhow::anyhow!("写入 {} 失败: {error}", target.display()))?;
+            println!(
+                "  ✓ 已写入 {}（0600），bots.yaml 引用 tokenFile: {managed}",
+                target.display()
+            );
+            bot.token_file = Some(managed);
         }
-        bot.token = Some(format!("${{{env_var}}}"));
     }
 
     let mut model = easybot_core::config::BotsFile::load(&paths.bots_file).unwrap_or_default();

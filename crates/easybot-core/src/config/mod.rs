@@ -8,7 +8,7 @@ pub use home::*;
 
 /// Bot 实例配置（`bots.yaml`）—— bot 定义的唯一真值（RFC-0002 D1/D2/D3）。
 pub mod bots;
-pub use bots::{BOTS_FILE_NAME, BotConfig, BotsError, BotsFile, SECRETS_DIR};
+pub use bots::{BOTS_FILE_NAME, BotConfig, BotsError, BotsFile, SECRETS_DIR, write_secret_file};
 
 pub mod service;
 pub use service::*;
@@ -475,16 +475,26 @@ fn load_secret_files() -> Result<(), crate::types::error::GatewayError> {
 ///
 /// 列出所有已知环境变量及说明，供用户复制为 `.env` 后填入令牌和密钥。
 pub fn generate_env_example() -> String {
-    r#"# EasyBot 环境变量
+    r#"# EasyBot 环境变量（此文件只放**密钥**）
 #
-# 机器人（bot）由 bots.yaml 定义：这里只放**密钥**，bots.yaml 里用 ${VAR} 引用。
-# 不再有「设了环境变量就自动启用」的隐式行为（RFC-0002 D2）。
-#
-# 首次升级请执行一次：easybot bots import
-# 之后用管理界面（Bots 页）增删改 bot，配置写入 {config_dir}/bots.yaml。
-#
-# 此文件不受版本控制（.env 已在 .gitignore 中）。
+# 复制为 .env（0600）后填入令牌/密码；.env 已在 .gitignore 中。
 # Shell export / Docker environment 优先于本文件的值。
+#
+# bot 定义在 {配置目录}/bots.yaml —— 这里不声明 bot，也没有「设了环境变量就自动启用」。
+# bots.yaml 里可用 ${VAR} 引用这里的变量；更推荐直接用管理后台（Bots 页）或
+# `easybot bots set`，密钥会落到 {配置目录}/secrets/bot-<id>.token（0600）。
+#
+# 独立运行:
+#   easybot --init            # 生成 gateway.yaml / .env / bots.yaml（TTY 下引导建第一个 bot）
+#   vim {配置目录}/.env        # 填密钥（可选：也可以在 Web 页直接填）
+#   easybot doctor            # 体检
+#   easybot --debug
+#
+# Docker Compose:
+#   cp .env.example .env && vim .env && docker compose up -d
+#   首启若检测到凭据且没有 bots.yaml，会一次性生成（EASYBOT_BOOTSTRAP_BOTS=0 关闭）；
+#   之后请在管理后台「Bots」页维护。
+#   Compose 默认只把 EasyBot 发布到宿主机 127.0.0.1。
 
 # Telegram Bot Token（从 @BotFather 获取）
 # TELEGRAM_BOT_TOKEN=123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11
@@ -500,27 +510,34 @@ pub fn generate_env_example() -> String {
 # QQ_APP_ID=your_qq_app_id
 # QQ_CLIENT_SECRET=your_qq_client_secret
 
-# 管理后台登录密码（用于浏览器访问 /admin 时验证身份；生产环境至少 12 个字符）
+# 个人微信：无凭据。新建 platform: wechat 的 bot 后扫码登录即可。
+
+# 管理后台登录密码（生产环境至少 12 个字符）
 # EASYBOT_ADMIN_PASSWORD=replace-with-a-long-random-password
 
-# PostgreSQL（可选，默认：SQLite）
+# PostgreSQL（可选；默认 SQLite）
 # DATABASE_URL=postgresql://user:password@localhost:5432/easybot
 
 # 日志时间戳时区：local（跟随 TZ，RFC3339 带偏移）/ utc（Z 结尾）。默认 local。
 # EASYBOT_LOG_TIMEZONE=local
 
-# 容器时区（镜像内置 tzdata）：设置后容器时间与日志时间戳使用该时区
+# 容器时区（镜像内置 tzdata）
 # TZ=Asia/Shanghai
 
-# 透传各平台原始 payload 到 WebSocket 事件（开发调试用）
-# EASYBOT_RAW_PAYLOAD_ENABLED=true
+# 调试/接线开关（对应 gateway.yaml 的 api.*，二选一即可）
+# EASYBOT_RAW_PAYLOAD_ENABLED=true     # WebSocket 事件透传平台原始 payload
+# EASYBOT_OPENAPI_PUBLIC=true          # 公开 /openapi.json 与 /swagger（仅本地/内网）
+# EASYBOT_PROBE_DETAILS=true           # /live 与 /health 返回 version/uptime
 
-# 生产环境安全：使用 --production（或 EASYBOT_ENV=production）启用完整门禁
-# 仅当可信反向代理已终止 TLS 时才取消下一行注释
-# EasyBot 当前监听器不直接终止 TLS，禁止将其直接暴露到公网
+# 生产环境安全门禁：--production 或 EASYBOT_ENV=production（强制签名/密码/限流等检查）
+# EASYBOT_ENV=production
+
+# 仅当可信反向代理已终止 TLS 时启用；不要用于公网明文服务
 # EASYBOT_ALLOW_PLAINTEXT=true
 
-# EASYBOT_ENV=production
+# Compose：宿主机端口与绑定地址（仅编排层使用，不是应用配置）
+# EASYBOT_BIND_ADDRESS=127.0.0.1
+# EASYBOT_PORT=8080
 "#
     .to_string()
 }
@@ -572,90 +589,100 @@ pub(crate) fn resolve_env_vars_with(
         .join("\n")
 }
 
-/// 生成默认配置
+/// 生成默认配置/// 生成默认配置
 pub fn generate_default_config() -> String {
-    r#"# EasyBot 默认配置
+    r#"# EasyBot 默认配置（由 `easybot --init` 生成）
 #
-# 配置文件支持环境变量引用语法: ${VAR_NAME}
-# 使用 gateway.local.yaml 覆盖本配置中的值（不上传到版本控制）
+# 文件分工（RFC-0002 之后）：
+#   gateway.yaml          ← 本文件：服务端/存储/日志/插件等**全局**配置
+#   gateway.local.yaml    ← 本机覆盖（不进版本控制）
+#   bots.yaml             ← **bot 实例的唯一真值**（管理后台「Bots」页 / `easybot bots`）
+#   .env / 环境变量        ← 只放密钥（bots.yaml 用 ${VAR} 引用；也可用 secrets/ 文件）
 #
-# 启用适配器: 在 .env 或 Shell 中设置对应平台的环境变量即可自动启用。
-# 无需在配置文件中声明适配器 — 系统会自动检测已注册的平台。
+# 注意：旧版的 `adapters:` 段与「设了凭据环境变量就自动启用」已取消（v0.0.48）。
+# gateway.yaml 里出现 `adapters:` 会直接拒绝启动。
 #
-# 各平台所需环境变量:
-#   Telegram:  TELEGRAM_BOT_TOKEN
-#   Discord:   DISCORD_BOT_TOKEN
-#   飞书:      FEISHU_APP_ID + FEISHU_APP_SECRET
-#   QQ:        QQ_APP_ID + QQ_CLIENT_SECRET
-#   个人微信:  扫码登录（无需环境变量）
+# 配置文件支持环境变量引用语法：${VAR_NAME}（未设置时展开为空字符串）
 
 server:
-  host: "127.0.0.1"
+  host: "127.0.0.1"              # 生产环境改 0.0.0.0（或用反代）
   port: 8080
-  tls:
-    enabled: false
-    certFile: ""
-    keyFile: ""
-  # 管理后台登录密码（也可通过 EASYBOT_ADMIN_PASSWORD 环境变量覆盖）。
-  # 留空 = 禁用管理后台登录；生产环境建议至少 12 个字符。
+  # 管理后台登录密码；也可用 EASYBOT_ADMIN_PASSWORD 环境变量（或 *_FILE）。
+  # 留空 = 禁用管理后台登录；生产环境建议 ≥ 12 个字符。
   adminPassword: ""
-  # Windows NSSM 服务名（easybot update/rollback 的回滚 data-safety 检测用）。
-  # 用 manage-service.ps1 标准安装时无需配置（默认 "EasyBot"）；
-  # 自定义 NSSM 服务名部署时必须与此处一致，否则回滚保护检测不到运行中的服务。
+  # Windows NSSM 服务名（easybot update/rollback 的回滚保护检测用）。
   serviceName: "EasyBot"
+  # TLS 不由本监听器终止：请用受信反向代理；EASYBOT_ALLOW_PLAINTEXT=true 仅用于容器内网。
 
 api:
   basePath: "/api/v1"
   websocket:
-    enabled: true
-    maxClients: 1000
-    heartbeatIntervalSecs: 30
-  # 透传各平台原始 payload（开发调试用），也可通过环境变量 EASYBOT_RAW_PAYLOAD_ENABLED 覆盖
-  # raw_payload_enabled: ${EASYBOT_RAW_PAYLOAD_ENABLED:-false}
-  # 公开 OpenAPI 规格（/openapi.json + /swagger）。默认 false：
-  #   /openapi.json 需要 Bearer api-key，/swagger 不挂载。
-  #   只在本地开发/受信网络打开 —— 公开规格等于把完整攻击面交给扫描器（issue #240）。
-  # openapi_public: ${EASYBOT_OPENAPI_PUBLIC:-false}
-  # 在 /api/v1/live 与 /health 中返回 version / schema_version / uptime。
-  # 默认 false（公网探针不泄漏精确版本号）；内网监控可打开。
-  # probe_details: ${EASYBOT_PROBE_DETAILS:-false}
-  # Prometheus 指标：真实端点是 {basePath}{metrics.path}，
-  # 即默认 /api/v1/metrics（**不是** /metrics），且需要 Bearer api-key。
+    maxClients: 1000             # 并发 WebSocket 客户端上限
+    heartbeatIntervalSecs: 30    # 心跳间隔（秒，5–300）
+  # Prometheus 指标：端点是 {basePath}{metrics.path} → 默认 /api/v1/metrics
+  # （**不是** /metrics），且需要 Bearer api-key（MetricsRead 权限）。
   #   metrics:
   #     enabled: true
-  #     path: "/metrics"        # 相对 basePath 的路径
+  #     path: "/metrics"         # 相对 basePath 的路径
+  # 透传各平台原始 payload 到 WebSocket 事件（仅调试用，默认关闭）
+  # rawPayloadEnabled: ${EASYBOT_RAW_PAYLOAD_ENABLED:-false}
+  # 公开 OpenAPI 规格（/openapi.json + /swagger）。默认 false：
+  #   /openapi.json 需要 Bearer api-key；/swagger 不挂载。
+  # 只在本地开发 / 受信网络打开 —— 公开规格等于把完整攻击面交给扫描器。
+  # openapiPublic: ${EASYBOT_OPENAPI_PUBLIC:-false}
+  # 在 /api/v1/live 与 /health 中返回 version / schema_version / uptime。
+  # 默认 false（公网探针不泄漏精确版本号）；内网监控可打开。
+  # probeDetails: ${EASYBOT_PROBE_DETAILS:-false}
+  # 速率限制（按 API Key / IP 滑动窗口）
+  # rateLimit:
+  #   enabled: true
+  #   requestsPerMinute: 60
+  #   burstSize: 10
 
 storage:
-  storageType: "sqlite"
-  path: ""
+  storageType: "sqlite"          # sqlite / postgres（postgres 用 connectionString 或 DATABASE_URL）
+  path: ""                       # 空 = {配置目录}/data/gateway.db
+  connectionString: ""
+  poolSize: 10                   # 仅 postgres
+  # maxSessions: 20000           # 内存会话上限（多 bot 大部署建议显式设置）
+  retention:
+    messageTtlDays: 90           # 消息保留天数
+    sessionTtlDays: 365          # 会话保留天数
+    cleanupIntervalSecs: 3600    # 清理 + WAL checkpoint 间隔
 
 logging:
-  level: "info"
-  format: "text"
-  output: "stdout"
-  timezone: "local"         # local 跟随 TZ（RFC3339 带偏移）/ utc
-  # file:                   # output 为 "file" 时生效（按大小轮转）
-  #   maxSizeMB: 50
+  level: "info"                  # debug / info / warn / error
+  format: "text"                 # text / json
+  output: "stdout"               # stdout / file
+  timezone: "local"              # local（RFC3339 带偏移）/ utc（Z 结尾）
+  # file:                        # 仅 output: "file" 时生效（按大小轮转）
+  #   path: ""                   # 空 = {配置目录}/logs/easybot.log
+  #   maxSizeMB: 50              # 单文件上限；0 = 不按大小轮转
   #   maxFiles: 5
   #   compress: true
 
-# ── 插件系统（插件市场 + 开发者工作流）──────────────────────────
+# ── Webhook（事件外发，可选）────────────────────────────────
+# webhooks:
+#   - name: "my-service"
+#     url: "https://example.com/webhook"
+#     secret: "${WEBHOOK_SECRET}"
+#     events: ["message.inbound"]
+#     bots: ["telegram-work"]        # 只外发指定 bot 的事件（可选）
+
+# ── 插件系统（市场 + 开发者工作流）──────────────────────────
 # 插件目录默认为 {config_dir}/plugins；可在 gateway.local.yaml 覆盖。
-# 生产模式（--production / EASYBOT_ENV=production）要求插件已签名且
-# 发布者受信任；未签名/未信任插件需 allowUntrusted: true 或从市场重装。
+# 生产模式（--production / EASYBOT_ENV=production）要求插件已签名且发布者受信任。
 plugins:
   directory: "plugins"
   autoLoad: true
   verifySignatures: true
   allowUntrusted: false
   # 受信任发布者公钥（发布者标识 → base64 ed25519 公钥）。
-  # 官方发布者公钥随版本内置（EasyIndie，与代码默认一致）；社区发布者
-  # 通过 PR 登记，或用户显式信任：
+  # 官方发布者公钥随版本内置；社区发布者通过 PR 登记，或用户显式信任：
   #   easybot plugin trust <publisher> --public-key "<base64 公钥>"
   trustedPublishers:
     EasyIndie: "rNLowg/ZHXoUKgbHiOfD55PIDT2f0F0EdyUaZnSldtg="
-  # 插件注册源（Taps 模型）：可添加任意第三方目录仓库作为社区源。
-  # 官方市场为默认源（EasyIndie/EasyBot-Registry）。
+  # 插件注册源（Taps 模型）：可添加任意第三方目录仓库作为社区源
   registries:
     - name: "official"
       kind: "github"
@@ -1074,6 +1101,95 @@ server:
             std::env::remove_var("TELEGRAM_BOT_TOKEN_FILE");
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 仓库里 `gateway.yaml` 必须与 `--init` 生成的模板**完全一致**。
+    ///
+    /// 历史问题：仓库根有一份手写 `gateway.yaml`，`--init` 另有 `generate_default_config()`，
+    /// 两者长期漂移 —— 仓库那份更新了 bots.yaml 模型，脚手架那份还在教「设环境变量即自动启用」，
+    /// 于是 `easybot --init` 生成的配置照做反而不生效。
+    #[test]
+    fn repo_gateway_yaml_matches_init_template() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gateway.yaml");
+        let on_disk = std::fs::read_to_string(&path).expect("repo gateway.yaml should exist");
+        assert_eq!(
+            on_disk,
+            generate_default_config(),
+            "gateway.yaml drifted from generate_default_config(); run `easybot --init --dir <tmp>` and copy gateway.yaml"
+        );
+    }
+
+    /// 同理：`.env.example` 必须与 `generate_env_example()` 一致（`--init` 写的是 `.env`）。
+    #[test]
+    fn repo_env_example_matches_generator() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.example");
+        let on_disk = std::fs::read_to_string(&path).expect("repo .env.example should exist");
+        assert_eq!(
+            on_disk,
+            generate_env_example(),
+            ".env.example drifted from generate_env_example()"
+        );
+    }
+
+    /// 模板不得再出现已废弃的能力（否则用户照模板配置会「配了不生效」）。
+    #[test]
+    fn templates_do_not_advertise_removed_features() {
+        let config = generate_default_config();
+        // 注释里允许提到这些词（用于说明「已取消/不支持」），只检查**生效的配置行**
+        let effective: String = config
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for obsolete in [
+            "adapters:", // v0.0.48 取消：出现即拒绝启动
+            "sslMode",   // 从未被读取（已删除字段）
+            "certFile",  // TLS 不由本监听器终止
+        ] {
+            assert!(
+                !effective.contains(obsolete),
+                "gateway.yaml 模板（非注释部分）仍包含已废弃配置 `{obsolete}`"
+            );
+        }
+        // 「设环境变量就自动启用」是旧模型，模板不得再这样描述
+        assert!(
+            !config.contains("无需在配置文件中声明适配器"),
+            "gateway.yaml 模板仍在描述「环境变量自动启用」的历史模型"
+        );
+        // websocket 段只允许 maxClients / heartbeatIntervalSecs
+        let ws_block: Vec<&str> = config
+            .lines()
+            .skip_while(|line| !line.trim_start().starts_with("websocket:"))
+            .take(4)
+            .collect();
+        assert!(
+            !ws_block.iter().any(|line| line.contains("enabled")),
+            "websocket.enabled 从未被读取，不得出现在模板里: {ws_block:?}"
+        );
+
+        let env = generate_env_example();
+        for obsolete in ["WECHAT_BOT_TOKEN", "EASYBOT_RAW_PAYLOAD=", "即可自动启用"] {
+            assert!(
+                !env.contains(obsolete),
+                ".env.example 仍包含已废弃内容 `{obsolete}`"
+            );
+        }
+    }
+
+    /// 模板必须能被自己的结构体解析（防止模板写错键名，例如 `sslMode` 之类的笔误）。
+    #[test]
+    fn default_config_template_roundtrips() {
+        let value: serde_yaml::Value = serde_yaml::from_str(&generate_default_config())
+            .expect("template should be valid YAML");
+        let parsed: GatewayConfig =
+            serde_yaml::from_value(value).expect("template should deserialize into GatewayConfig");
+        let defaults = GatewayConfig::default();
+        assert_eq!(parsed.server.port, defaults.server.port);
+        assert_eq!(parsed.api.base_path, defaults.api.base_path);
+        assert_eq!(parsed.storage.storage_type, defaults.storage.storage_type);
+        assert_eq!(parsed.logging.level, defaults.logging.level);
+        assert_eq!(parsed.plugins.directory, defaults.plugins.directory);
+        assert!(parsed.adapters.is_empty(), "模板不得包含 adapters:");
     }
 
     #[test]

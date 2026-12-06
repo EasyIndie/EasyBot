@@ -137,23 +137,17 @@ secrets/data 目录属主 `UID 10001` 且仅属主可读。
 
 消息保留：默认 90 天；会话 365 天（`gateway.yaml` 中 `storage.retention` 可调）。
 
-## 控制适配器启用（尤其微信）
+## 启停某个平台 / 实例（尤其微信）
 
-启用规则（v0.0.48 起）：**bot 必须在 `bots.yaml` 声明**（首启会按已设令牌自动生成一次）；
-**个人微信无凭据，需显式创建 bot**（
-需显式 `adapters.wechat.enabled: true` 才启动扫码登录）。容器部署时若要开关某平台，在挂载的
-`gateway.yaml` 中显式声明（覆盖镜像内置 `/etc/easybot/gateway.yaml`，需继承容器基础配置）：
+启用规则（v0.0.48 起）：**bot 定义的唯一真值是 `bots.yaml`**，`gateway.yaml` 不再有
+`adapters:` 段（出现即拒绝启动）。每次启停都不需要重启进程。
 
-```yaml
-server:
-  host: "0.0.0.0"
-  port: 8080
-adapters:
-  wechat:
-    enabled: false        # 显式关闭（个人微信默认即关闭；写 true 才启动扫码登录）
-  telegram:
-    enabled: true         # 该实例是否启动（bots.yaml 里控制，不再依赖环境变量）
-```
+- 管理后台 →「Bots」页：停止 / 启动 / 编辑（取消「启用」= 持久关闭）；
+- CLI（容器内）：`easybot bots set wechat --disable --hot`；
+- 个人微信无凭据：新建 `platform: wechat` 的 bot 后在页面点「扫码登录」。
+
+> 首启若检测到凭据且没有 `bots.yaml`，会**一次性**生成（`EASYBOT_BOOTSTRAP_BOTS=0` 可关）；
+> 之后请始终在 Bots 页 / `easybot bots` 维护，不要再手工改 `gateway.yaml`。
 
 ```bash
 docker run -d --name easybot \
@@ -163,13 +157,17 @@ docker run -d --name easybot \
   ghcr.io/easyindie/easybot:<VERSION>
 ```
 
-> **微信扫码登录**：微信适配器启动时会把登录二维码打印到 `docker logs -f easybot`，
-> 用手机微信扫码即可；登录态保存在数据卷 `easybot-data`，容器重启无需重扫。
-> 关闭则写 `enabled: false`（启动日志出现
-> `Skipping adapter 'wechat' — explicitly disabled in config`，且健康监控不会把它重新拉起）。
+> **微信扫码登录**：在管理后台「Bots」页点该实例的 **扫码登录**（二维码直接显示在页面上）；
+> 无头环境也可以从 `docker logs -f easybot` 里看到同样的二维码。
+> 登录态保存在该实例的数据目录（卷 `easybot-data`），容器重启无需重扫。
 
-**不改 YAML、用环境变量切换**：在 `gateway.yaml` 里写 `enabled: ${EASYBOT_WECHAT_ENABLED}`，
-运行加 `-e EASYBOT_WECHAT_ENABLED=false` 即禁用（该值未设置时视为自动）。其余平台同理。
+**启停 / 禁用某个平台**：bot 定义的唯一真值是 `bots.yaml`（不是 `gateway.yaml`）：
+
+- 管理后台 Bots 页 → 该行「停止」（临时）或「编辑」取消勾选「启用」（持久）；
+- 或 `docker exec easybot easybot bots set wechat --disable --hot`。
+
+> 旧做法（在 `gateway.yaml` 的 `adapters:` 段里写 `enabled: ${EASYBOT_WECHAT_ENABLED}`）
+> 已随 RFC-0002 取消：`gateway.yaml` 出现 `adapters:` 会直接拒绝启动。
 
 ## 升级与回滚
 

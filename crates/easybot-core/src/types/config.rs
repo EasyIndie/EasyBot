@@ -337,9 +337,7 @@ impl Default for ApiConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSocketConfig {
-    #[serde(default = "default_ws_enabled")]
-    pub enabled: bool,
-
+    /// 并发客户端上限（超出时新连接被拒绝）
     #[serde(default = "default_ws_max_clients")]
     pub max_clients: usize,
 
@@ -347,9 +345,6 @@ pub struct WebSocketConfig {
     pub heartbeat_interval_secs: u64,
 }
 
-fn default_ws_enabled() -> bool {
-    true
-}
 fn default_ws_max_clients() -> usize {
     1000
 }
@@ -360,7 +355,6 @@ fn default_ws_heartbeat() -> u64 {
 impl Default for WebSocketConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
             max_clients: 1000,
             heartbeat_interval_secs: 30,
         }
@@ -419,10 +413,6 @@ pub struct StorageConfig {
     #[serde(default = "default_pool_size")]
     pub pool_size: u32,
 
-    /// PostgreSQL SSL 模式（仅 postgres 类型有效）
-    #[serde(default = "default_ssl_mode")]
-    pub ssl_mode: String,
-
     /// TTL 保留策略
     #[serde(default)]
     pub retention: RetentionConfig,
@@ -442,9 +432,6 @@ fn default_storage_type() -> String {
 fn default_pool_size() -> u32 {
     10
 }
-fn default_ssl_mode() -> String {
-    "prefer".to_string()
-}
 
 impl Default for StorageConfig {
     fn default() -> Self {
@@ -453,7 +440,6 @@ impl Default for StorageConfig {
             path: String::new(),
             connection_string: String::new(),
             pool_size: 10,
-            ssl_mode: "prefer".to_string(),
             retention: RetentionConfig::default(),
             max_sessions: None,
         }

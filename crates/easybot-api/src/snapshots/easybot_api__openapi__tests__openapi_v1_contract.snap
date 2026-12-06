@@ -8563,10 +8563,6 @@ expression: "ApiDoc::openapi()"
             "$ref": "#/components/schemas/RetentionConfig",
             "description": "TTL 保留策略"
           },
-          "sslMode": {
-            "type": "string",
-            "description": "PostgreSQL SSL 模式（仅 postgres 类型有效）"
-          },
           "storageType": {
             "type": "string"
           }
@@ -8913,9 +8909,6 @@ expression: "ApiDoc::openapi()"
         "type": "object",
         "description": "WebSocket 配置",
         "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
           "heartbeatIntervalSecs": {
             "type": "integer",
             "format": "int64",
@@ -8923,6 +8916,7 @@ expression: "ApiDoc::openapi()"
           },
           "maxClients": {
             "type": "integer",
+            "description": "并发客户端上限（超出时新连接被拒绝）",
             "minimum": 0
           }
         }

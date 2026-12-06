@@ -25,6 +25,28 @@
     （每个 `data-action` 都有处理器）；运行期断言在 `tests/api_integration.rs`
     （响应头 nonce 与页面 nonce 一致，且页面不残留占位符）。
 
+### Changed
+
+- **配置模板与文档收敛到当前模型（RFC-0002 之后）**：
+  - `easybot --init` 生成的 `gateway.yaml` 重写：文件分工（gateway / local / bots.yaml /
+    .env）、metrics 真实路径、retention/webhooks/plugins 说明都按现状写；仓库根
+    `gateway.yaml` 与它**逐字节一致**（新增测试守住，防止再次漂移）。
+  - `.env.example` 也改为由 `generate_env_example()` 生成并逐字节同步，补上
+    `EASYBOT_OPENAPI_PUBLIC` / `EASYBOT_PROBE_DETAILS` / `EASYBOT_BOOTSTRAP_BOTS` 等开关，
+    去掉「首次启动会按检测到的令牌生成 bots.yaml」这类会误导的操作暗示。
+  - `docs/01` §4.3 环境变量改为**分类表**（应用行为开关 / `*_FILE` 约定 / 编排层变量），
+    §4.4 配置参考与 schema 对齐并列出「已移除项」；`docs/04`、`deploy-kit/README`
+    去掉遗留的 `adapters:` 配置示例与「用 `EASYBOT_WECHAT_ENABLED` 切换」的旧做法
+    （那样写现在会**拒绝启动**）。
+  - `--init` 的交互向导不再把密钥写进 `.env` + 生成 `${VAR}` 引用，改为与 Web 页 /
+    `bots set` 一致：写 `secrets/bot-<id>.token`（0600）+ `tokenFile:`（`${VAR}` 仍支持，
+    但不再是向导教的默认路径）。
+- **移除两个从未被读取的配置项**（设了不生效比没有更糟）：
+  - `storage.sslMode` —— PostgreSQL TLS 由连接串参数控制，该字段 0 读取点；
+  - `api.websocket.enabled` —— 0 读取点（要限制实时事件请用 API Key 的
+    `websocket:connect` 权限）。
+  旧配置里保留这两个键不会报错（serde 忽略未知键），可安全删除。
+
 ### Added
 
 - **凭据来源可见（`token_source`）**：`GET /bots` 新增字段，界面「配置」列从
@@ -39,6 +61,22 @@
 
 ### Fixed
 
+- **改完密码回到登录页，按钮停在「登录中…」点不动**：登录提交时按钮被置为
+  `disabled` + 「登录中…」，只有**失败**分支才复位；成功登录时浮层隐藏，按钮就
+  一直停在加载态。之后任何回到登录页的路径（改密码后被注销、退出登录、会话过期）
+  都会看到一个点不动的按钮，必须刷新页面才能用新密码登录。现在抽出
+  `resetLoginForm()`（复位按钮 + 清空输入 + 清错误提示），`showLogin()` 与登录成功
+  路径都会调用；新增 `tests/login.test.js` 守这条。
+- **审计链内存头过期后，管理员登录直接 500**：`record_audit` 用进程内缓存的
+  `audit_head` 做乐观更新（`WHERE head_hash = <cached>`），一旦数据库被进程之外
+  改写（备份还原、回滚演练、运维替换文件，或 PostgreSQL 多实例并发追加），
+  缓存头就与库里的头脱节 → 更新命中 0 行 → 报
+  `audit chain anchor does not match current head` → **所有审计写入失败**，
+  而登录必须先写审计，于是登录 500（只能重启恢复）。
+  现在追加时在事务内读 `audit_chain_state` 的头为唯一真值，并用「乐观更新 + 最多 4 次
+  重试」处理并发追加；内存缓存仅用于加速读取。新增回归测试
+  `audit_append_survives_stale_in_memory_head`（旧实现下该测试会以同样的错误信息失败）。
+
 - **Web 换凭据后 `token_source` 误报 `inline`**：`BotAdmin::update` 返回的视图用的是
   **物化前**的配置（`token=明文`、`token_file=None`），而文件早已写成
   `secrets/bot-<id>.token` —— 界面因此把「托管」显示成「凭据在配置内」。
@@ -47,7 +85,6 @@
   `secrets/bot-<id>.token`，旧逻辑只认 `<id>.token`，`bot-` 前缀被判为
   「未知平台前缀」直接跳过 → 重新 init 后 bots.yaml 少了几个 bot。
   现在会剥掉 `bot-` 前缀再推导平台。
-
 - **管理后台「回复」按钮用平台名当 target，导致回复必然失败**（用户反馈：
   「接收消息正常，回复时发生错误」）：`renderMessageRow` 拼的是
   `platform + ':' + chat_id`，而 `target` 首段必须是 **bot id**。默认 bot
@@ -55,7 +92,6 @@
   `feishu_orzmc`）回复就报 `'feishu' 是平台名，不是 bot id`。
   现在回复用 `bot_id`（无则回退 platform），Target 输入框附带会话候选
   （datalist 直接给 `botId:chatId`）与说明，消息表格新增 **Bot** 列。
-
 - **会话/事件/列表的授权判定用 `platform` 而不是 `bot_id`（跨实例越权）**：
   `target_grants` 已按 `bot_id` 存储，但四处读取路径仍在用 transport 类型比较，
   于是「授权了 `feishu_work`」会连带放行同平台 `feishu_home` 的**同一 chat**：
@@ -66,19 +102,16 @@
   现在统一走 `Session::routing_id()` / `bot_id`；新增回归测试
   `sessions_list_scopes_grants_by_bot_id_not_platform`（同平台两 bot 共享 chat，
   只授权其中一个 → 另一个不可见）。
-
 - **`target` 首段写成平台名时在单实例部署下直接被拒**：RFC-0002 之后首段语义是
   bot id，但单 bot 部署（`bot_id == platform`）与存量脚本一直写平台名，多实例
   部署升级时则会让老配置全部报错。新增 `AdapterManager::resolve_target_bot_id()`：
   实例 id 原样；平台名 + **恰好一个**实例 → 自动解析到它；平台名 + 多个实例 →
   400 并列出实例 id（**不猜测**，投错 bot 比报错更危险）。`/messages/send|batch|
   edit|delete`、`/chats/{bot}`、创建 Target 授权都走这套规则。
-
 - **Target 授权接口只接受 `platform` 字段**：语义上它是路由身份但字段名是 transport，
   前端也只能按平台名渲染。现在请求体接受 `bot_id`（推荐；`platform` 保留为兼容别名），
   授权列表与选择器按 **Bot ID / Chat ID / 平台** 三列展示，同一平台的多实例共享
   chat 时不再被合并成一条。
-
 - **启动日志把指标端点写成 `/metrics`，实际是 `/api/v1/metrics`（#241）**：
   照日志配 Prometheus 会一直 404。现在日志打印**完整真实路径**并注明需要 Bearer api-key：
 
@@ -302,22 +335,6 @@
   - 离线 `install --file` 同样立即生效。
 
 ### Fixed
-
-- **改完密码回到登录页，按钮停在「登录中…」点不动**：登录提交时按钮被置为
-  `disabled` + 「登录中…」，只有**失败**分支才复位；成功登录时浮层隐藏，按钮就
-  一直停在加载态。之后任何回到登录页的路径（改密码后被注销、退出登录、会话过期）
-  都会看到一个点不动的按钮，必须刷新页面才能用新密码登录。现在抽出
-  `resetLoginForm()`（复位按钮 + 清空输入 + 清错误提示），`showLogin()` 与登录成功
-  路径都会调用；新增 `tests/login.test.js` 守这条。
-- **审计链内存头过期后，管理员登录直接 500**：`record_audit` 用进程内缓存的
-  `audit_head` 做乐观更新（`WHERE head_hash = <cached>`），一旦数据库被进程之外
-  改写（备份还原、回滚演练、运维替换文件，或 PostgreSQL 多实例并发追加），
-  缓存头就与库里的头脱节 → 更新命中 0 行 → 报
-  `audit chain anchor does not match current head` → **所有审计写入失败**，
-  而登录必须先写审计，于是登录 500（只能重启恢复）。
-  现在追加时在事务内读 `audit_chain_state` 的头为唯一真值，并用「乐观更新 + 最多 4 次
-  重试」处理并发追加；内存缓存仅用于加速读取。新增回归测试
-  `audit_append_survives_stale_in_memory_head`（旧实现下该测试会以同样的错误信息失败）。
 
 - **插件发布的 `message.inbound` 不合法时静默丢弃**：宿主两个订阅方都按
   `InboundMessage` 反序列化，payload 少字段就什么都不发生（会话与历史都不出现），

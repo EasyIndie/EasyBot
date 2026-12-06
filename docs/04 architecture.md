@@ -897,19 +897,21 @@ logging:
   output: "stdout"      # stdout / file（file 走应用内按大小轮转）
   timezone: "local"     # local 跟随 TZ（RFC3339 带偏移）/ utc
 
-adapters:
-  telegram:
-    token: "${TELEGRAM_BOT_TOKEN}"
-  discord:
-    token: "${DISCORD_BOT_TOKEN}"
-  feishu:
-    token: "${FEISHU_APP_SECRET}"    # App Secret
-    extra:
-      app_id: "${FEISHU_APP_ID}"     # App ID
-  qq:
-    token: "${QQ_CLIENT_SECRET}"     # Client Secret
-    extra:
-      app_id: "${QQ_APP_ID}"         # App ID
+# bot 实例定义已迁出 gateway.yaml（RFC-0002）：唯一真值是 {配置目录}/bots.yaml，
+# 由管理后台「Bots」页或 `easybot bots` 维护。gateway.yaml 出现 adapters: 会拒绝启动。
+#
+#   bots.yaml:
+#     version: 1
+#     bots:
+#       - id: telegram-work
+#         platform: telegram
+#         enabled: true
+#         tokenFile: secrets/bot-telegram-work.token
+#       - id: feishu-work
+#         platform: feishu
+#         enabled: true
+#         tokenFile: secrets/bot-feishu-work.token
+#         extra: { app_id: cli_xxx }
 
 webhooks:
   - name: "my-service"
