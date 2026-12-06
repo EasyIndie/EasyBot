@@ -27,6 +27,34 @@
 
 ### Changed
 
+- **首页「API 文档」入口不再白屏**：卡片以前硬链接 `/swagger`，而自 #240 起该 UI 默认
+  不挂载（`api.openapiPublic: false`）→ 点进去是 404 空响应，浏览器里就是白页。
+  现在：未开启时卡片指向 `/docs`（永远可用）并写明开启方法；`/swagger` 未挂载时
+  返回**一页可读的说明**（HTTP 404 + 如何开启），不再让用户猜「功能没做还是没开配置」。
+
+- **API Key 调试面板重做（不再要求输入明文 Key）**：
+  - 面板**插在被点击那条 Key 的行下方**（`<tr class="debug-row">`），与条目的归属关系
+    一眼可见；同一时刻只开一个，再次点击收起；
+  - 删掉「粘贴完整 API Key」输入框：历史 Key 的明文服务端也不持有（只在创建时返回一次），
+    让用户把生产密钥粘进浏览器既是泄漏面也不可用；
+  - 判定改为**服务端模拟** `POST /api/v1/api-keys/{id}/debug`（无副作用）：逐项给出
+    状态 / 过期 / 接口权限 / Target 授权 / 配额 的结论与原因，接口权限走的是
+    `server::required_permission()`（与真实鉴权同一张表，不会出现「调试说通、真调用 403」）；
+  - 「该 Key 会收到什么事件」用管理会话 + `as_key_id` 观察：服务端改用被调试 Key 的
+    subject/权限/Target 授权过滤事件（管理权限本身已覆盖全部 Target，不提权）。
+
+- **删除 bot 会连带清理凭据、数据目录与数据行**：
+  - 运行期痕迹（`adapters`/`pending`/`statuses`/`configs`/登录单元格/重连状态/游标）全部清空
+    —— 此前 `stop()` 只把状态改成 `Stopped`、`configs` 里还留着凭据，健康监控可能把
+    已删除的实例**复活**；
+  - 删除实例数据目录（`bots/<id>` 或 `dataDir`；**拒绝**删除顶层目录/含 `..`/绝对路径，
+    避免一个写错的 `dataDir: .` 把配置目录抹掉）；托管密钥 `secrets/bot-<id>.token` 依旧删除；
+  - 数据库侧清理该实例的**会话、消息、出站投递记录、Target 授权**（授权留着会让同名 bot
+    重建后继承旧权限），删除响应里返回各类计数（`purged`）便于核对。
+
+- **失败原因不再泄漏内部哨兵**：`POST /sessions/batch-delete` 的 `skipped[].reason`
+  统一为 `not_found` / `forbidden` / `failed`（此前会把 `__session_not_found__` 原样返回）。
+
 - **彻底删除 `GatewayConfig.adapters`（旧 `adapters:` 模型的最后残留）**：
   - 配置结构体不再有该字段；启动/`doctor`/`easybot bots import` 改为读取**原始 YAML**
     的 `adapters:` 段（`legacy_adapter_platforms*()`）—— 否则 serde 会静默忽略，
@@ -70,6 +98,22 @@
 
 ### Added
 
+- **`POST /api/v1/sessions/batch-delete`**：会话批量删除（最多 200 个/次），逐条复用
+  单条删除的完整语义（Target 授权校验 → 删消息 → 删投递 → 删会话 → 审计），
+  单条失败不影响其它条目，`skipped` 说明哪些没删及原因。会话页新增「全选 / 每行勾选 /
+  删除所选（N）」。
+- **会话列表支持排序 / 分组 / 过滤**：排序（最近活跃 / 最早活跃 / 名称 / 平台 / Bot 实例）、
+  分组（按平台 / 按 bot 实例，带分组表头与计数）、过滤（关键词搜名称/key/chat id +
+  平台下拉 + bot 实例下拉），状态在切标签页后保留。
+- **共用平台选择组件（`templates/js/03-platform-select.js`）**：`fetchPlatformTypes()`
+  缓存一次 `/bots/platforms`，`fillPlatformSelect()` 统一填充。排序规则为
+  **内置平台在前、插件扩展平台在后**，组内按平台 id 排序（不用中文展示名，避免
+  collation 差异）；插件平台带「· 插件」后缀，已卸载但仍有实例的带「（未注册）」。
+  Bots / Messages / Sessions 三处「按平台筛选」与 bot 表单共用同一组件。
+- **`POST /api/v1/api-keys/{id}/debug`**：API Key 调试（服务端模拟，不需要密钥材料）。
+- **`/api/v1/system` 增加 `binary.version`**：`/health` 默认不返回版本号（#240），
+  管理后台 Overview 是已认证页面，用它补齐版本/运行时间，避免生产默认配置下显示空白。
+
 - **凭据来源可见（`token_source`）**：`GET /bots` 新增字段，界面「配置」列从
   笼统的「凭据已配置」改成 **凭据·托管 / 凭据·文件 / 凭据·环境变量 / 凭据·配置内**
   （悬停有完整说明）。此前用户无法判断密钥到底存在 `secrets/bot-<id>.token`、
@@ -82,6 +126,19 @@
 
 ### Fixed
 
+- **Overview / Metrics 的 bot 计数收敛到同一真值**：两处此前各算一套（Overview 读
+  `statuses` 缓存长度、Metrics 读 `adapter_status` 指标序列），删除 bot 后都会把已删除
+  实例算进去（用户看到 `9/20` 却只有 7 个 bot）。现在：
+  - 服务端新增 `AdapterManager::instance_summary()`（`configured` / `enabled` /
+    `connected`，**以 `bots.yaml` 为唯一真值**），`/health`、`/ready` 都用它；
+  - `list_statuses()` 丢弃模型里已不存在的孤儿条目（模型为空时不过滤，兼容嵌入式用法）；
+  - 删除 bot 时 `MetricsRegistry::forget_adapter()` 移除该实例的 `adapter_status` 序列
+    （`GaugeVec` 的 label 不会自删，否则页面上永远有一个「幽灵实例」）；
+  - 前端 Overview 的「bot 在线」与 Metrics 卡片都取 `/health.adapters`，Metrics 的
+    「实例状态」chip 改取 `/api/v1/bots`（配置里的实例），指标序列只用于「原始数据」视图。
+- **会话与消息的存在性一致**：删除会话本就删其消息，但历史版本留下的孤儿消息会一直存在
+  （会话被 TTL 淘汰/早期实现只删会话）。`RetentionWorker` 新增孤儿消息回收
+  （`delete_orphan_messages`，保留 1 小时宽限以避开「消息已落库、会话行还没写」的竞态）。
 - **改完密码回到登录页，按钮停在「登录中…」点不动**：登录提交时按钮被置为
   `disabled` + 「登录中…」，只有**失败**分支才复位；成功登录时浮层隐藏，按钮就
   一直停在加载态。之后任何回到登录页的路径（改密码后被注销、退出登录、会话过期）

@@ -214,7 +214,7 @@ async function loadApiKeys() {
           ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}">${icon('trash', { size: 12 })}删除</button>`
           : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}">${icon('ban', { size: 12 })}吊销</button>`;
         const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}" title="配置该 Key 可访问的平台/会话（Target 授权）">${icon('shield', { size: 12 })}授权</button>`;
-        html += `<tr>
+        html += `<tr data-key-id="${keyId}">
           <td style="white-space:nowrap"><strong>${keyName}</strong></td>
           <td style="font-family:monospace;font-size:12px">${escapeHtml(masked)}</td>
           <td style="font-size:12px">${permHtml}</td>
@@ -227,9 +227,6 @@ async function loadApiKeys() {
       html += '</tbody></table></div>';
     }
 
-    // 调试面板容器（初始隐藏）
-    html += '<div class="debug-panel" id="debug-panel" style="display:none"></div>';
-
     content.innerHTML = html;
     content.querySelectorAll('.api-key-action').forEach(button => {
       button.addEventListener('click', () => {
@@ -238,7 +235,7 @@ async function loadApiKeys() {
         if (button.dataset.action === 'grants') {
           showTargetGrantsDialog(key.subject_id, key.name);
         } else if (button.dataset.action === 'debug') {
-          openDebugPanel(key.id, key.name, key.prefix ? key.prefix + '****' : '****', key.subject_id, key.permissions);
+          openDebugPanel(key);
         } else if (button.dataset.action === 'rotate') {
           showRotateKeyDialog(key);
         } else if (button.dataset.action === 'delete') {

@@ -532,20 +532,93 @@ impl BotAdmin {
         }
         let previous = model.clone();
 
-        // 只删自己托管的密钥文件（用户自带的 tokenFile 不动）
-        let managed = model.get(id).is_some_and(|bot| bot.has_managed_secret());
+        // 1) 断开连接（失败也要继续清理：残留连接比文件残留更危险）
         let _ = self.manager.stop(id).await;
+        // 2) 清空管理器里的运行期痕迹：`stop()` 只把状态改成 Stopped，
+        //    `configs`（含凭据）/`cursor_states`/登录单元格等仍会留着 —— 不清掉
+        //    健康监控会把已删除的实例「复活」，`/health` 也会把它算进总数。
+        self.manager.purge_bot_state(id).await;
         model.bots.retain(|bot| bot.id != id);
+        // 3) 删托管密钥（用户自带的 tokenFile 不动：那是他们自己的文件）
+        let managed = previous.get(id).is_some_and(|bot| bot.has_managed_secret());
         if managed {
-            // 托管密钥随实例一起删除，避免 secrets/ 里留下孤儿文件
             let _ = self.remove_managed_secret(id);
         }
+        // 4) 删实例数据目录（`bots/<id>` 或配置里的 dataDir）——
+        //    插件/适配器会把游标、媒体缓存、扫码会话落在那里，留着就是敏感信息残留。
+        let removed_dir = self.remove_instance_data_dir(id, &previous);
         if let Err(error) = self.persist(&model).await {
             // 恢复模型，避免"文件没改但内存少了"的错位
             self.manager.set_bots(previous).await;
             return Err(BotAdminError::Backend(error.to_string()));
         }
+        tracing::info!(
+            bot = id,
+            managed_secret_removed = managed,
+            data_dir_removed = removed_dir,
+            "bot deleted; runtime state, secret and data directory purged"
+        );
         Ok(())
+    }
+
+    /// 删除实例级数据目录（`bots/<id>` 或配置的 `dataDir`）。
+    ///
+    /// 安全约束：只删**配置根目录之下**、且至少两层的目录（`bots/<id>`），
+    /// 拒绝删除 `/`、`.`、配置根目录本身或越界路径 —— 一个手写错的
+    /// `dataDir: .` 不应该把整个配置目录抹掉。
+    fn remove_instance_data_dir(&self, id: &str, model: &BotsFile) -> bool {
+        let configured = model
+            .get(id)
+            .and_then(|bot| bot.data_dir.clone())
+            .unwrap_or_else(|| format!("bots/{id}"));
+        let root = self
+            .bots_file
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let relative = Path::new(&configured);
+        if relative.is_absolute() {
+            // 绝对路径不受配置根保护 → 不删（避免误删系统目录）；只记日志。
+            tracing::warn!(
+                bot = id,
+                dir = %relative.display(),
+                "bot dataDir is absolute; leaving it in place (delete it manually if intended)"
+            );
+            return false;
+        }
+        let mut depth = 0usize;
+        for component in relative.components() {
+            match component {
+                std::path::Component::Normal(_) => depth += 1,
+                _ => {
+                    tracing::warn!(
+                        bot = id,
+                        dir = %relative.display(),
+                        "refusing to delete bot dataDir containing '..' or root components"
+                    );
+                    return false;
+                }
+            }
+        }
+        if depth < 2 {
+            tracing::warn!(
+                bot = id,
+                dir = %relative.display(),
+                "refusing to delete top-level bot dataDir (expected something like bots/<id>)"
+            );
+            return false;
+        }
+        let target = root.join(relative);
+        if !target.exists() {
+            return false;
+        }
+        match std::fs::remove_dir_all(&target) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(bot = id, dir = %target.display(), %error, "failed to remove bot data directory");
+                false
+            }
+        }
     }
 
     /// 启动某个 bot（幂等：已在运行时直接返回视图）。

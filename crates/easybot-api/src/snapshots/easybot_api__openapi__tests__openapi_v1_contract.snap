@@ -1,6 +1,6 @@
 ---
 source: crates/easybot-api/src/openapi.rs
-assertion_line: 424
+assertion_line: 434
 expression: "ApiDoc::openapi()"
 ---
 {
@@ -953,6 +953,100 @@ expression: "ApiDoc::openapi()"
                 }
               }
             }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/api-keys/{id}/debug": {
+      "post": {
+        "tags": [
+          "API Keys"
+        ],
+        "summary": "POST /api/v1/api-keys/{id}/debug — 模拟该 Key 的一次请求（无副作用）",
+        "operationId": "debug_api_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "API key id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DebugRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebugResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API key not found"
           },
           "429": {
             "description": "Global, IP, or subject quota exceeded",
@@ -4237,6 +4331,90 @@ expression: "ApiDoc::openapi()"
         }
       }
     },
+    "/api/v1/sessions/batch-delete": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "批量删除会话",
+        "description": "逐条复用单条删除的全部语义（含 Target 授权校验），单条失败不影响其它条目 ——\n返回 `skipped` 说明哪些没删以及原因，前端据此保留对应行。",
+        "operationId": "batch_delete_sessions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty key list or too many keys"
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions/{key}": {
       "get": {
         "tags": [
@@ -5603,6 +5781,53 @@ expression: "ApiDoc::openapi()"
           }
         }
       },
+      "BatchDeleteRequest": {
+        "type": "object",
+        "description": "批量删除请求",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "会话 key 列表（首段是 bot 实例 id）"
+          }
+        }
+      },
+      "BatchDeleteResponse": {
+        "type": "object",
+        "description": "批量删除结果",
+        "required": [
+          "deleted",
+          "deleted_messages",
+          "deleted_deliveries",
+          "skipped"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deleted_deliveries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "deleted_messages": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "array",
+            "items": {},
+            "description": "未删除的 key 与原因（授权不足 / 不存在）"
+          }
+        }
+      },
       "BatchSendRequest": {
         "type": "object",
         "description": "批量发送请求",
@@ -6699,6 +6924,153 @@ expression: "ApiDoc::openapi()"
               "null"
             ],
             "description": "兼容字段：RFC-0002 之前这里是路由身份；现在若只填它，\n会按「平台名 → 唯一实例」规则解析（多实例时报错，不猜测）。"
+          }
+        }
+      },
+      "DebugCheck": {
+        "type": "object",
+        "description": "单项判定结果。",
+        "required": [
+          "name",
+          "ok",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "人类可读结论"
+          },
+          "name": {
+            "type": "string",
+            "description": "检查项（`key.status` / `key.expiry` / `permission` / `target` / `quota`）"
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "是否通过"
+          }
+        }
+      },
+      "DebugKeyView": {
+        "type": "object",
+        "description": "被调试 Key 的展示信息。",
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "subject_id",
+          "revoked",
+          "expired"
+        ],
+        "properties": {
+          "expired": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "subject_id": {
+            "type": "string"
+          }
+        }
+      },
+      "DebugRequest": {
+        "type": "object",
+        "description": "调试请求：模拟「该 Key 请求 method+path」。",
+        "properties": {
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "想看的目标 action（默认取路径推导出的权限对应 action）"
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "HTTP 方法（默认 GET）",
+            "example": "POST"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "API 路径（可带 `/api/v1` 前缀）",
+            "example": "/api/v1/messages/send"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target（`botId:chatId`）；给了才会校验 Target 授权",
+            "example": "telegram-prod:123456"
+          }
+        }
+      },
+      "DebugResponse": {
+        "type": "object",
+        "description": "调试响应。",
+        "required": [
+          "key",
+          "checks",
+          "allowed",
+          "permissions"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "综合结论：`true` = 该请求会被放行"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DebugCheck"
+            },
+            "description": "逐项判定"
+          },
+          "key": {
+            "$ref": "#/components/schemas/DebugKeyView",
+            "description": "被调试的 Key（不含任何密钥材料）"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "该 Key 拥有的权限"
+          },
+          "required_permission": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "命中的权限名（路径不在鉴权表内时为 null）"
           }
         }
       },

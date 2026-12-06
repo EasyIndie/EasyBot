@@ -68,6 +68,9 @@ pub struct ProcessInfo {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BinaryInfo {
     pub profile: String,
+    /// 二进制版本（与 `/health` 的 version 相同；`/system` 需认证，
+    /// 因此不受 `api.probe_details` 的收敛影响）
+    pub version: String,
 }
 
 /// 采集系统信息（首次调用约耗时 100-200ms）
@@ -189,6 +192,7 @@ pub fn collect_system_info() -> SystemInfo {
             } else {
                 "release".into()
             },
+            version: env!("CARGO_PKG_VERSION").to_string(),
         },
     }
 }

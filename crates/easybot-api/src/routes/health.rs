@@ -98,8 +98,10 @@ pub async fn live(State(state): State<AppState>) -> Json<ProbeResponse> {
     )
 )]
 pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadinessResponse>) {
-    let statuses = state.adapter_manager.list_statuses().await;
-    let connected = statuses.iter().filter(|status| status.connected).count();
+    // 实例统计的唯一真值 = bots.yaml（见 `AdapterManager::instance_summary`）：
+    // 用 statuses 缓存的长度会把「已删除但缓存未清」的实例算进总数。
+    let summary = state.adapter_manager.instance_summary().await;
+    let connected = summary.connected;
     let storage_ready = state.auth_manager.storage_ready().await;
     let auth_schema_version = state.auth_manager.schema_version().await;
     let schema_ready = auth_schema_version.is_ok();
@@ -119,7 +121,8 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Readiness
     let rotation_transitions = state.auth_manager.rotation_transition_count().await;
     let rotations_ready = rotation_transitions.is_ok();
     let pending_key_rotations = rotation_transitions.unwrap_or_default().max(0) as u64;
-    let adapters_ready = statuses.is_empty() || connected > 0;
+    // 没有任何已配置实例时不应因「没连上」判未就绪（纯 API 部署场景）
+    let adapters_ready = summary.enabled == 0 || connected > 0;
     let ready = storage_ready
         && schema_ready
         && message_storage_ready
@@ -186,7 +189,7 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Readiness
             pending_deliveries: stats.pending,
             stale_pending_deliveries: stats.stale_pending,
             unpublished_delivery_events: stats.unpublished_events,
-            adapters_total: statuses.len(),
+            adapters_total: summary.configured,
             adapters_connected: connected,
         }),
     )
@@ -204,8 +207,8 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Readiness
     )
 )]
 pub async fn health_check(State(state): State<AppState>) -> Json<HealthResponse> {
-    let statuses = state.adapter_manager.list_statuses().await;
-    let connected = statuses.iter().filter(|s| s.connected).count();
+    let summary = state.adapter_manager.instance_summary().await;
+    let connected = summary.connected;
 
     Json(HealthResponse {
         status: if state.storage_ephemeral || connected == 0 {
@@ -230,7 +233,8 @@ pub async fn health_check(State(state): State<AppState>) -> Json<HealthResponse>
             .probe_details
             .then(|| state.started_at.elapsed().as_secs() as i64),
         adapters: AdapterSummary {
-            total: statuses.len(),
+            // 唯一真值 = bots.yaml：已删除的实例不再计入（前端 Overview/Metrics 同源）
+            total: summary.configured,
             connected,
         },
         sessions: SessionSummary {

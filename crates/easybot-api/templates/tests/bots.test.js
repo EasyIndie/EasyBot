@@ -10,6 +10,7 @@ import { JSDOM } from 'jsdom';
 const utils = readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8');
 const icons = readFileSync(fileURLToPath(new URL('../js/01-icons.js', import.meta.url)), 'utf8');
 const ui = readFileSync(fileURLToPath(new URL('../js/02-ui.js', import.meta.url)), 'utf8');
+const platformSelect = readFileSync(fileURLToPath(new URL('../js/03-platform-select.js', import.meta.url)), 'utf8');
 const bots = readFileSync(fileURLToPath(new URL('../js/23-bots.js', import.meta.url)), 'utf8');
 
 beforeAll(() => {
@@ -20,6 +21,7 @@ beforeAll(() => {
   dom.window.eval(utils);
   dom.window.eval(icons);
   dom.window.eval(ui);
+  dom.window.eval(platformSelect);
   dom.window.eval(bots);
   for (const name of [
     'escapeHtml', 'statusBadgeClass', 'icon', 'platformHtml', 'botPlatformLabel',
@@ -347,6 +349,7 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
     w.eval(readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8'));
     w.eval(icons);
     w.eval(ui);
+    w.eval(platformSelect);
     w.eval(bots);
 
     await w.ensureBotPlatformOptions();
@@ -373,6 +376,7 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
     w.eval(readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8'));
     w.eval(icons);
     w.eval(ui);
+    w.eval(platformSelect);
     w.eval(bots);
 
     await w.ensureBotPlatformOptions();

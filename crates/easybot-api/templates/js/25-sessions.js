@@ -1,5 +1,24 @@
 // ─── Sessions Tab ──────────────────────────────
 
+// 列表交互状态（排序 / 分组 / 过滤 / 多选）
+// 会话多起来之后（几十上百个），「一屏一屏找」和「逐条点删除」都是重复劳动，
+// 因此这里把三种能力放在同一行工具条上，状态保存在模块作用域（切标签页不丢）。
+const sessionsView = {
+  sort: 'recent',      // recent | oldest | name | platform | bot
+  group: 'none',       // none | platform | bot
+  platform: '',
+  bot: '',
+  search: '',
+};
+let sessionsCache = [];
+const selectedSessions = new Set();
+
+/** 修改列表视图状态（排序/分组/过滤）。测试与外部调用走这里，避免直接改内部对象。 */
+function setSessionsView(patch = {}) {
+  Object.assign(sessionsView, patch);
+  return sessionsView;
+}
+
 // 构造会话显示名称
 // 优先用户自定义名，其次 chat_name（群名/频道名）、user_name（发送者昵称），最后根据 chat_type 构造回退
 function getDisplayName(s) {
@@ -11,14 +30,56 @@ function getDisplayName(s) {
   return label + ' (' + s.chat_id + ')';
 }
 
-// 复制 session key 到剪贴板，带视觉反馈
+/** 会话所属的 bot 实例 id（路由身份；旧数据回退到 key 首段）。 */
+function sessionBotIdOf(s) {
+  return s.source?.bot_id || s.bot_id || String(s.key || '').split(':')[0] || '';
+}
+
+/** 按当前排序/分组/过滤设置算出生效列表。 */
+function applySessionsView(sessions) {
+  const search = sessionsView.search.trim().toLowerCase();
+  let rows = sessions.filter(s => {
+    if (sessionsView.platform && s.platform !== sessionsView.platform) return false;
+    if (sessionsView.bot && sessionBotIdOf(s) !== sessionsView.bot) return false;
+    if (!search) return true;
+    const haystack = [
+      s.key, getDisplayName(s), sessionBotIdOf(s), s.platform,
+      s.source?.chat_type, s.last_message || '',
+    ].join(' ').toLowerCase();
+    return haystack.includes(search);
+  });
+
+  const nameOf = s => String(getDisplayName(s) || s.key || '');
+  const comparators = {
+    recent: (a, b) => (b.last_message_at || b.updated_at || 0) - (a.last_message_at || a.updated_at || 0),
+    oldest: (a, b) => (a.last_message_at || a.updated_at || 0) - (b.last_message_at || b.updated_at || 0),
+    name: (a, b) => nameOf(a).localeCompare(nameOf(b), 'zh-CN'),
+    platform: (a, b) => String(a.platform).localeCompare(String(b.platform)) || nameOf(a).localeCompare(nameOf(b), 'zh-CN'),
+    bot: (a, b) => sessionBotIdOf(a).localeCompare(sessionBotIdOf(b)) || nameOf(a).localeCompare(nameOf(b), 'zh-CN'),
+  };
+  rows = rows.slice().sort(comparators[sessionsView.sort] || comparators.recent);
+
+  if (sessionsView.group === 'none') return [{ title: '', rows }];
+
+  const buckets = new Map();
+  for (const session of rows) {
+    const key = sessionsView.group === 'platform' ? session.platform : sessionBotIdOf(session);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(session);
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'zh-CN'))
+    .map(([title, bucketRows]) => ({ title, rows: bucketRows }));
+}
+
+/** 复制 session key 到剪贴板，带视觉反馈 */
 function copyKey(el, key) {
   navigator.clipboard.writeText(key).then(() => {
-    const orig = el.textContent;
+    const orig = el.innerHTML;
     el.innerHTML = icon('check') + '已复制';
     el.style.color = 'var(--success, #22c55e)';
     setTimeout(() => {
-      el.textContent = orig;
+      el.innerHTML = orig;
       el.style.color = '';
     }, 1200);
   }).catch(() => {});
@@ -29,12 +90,16 @@ function renderSessionRow(s) {
   const tr = document.createElement('tr');
   tr.setAttribute('data-session-key', s.key);
   const key = escapeHtml(String(s.key || ''));
-  tr.innerHTML = `<td>
+  const botId = sessionBotIdOf(s);
+  tr.innerHTML = `<td class="col-select"><input type="checkbox" class="session-select" ${
+    selectedSessions.has(s.key) ? 'checked' : ''
+  } aria-label="选择会话"></td>
+    <td>
     <div style="font-weight:600;color:var(--text-primary)">${escapeHtml(String(getDisplayName(s) || ''))}</div>
     <div class="session-key-copy" style="margin-top:5px;font-size:11px;color:var(--text-faint);font-family:var(--font-mono);cursor:pointer" title="点击复制">${key}</div>
   </td>
     <td><span class="badge ${platformBadgeClass(s.platform)}">${escapeHtml(String(s.platform || ''))}</span>
-      <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px" title="bot 实例（路由身份）">${escapeHtml(String(s.source?.bot_id || String(s.key || '').split(':')[0] || ''))}</div>
+      <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px" title="bot 实例（路由身份）">${escapeHtml(String(botId))}</div>
     </td>
     <td><span class="badge ${chatTypeBadgeClass(s.source?.chat_type)}">${escapeHtml(String(s.source?.chat_type || '-'))}</span></td>
     <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text-secondary)" title="${escapeHtml(String(s.last_message || ''))}">${escapeHtml(String(s.last_message || '-'))}</td>
@@ -43,25 +108,193 @@ function renderSessionRow(s) {
       <button class="btn btn-sm session-rename">改名</button>
       <button class="btn btn-sm btn-danger session-delete">删除</button>
     </td>`;
+  tr.querySelector('.session-select').addEventListener('change', event => {
+    if (event.currentTarget.checked) selectedSessions.add(s.key);
+    else selectedSessions.delete(s.key);
+    syncSessionsSelection();
+  });
   tr.querySelector('.session-key-copy').addEventListener('click', event => copyKey(event.currentTarget, s.key));
   tr.querySelector('.session-rename').addEventListener('click', event => renameSession(s, event.currentTarget));
   tr.querySelector('.session-delete').addEventListener('click', event => deleteSession(s.key, event.currentTarget));
   return tr;
 }
 
+/** 多选状态 → 工具条（计数、批量删除按钮可用性、全选框状态）。 */
+function syncSessionsSelection() {
+  // 列表刷新后可能有 key 已不存在：以当前缓存为准收敛选择集
+  const alive = new Set(sessionsCache.map(s => s.key));
+  for (const key of [...selectedSessions]) {
+    if (!alive.has(key)) selectedSessions.delete(key);
+  }
+  const total = document.querySelectorAll('#sessions-content tr[data-session-key]').length;
+  const count = selectedSessions.size;
+  const label = document.getElementById('sessions-selection-count');
+  if (label) {
+    label.textContent = count ? `已选 ${count} 个会话` : '';
+    label.style.display = count ? 'inline' : 'none';
+  }
+  const batchBtn = document.getElementById('sessions-batch-delete');
+  if (batchBtn) {
+    batchBtn.disabled = count === 0;
+    batchBtn.innerHTML = icon('trash', { size: 12 }) + (count ? `删除所选 (${count})` : '删除所选');
+  }
+  const all = document.getElementById('sessions-select-all');
+  if (all) {
+    const visible = [...document.querySelectorAll('#sessions-content input.session-select')];
+    const checked = visible.filter(input => input.checked).length;
+    all.checked = visible.length > 0 && checked === visible.length;
+    all.indeterminate = checked > 0 && checked < visible.length;
+  }
+}
+
+/** 渲染工具条（排序 / 分组 / 过滤 / 多选 / 批量删除）。 */
+function renderSessionsToolbar() {
+  const bar = document.getElementById('sessions-toolbar');
+  if (!bar) return;
+  const sortOptions = [
+    ['recent', '最近活跃'],
+    ['oldest', '最早活跃'],
+    ['name', '名称'],
+    ['platform', '平台'],
+    ['bot', 'Bot 实例'],
+  ];
+  bar.innerHTML = `
+    <div class="toolbar-row">
+      <label class="toolbar-label" for="sessions-search">${icon('search', { size: 12 })}搜索</label>
+      <input type="search" id="sessions-search" class="toolbar-input" placeholder="名称 / 会话 key / chat id" value="${escapeHtml(sessionsView.search)}" autocomplete="off">
+      <select id="sessions-platform-filter" class="toolbar-select" style="width:170px"><option value="">所有平台</option></select>
+      <select id="sessions-bot-filter" class="toolbar-select" style="width:190px"><option value="">所有 bot 实例</option></select>
+      <label class="toolbar-label" for="sessions-group">分组</label>
+      <select id="sessions-group" class="toolbar-select" style="width:130px">
+        <option value="none">不分组</option>
+        <option value="platform">按平台</option>
+        <option value="bot">按 bot 实例</option>
+      </select>
+      <label class="toolbar-label" for="sessions-sort">排序</label>
+      <select id="sessions-sort" class="toolbar-select" style="width:150px">
+        ${sortOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}
+      </select>
+      <span class="toolbar-spacer"></span>
+      <span id="sessions-selection-count" class="toolbar-selection"></span>
+      <button class="btn btn-sm btn-danger" id="sessions-batch-delete" disabled>${icon('trash', { size: 12 })}删除所选</button>
+    </div>`;
+  document.getElementById('sessions-group').value = sessionsView.group;
+  document.getElementById('sessions-sort').value = sessionsView.sort;
+
+  document.getElementById('sessions-search').addEventListener('input', event => {
+    sessionsView.search = event.currentTarget.value;
+    renderSessionsTable(sessionsCache);
+  });
+  document.getElementById('sessions-group').addEventListener('change', event => {
+    sessionsView.group = event.currentTarget.value;
+    renderSessionsTable(sessionsCache);
+  });
+  document.getElementById('sessions-sort').addEventListener('change', event => {
+    sessionsView.sort = event.currentTarget.value;
+    renderSessionsTable(sessionsCache);
+  });
+  document.getElementById('sessions-platform-filter').addEventListener('change', event => {
+    sessionsView.platform = event.currentTarget.value;
+    renderSessionsTable(sessionsCache);
+  });
+  document.getElementById('sessions-bot-filter').addEventListener('change', event => {
+    sessionsView.bot = event.currentTarget.value;
+    renderSessionsTable(sessionsCache);
+  });
+  document.getElementById('sessions-batch-delete').addEventListener('click', event => {
+    batchDeleteSessions(event.currentTarget);
+  });
+}
+
+/** 用当前数据刷新工具条里的平台/bot 下拉（数据来自已加载会话 + bots.yaml）。 */
+async function refreshSessionFilters() {
+  try {
+    const types = await fetchPlatformTypes();
+    fillPlatformSelect(document.getElementById('sessions-platform-filter'), {
+      types,
+      allLabel: '所有平台',
+    });
+    const platformSelect = document.getElementById('sessions-platform-filter');
+    if (platformSelect) platformSelect.value = sessionsView.platform;
+
+    const botSelect = document.getElementById('sessions-bot-filter');
+    if (botSelect) {
+      // 会话里出现过的 bot（含已删除实例的历史会话）+ 当前配置的实例
+      const ids = new Set(sessionsCache.map(sessionBotIdOf).filter(Boolean));
+      const botsData = await api('/api/v1/bots?limit=500&offset=0').catch(() => ({ bots: [] }));
+      for (const bot of botsData.bots || []) ids.add(bot.id);
+      botSelect.innerHTML = '<option value="">所有 bot 实例</option>';
+      for (const id of [...ids].sort((a, b) => String(a).localeCompare(String(b)))) {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = id;
+        botSelect.appendChild(option);
+      }
+      botSelect.value = sessionsView.bot;
+    }
+  } catch (_) { /* 过滤只是辅助 */ }
+}
+
 // 渲染完整的 sessions 表格骨架 + 所有行
 function renderSessionsTable(sessions) {
   const content = document.getElementById('sessions-content');
+  if (!content) return;
+  if (!sessions.length) {
+    content.innerHTML = uiEmptyState({
+      iconName: 'chat',
+      title: '暂无活跃会话',
+      description: '有用户给 bot 发消息后，会话会出现在这里。',
+    });
+    syncSessionsSelection();
+    return;
+  }
+  const groups = applySessionsView(sessions);
   const wrapper = document.createElement('div');
   wrapper.className = 'table-wrapper';
   const table = document.createElement('table');
-  table.innerHTML = '<thead><tr><th>名称</th><th>平台 / Bot</th><th>类型</th><th>最近消息</th><th>创建时间</th><th>操作</th></tr></thead>';
+  table.innerHTML = `<thead><tr>
+      <th class="col-select"><input type="checkbox" id="sessions-select-all" aria-label="全选"></th>
+      <th>名称</th><th>平台 / Bot</th><th>类型</th><th>最近消息</th><th>创建时间</th><th>操作</th>
+    </tr></thead>`;
   const tbody = document.createElement('tbody');
-  sessions.forEach(s => tbody.appendChild(renderSessionRow(s)));
+  let visible = 0;
+  for (const group of groups) {
+    if (group.title) {
+      const header = document.createElement('tr');
+      header.className = 'group-row';
+      header.innerHTML = `<td colspan="7">${escapeHtml(group.title)} · ${group.rows.length} 个会话</td>`;
+      tbody.appendChild(header);
+    }
+    for (const session of group.rows) {
+      tbody.appendChild(renderSessionRow(session));
+      visible += 1;
+    }
+  }
+  if (!visible) {
+    const row = document.createElement('tr');
+    row.innerHTML = '<td colspan="7" style="text-align:center;color:var(--text-muted);padding:20px">没有符合筛选条件的会话</td>';
+    tbody.appendChild(row);
+  }
   table.appendChild(tbody);
   wrapper.appendChild(table);
   content.innerHTML = '';
   content.appendChild(wrapper);
+
+  const selectAll = document.getElementById('sessions-select-all');
+  if (selectAll) {
+    selectAll.addEventListener('change', event => {
+      const checkboxes = [...document.querySelectorAll('#sessions-content input.session-select')];
+      for (const checkbox of checkboxes) {
+        checkbox.checked = event.currentTarget.checked;
+        const key = checkbox.closest('tr')?.getAttribute('data-session-key');
+        if (!key) continue;
+        if (event.currentTarget.checked) selectedSessions.add(key);
+        else selectedSessions.delete(key);
+      }
+      syncSessionsSelection();
+    });
+  }
+  syncSessionsSelection();
 }
 
 // 增量更新 sessions 表格：只增删变化行，保持现有行不动（避免闪烁）
@@ -90,6 +323,7 @@ function updateSessionsTable(sessions) {
       tbody.appendChild(renderSessionRow(s));
     }
   });
+  syncSessionsSelection();
 }
 
 async function loadSessions(isRefresh) {
@@ -101,17 +335,17 @@ async function loadSessions(isRefresh) {
       content.style.display = 'none';
     }
     const data = await api('/api/v1/sessions');
-    if (!data.sessions || !data.sessions.length) {
-      content.innerHTML = '<div class="card"><p style="color:var(--text-muted)">暂无活跃会话</p></div>';
-    } else if (isRefresh) {
-      updateSessionsTable(data.sessions);
-    } else {
-      renderSessionsTable(data.sessions);
-    }
+    sessionsCache = Array.isArray(data.sessions) ? data.sessions : [];
+    renderSessionsToolbar();
     if (!isRefresh) {
+      renderSessionsTable(sessionsCache);
       loading.style.display = 'none';
       content.style.display = 'block';
+    } else {
+      // 刷新时保留排序/分组/过滤（否则一刷新就跳回默认顺序，用户会以为筛选没生效）
+      renderSessionsTable(sessionsCache);
     }
+    refreshSessionFilters();
   } catch (e) {
     if (!isRefresh) {
       loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
@@ -122,24 +356,55 @@ async function loadSessions(isRefresh) {
 async function deleteSession(key, button) {
   const actionKey = `session-delete:${key}`;
   if (!beginAction(actionKey, button, '删除中...')) return;
-  if (!(await confirmDialog('确定删除会话 ' + key + ' ？'))) {
+  if (!(await confirmDialog('确定删除会话 ' + key + ' ？该会话的消息也会一并删除。'))) {
     endAction(actionKey, button);
     return;
   }
   try {
-    await api('/api/v1/sessions/' + encodeURIComponent(key), { method: 'DELETE' });
-    // 直接从 DOM 移除对应行，无需全量刷新
-    const row = document.querySelector(`tr[data-session-key="${CSS.escape(key)}"]`);
-    if (row) row.remove();
-    // 如果表格为空，显示空状态
-    const tbody = document.querySelector('#sessions-content tbody');
-    if (tbody && !tbody.querySelector('tr[data-session-key]')) {
-      document.getElementById('sessions-content').innerHTML = '<div class="card"><p style="color:var(--text-muted)">暂无活跃会话</p></div>';
-    }
+    const data = await api('/api/v1/sessions/' + encodeURIComponent(key), { method: 'DELETE' });
+    selectedSessions.delete(key);
+    sessionsCache = sessionsCache.filter(session => session.key !== key);
+    renderSessionsTable(sessionsCache);
+    const removed = data?.deleted_messages ? `（同时删除 ${data.deleted_messages} 条消息）` : '';
+    showToast('已删除会话' + removed, 'success');
   } catch (e) {
     showToast('删除失败: ' + e.message, 'error');
   } finally {
     endAction(actionKey, button);
+  }
+}
+
+/** 批量删除当前勾选的会话（一次请求；服务端逐条复用单条删除的语义）。 */
+async function batchDeleteSessions(button) {
+  const keys = [...selectedSessions];
+  if (!keys.length) return;
+  const actionKey = 'session-batch-delete';
+  if (!beginAction(actionKey, button, '删除中...')) return;
+  if (!(await confirmDialog(`确定删除选中的 ${keys.length} 个会话？这些会话的消息也会一并删除。`))) {
+    endAction(actionKey, button);
+    return;
+  }
+  try {
+    const data = await api('/api/v1/sessions/batch-delete', {
+      method: 'POST',
+      body: { keys },
+    });
+    const skipped = new Set((data.skipped || []).map(item => item.key));
+    for (const key of keys) {
+      if (!skipped.has(key)) selectedSessions.delete(key);
+    }
+    sessionsCache = sessionsCache.filter(session => !(keys.includes(session.key) && !skipped.has(session.key)));
+    renderSessionsTable(sessionsCache);
+    const detail = data.deleted_messages ? `，删除 ${data.deleted_messages} 条消息` : '';
+    showToast(`已删除 ${data.deleted} 个会话${detail}`, skipped.size ? 'warning' : 'success');
+    if (skipped.size) {
+      showToast(`${skipped.size} 个会话未删除（授权不足或已不存在）`, 'warning');
+    }
+  } catch (e) {
+    showToast('批量删除失败: ' + e.message, 'error');
+  } finally {
+    endAction(actionKey, button);
+    syncSessionsSelection();
   }
 }
 
@@ -156,10 +421,9 @@ async function renameSession(session, button) {
       method: 'PUT',
       body: { custom_name: trimmed }
     });
-    // 用返回的完整会话重建该行（自动名回退/自定义名都正确显示）
-    const row = document.querySelector(`tr[data-session-key="${CSS.escape(key)}"]`);
-    if (row && data.session) {
-      row.replaceWith(renderSessionRow(data.session));
+    if (data.session) {
+      sessionsCache = sessionsCache.map(item => (item.key === key ? data.session : item));
+      renderSessionsTable(sessionsCache);
     }
     showToast(trimmed ? '已更新会话名称' : '已恢复自动名称', 'success');
   } catch (e) {
@@ -168,5 +432,3 @@ async function renameSession(session, button) {
     endAction(actionKey, button);
   }
 }
-
-

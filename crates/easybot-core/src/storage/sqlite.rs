@@ -961,6 +961,33 @@ impl MessageStore for SqliteMessageStore {
         Ok(result.rows_affected())
     }
 
+    async fn delete_outbound_deliveries_by_bot(&self, bot_id: &str) -> Result<u64, StoreError> {
+        let result = sqlx::query("DELETE FROM outbound_deliveries WHERE bot_id = ?1")
+            .bind(bot_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
+
+    async fn delete_messages_by_bot(&self, bot_id: &str) -> Result<u64, StoreError> {
+        let result = sqlx::query("DELETE FROM messages WHERE bot_id = ?1")
+            .bind(bot_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
+
+    async fn delete_orphan_messages(&self, grace_before: i64) -> Result<u64, StoreError> {
+        let result = sqlx::query(
+            "DELETE FROM messages WHERE created_at < ?1 \
+             AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.key = messages.session_key)",
+        )
+        .bind(grace_before)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     async fn delete_expired_messages(&self, before: i64) -> Result<u64, StoreError> {
         // 分批删除，避免单条 DELETE 锁定表太久导致慢查询
         let mut total = 0u64;

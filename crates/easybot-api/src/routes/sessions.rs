@@ -228,6 +228,113 @@ pub async fn update_session(
     ))
 }
 
+/// 批量删除请求
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct BatchDeleteRequest {
+    /// 会话 key 列表（首段是 bot 实例 id）
+    pub keys: Vec<String>,
+}
+
+/// 批量删除结果
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub struct BatchDeleteResponse {
+    pub deleted: usize,
+    pub deleted_messages: u64,
+    pub deleted_deliveries: u64,
+    /// 未删除的 key 与原因（授权不足 / 不存在）
+    pub skipped: Vec<serde_json::Value>,
+}
+
+/// 批量删除会话
+///
+/// 逐条复用单条删除的全部语义（含 Target 授权校验），单条失败不影响其它条目 ——
+/// 返回 `skipped` 说明哪些没删以及原因，前端据此保留对应行。
+#[utoipa::path(
+    post,
+    path = "/api/v1/sessions/batch-delete",
+    tag = "Sessions",
+    request_body = BatchDeleteRequest,
+    responses(
+        (status = 200, body = BatchDeleteResponse),
+        (status = 400, description = "Empty key list or too many keys"),
+    )
+)]
+pub async fn batch_delete_sessions(
+    State(state): State<AppState>,
+    Extension(actor): Extension<easybot_core::auth::AuthInfo>,
+    Json(request): Json<BatchDeleteRequest>,
+) -> Result<Json<BatchDeleteResponse>, ApiError> {
+    // 上限防止一次请求锁库过久（前端分页一页 50，留足余量）
+    const MAX_BATCH: usize = 200;
+    let keys: Vec<String> = request
+        .keys
+        .into_iter()
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+        .collect();
+    if keys.is_empty() {
+        return Err(ApiError(GatewayError::InvalidRequest(
+            "keys must not be empty".into(),
+        )));
+    }
+    if keys.len() > MAX_BATCH {
+        return Err(ApiError(GatewayError::InvalidRequest(format!(
+            "at most {MAX_BATCH} sessions per batch (got {})",
+            keys.len()
+        ))));
+    }
+
+    let mut response = BatchDeleteResponse {
+        deleted: 0,
+        deleted_messages: 0,
+        deleted_deliveries: 0,
+        skipped: Vec::new(),
+    };
+
+    for key in keys {
+        match delete_session_inner(&state, &actor, &key, true).await {
+            Ok((messages, deliveries)) => {
+                response.deleted += 1;
+                response.deleted_messages += messages;
+                response.deleted_deliveries += deliveries;
+            }
+            Err(reason) => {
+                // 对外给稳定的机器可读码（内部哨兵/错误文本只用于日志，不返回前端）
+                let code = if reason == NOT_FOUND {
+                    "not_found"
+                } else if reason.contains("Forbidden") {
+                    "forbidden"
+                } else {
+                    "failed"
+                };
+                tracing::debug!(%key, %reason, "session batch delete skipped");
+                response
+                    .skipped
+                    .push(serde_json::json!({"key": key, "reason": code}))
+            }
+        }
+    }
+
+    // 一次审计记录整批操作（逐条审计会把账本刷满，且信息量并不更多）
+    state
+        .auth_manager
+        .record_audit(
+            &actor.id,
+            "privacy.sessions.batch_deleted",
+            "sessions",
+            serde_json::json!({
+                "deleted": response.deleted,
+                "skipped": response.skipped.len(),
+                "deleted_messages": response.deleted_messages,
+                "deleted_deliveries": response.deleted_deliveries,
+            }),
+        )
+        .await
+        .map_err(|error| ApiError(GatewayError::Internal(error)))?;
+
+    Ok(Json(response))
+}
+
 /// 删除会话
 #[utoipa::path(
     delete,
@@ -247,47 +354,90 @@ pub async fn delete_session(
     Path(key): Path<String>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     let existing_session = state.session_manager.get(&key);
+    // 授权校验放在 inner 里（批量删除必须走同一条路径，否则会出现
+    // 「批量删能删掉单条删不掉的东西」这类越权）
+    match delete_session_inner(&state, &actor, &key, false).await {
+        Ok((deleted_messages, deleted_deliveries)) => Ok((
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "ok": true,
+                "deleted_messages": deleted_messages,
+                "deleted_deliveries": deleted_deliveries
+            })),
+        )),
+        Err(reason) if reason == NOT_FOUND => {
+            let _ = existing_session;
+            Ok((
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({
+                    "error": format!("Session '{}' not found", key),
+                })),
+            ))
+        }
+        Err(reason) => Err(ApiError(GatewayError::InvalidRequest(reason))),
+    }
+}
+
+/// 「会话不存在」的哨兵原因（handler 据此返回 404 而不是 400）。
+const NOT_FOUND: &str = "__session_not_found__";
+
+/// 删除一个会话的全部痕迹：授权校验 → 消息 → 投递记录 → 会话行 → 审计。
+///
+/// 返回 `(deleted_messages, deleted_deliveries)`；`Err(NOT_FOUND)` 表示没有任何
+/// 可删的东西，`Err(其他)` 是拒绝原因（授权不足等）。
+///
+/// `batch` 为 true 时跳过逐条 `requested` 审计（整批只记一条，见
+/// `batch_delete_sessions`），避免一次批量操作把审计账本刷满。
+async fn delete_session_inner(
+    state: &AppState,
+    actor: &easybot_core::auth::AuthInfo,
+    key: &str,
+    batch: bool,
+) -> Result<(u64, u64), String> {
+    let existing_session = state.session_manager.get(key);
     if let Some(session) = existing_session.as_ref() {
         require_session_target(
-            &state,
-            &actor,
+            state,
+            actor,
             session.routing_id(),
             &session.chat_id,
             target_actions::SESSIONS_MANAGE,
         )
-        .await?;
+        .await
+        .map_err(|error| error.to_string())?;
     } else if let Some((bot_id, rest)) = key.split_once(':') {
         // 会话 key 的首段就是路由身份（bot id）
         let chat_id = rest.split(':').next().unwrap_or_default();
         require_session_target(
-            &state,
-            &actor,
+            state,
+            actor,
             bot_id,
             chat_id,
             target_actions::SESSIONS_MANAGE,
         )
-        .await?;
+        .await
+        .map_err(|error| error.to_string())?;
     } else {
-        return Err(ApiError(GatewayError::InvalidRequest(
-            "invalid session key".into(),
-        )));
+        return Err("invalid session key".to_string());
     }
     let session_existed = existing_session.is_some();
-    state
-        .auth_manager
-        .record_audit(
-            &actor.id,
-            "privacy.session.delete.requested",
-            &format!("session:{key}"),
-            serde_json::json!({"existed":session_existed}),
-        )
-        .await
-        .map_err(|error| ApiError(GatewayError::Internal(error)))?;
+    if !batch {
+        state
+            .auth_manager
+            .record_audit(
+                &actor.id,
+                "privacy.session.delete.requested",
+                &format!("session:{key}"),
+                serde_json::json!({"existed":session_existed}),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     let deleted_messages = state
         .message_store
-        .delete_messages_by_session(&key)
+        .delete_messages_by_session(key)
         .await
-        .map_err(|error| ApiError(GatewayError::StorageError(error.to_string())))?;
+        .map_err(|error| error.to_string())?;
     let (platform, chat_id) = existing_session
         .as_ref()
         .map(|session| (session.platform.as_str(), session.chat_id.as_str()))
@@ -300,10 +450,13 @@ pub async fn delete_session(
             .message_store
             .delete_outbound_deliveries_by_session(platform, chat_id)
             .await
-            .map_err(|error| ApiError(GatewayError::StorageError(error.to_string())))?
+            .map_err(|error| error.to_string())?
     };
-    let deleted_session = state.session_manager.delete(&key).await;
-    if session_existed || deleted_session || deleted_messages > 0 || deleted_deliveries > 0 {
+    let deleted_session = state.session_manager.delete(key).await;
+    if !(session_existed || deleted_session || deleted_messages > 0 || deleted_deliveries > 0) {
+        return Err(NOT_FOUND.to_string());
+    }
+    if !batch {
         state
             .auth_manager
             .record_audit(
@@ -316,23 +469,9 @@ pub async fn delete_session(
                 }),
             )
             .await
-            .map_err(|error| ApiError(GatewayError::Internal(error)))?;
-        Ok((
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "ok": true,
-                "deleted_messages": deleted_messages,
-                "deleted_deliveries": deleted_deliveries
-            })),
-        ))
-    } else {
-        Ok((
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({
-                "error": format!("Session '{}' not found", key),
-            })),
-        ))
+            .map_err(|error| error.to_string())?;
     }
+    Ok((deleted_messages, deleted_deliveries))
 }
 
 #[derive(Deserialize)]

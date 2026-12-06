@@ -521,7 +521,22 @@ pub async fn delete_bot(
     Extension(actor): Extension<easybot_core::auth::AuthInfo>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    // 删除前先拿快照：删完之后 model 里已经没有这条记录，平台名/数据目录都查不到了
+    let model = state.adapter_manager.bots().await;
+    let platform = model.get(&id).map(|bot| bot.platform.clone());
+
     state.bot_admin.delete(&id).await.map_err(backend_error)?;
+
+    // bot 已删除 → 它的会话/消息/投递记录/授权也必须消失。
+    // 只删配置不删数据，管理后台会一直显示「已删除 bot 的会话」，且授权表指向
+    // 一个不存在的实例（同名 bot 之后重建会继承旧权限）。
+    let purge = purge_bot_records(&state, &id).await;
+
+    // Prometheus 序列不会自己消失：删掉该实例的 status label，否则 Metrics 页
+    // 一直显示已删除的实例、`sum(adapter_status)` 也偏高。
+    if let (Some(metrics), Some(platform)) = (state.metrics.as_ref(), platform.as_ref()) {
+        metrics.forget_adapter(platform, &id);
+    }
 
     state
         .auth_manager
@@ -529,12 +544,100 @@ pub async fn delete_bot(
             &actor.id,
             "bot.deleted",
             &format!("bot:{id}"),
-            serde_json::json!({}),
+            serde_json::json!({
+                "platform": platform,
+                "deleted_sessions": purge.sessions,
+                "deleted_messages": purge.messages,
+                "deleted_deliveries": purge.deliveries,
+                "deleted_grants": purge.grants,
+            }),
         )
         .await
         .ok();
 
-    Ok(Json(serde_json::json!({ "deleted": true, "id": id })))
+    Ok(Json(serde_json::json!({
+        "deleted": true,
+        "id": id,
+        "purged": {
+            "sessions": purge.sessions,
+            "messages": purge.messages,
+            "deliveries": purge.deliveries,
+            "grants": purge.grants,
+        },
+        "errors": purge.errors,
+    })))
+}
+
+/// 删除某个 bot 的相关数据行（会话 → 消息 → 投递记录 → 目标授权）。
+#[derive(Debug, Default)]
+struct PurgeReport {
+    sessions: usize,
+    messages: u64,
+    deliveries: u64,
+    grants: u64,
+    errors: Vec<String>,
+}
+
+async fn purge_bot_records(state: &AppState, bot_id: &str) -> PurgeReport {
+    let mut report = PurgeReport::default();
+
+    // 1) 会话：**内存 + 库** 两个来源的并集
+    //    - 内存里可能有尚未落盘的新会话（只查库会漏）；
+    //    - 库里可能有内存已淘汰的历史会话（只查内存会漏）。
+    let mut keys: Vec<String> = state
+        .session_manager
+        .list(None)
+        .into_iter()
+        .filter(|session| session.routing_id() == bot_id)
+        .map(|session| session.key)
+        .collect();
+    if let Some(store) = state.session_manager.store_ref()
+        && let Ok(sessions) = store
+            .list_sessions(&easybot_core::types::session::SessionFilter {
+                bot_id: Some(bot_id.to_string()),
+                limit: None,
+                ..Default::default()
+            })
+            .await
+    {
+        for session in sessions {
+            if !keys.contains(&session.key) {
+                keys.push(session.key);
+            }
+        }
+    }
+    for key in &keys {
+        state.session_manager.delete(key).await;
+        report.sessions += 1;
+    }
+
+    // 2) 消息：按 bot_id 列删除（含会话已被删、只留下消息的孤儿行）
+    match state.message_store.delete_messages_by_bot(bot_id).await {
+        Ok(count) => report.messages += count,
+        Err(error) => report.errors.push(format!("messages: {error}")),
+    }
+
+    // 3) 出站投递记录：里面有请求体（含消息原文）与投递结果，删除 bot 后必须一起清
+    match state
+        .message_store
+        .delete_outbound_deliveries_by_bot(bot_id)
+        .await
+    {
+        Ok(count) => report.deliveries += count,
+        Err(error) => report.errors.push(format!("deliveries: {error}")),
+    }
+
+    // 4) Target 授权
+    match state
+        .auth_manager
+        .delete_target_grants_for_bot(bot_id)
+        .await
+    {
+        Ok(count) => report.grants += count,
+        Err(error) => report.errors.push(format!("grants: {error}")),
+    }
+
+    report
 }
 
 /// 启动 bot（幂等）

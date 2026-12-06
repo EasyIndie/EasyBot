@@ -1485,3 +1485,158 @@ fn reconnect_concurrency_is_bounded_but_parallel() {
         "keep the burst under platform rate limits"
     );
 }
+
+#[tokio::test]
+async fn deleting_bot_purges_runtime_state_and_counts() {
+    use crate::adapter::BotAdmin;
+
+    let manager = new_manager().await;
+    register_mock_adapter(&manager).await;
+    let path = bots_path("purge");
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+
+    admin
+        .create(bot_config("keep-me", "test-mock", true))
+        .await
+        .unwrap();
+    admin
+        .create(bot_config("delete-me", "test-mock", true))
+        .await
+        .unwrap();
+    wait_connected(&manager, "keep-me").await;
+    wait_connected(&manager, "delete-me").await;
+
+    // 两个实例都在统计里
+    let summary = manager.instance_summary().await;
+    assert_eq!(summary.configured, 2);
+    assert_eq!(summary.enabled, 2);
+    assert_eq!(summary.connected, 2);
+
+    admin.delete("delete-me").await.unwrap();
+
+    // 计数必须只反映 bots.yaml（用户看到的「9/20」正是缓存条目没清导致的）
+    let summary = manager.instance_summary().await;
+    assert_eq!(summary.configured, 1, "deleted bot must not be counted");
+    assert_eq!(summary.enabled, 1);
+    assert_eq!(summary.connected, 1);
+
+    let statuses = manager.list_statuses().await;
+    assert_eq!(
+        statuses.len(),
+        1,
+        "deleted bot must vanish from list_statuses"
+    );
+    assert_eq!(statuses[0].bot_id.as_deref(), Some("keep-me"));
+
+    // 运行期痕迹（含 configs 里的凭据）必须清空，否则健康监控会把已删除实例复活
+    assert!(!manager.is_active("delete-me").await);
+    assert!(
+        manager.saved_config("delete-me").await.is_none(),
+        "credentials must not remain in the manager after deletion"
+    );
+}
+
+#[tokio::test]
+async fn deleting_bot_removes_its_data_directory() {
+    use crate::adapter::BotAdmin;
+
+    let path = bots_path("purge-dir");
+    let root = path.parent().unwrap().to_path_buf();
+    // dataDir 缺省为 `bots/<id>`，管理器据此解析（注入 data_root 让测试走真实路径）
+    let manager = Arc::new(AdapterManager::new().with_data_root(root.clone()));
+    manager.init_self_ref().await;
+    register_mock_adapter(&manager).await;
+
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+    admin
+        .create(bot_config("with-dir", "test-mock", false))
+        .await
+        .unwrap();
+
+    // 适配器/插件会把游标、媒体缓存、扫码会话放在实例目录里
+    let data_dir = root.join("bots/with-dir");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(data_dir.join("cursor.json"), "{}").unwrap();
+    assert!(data_dir.exists());
+
+    admin.delete("with-dir").await.unwrap();
+
+    assert!(
+        !data_dir.exists(),
+        "bot data directory must be removed together with the bot"
+    );
+}
+
+#[tokio::test]
+async fn deleting_bot_refuses_to_remove_unsafe_data_directory() {
+    use crate::adapter::BotAdmin;
+
+    let path = bots_path("purge-unsafe");
+    let root = path.parent().unwrap().to_path_buf();
+    let manager = Arc::new(AdapterManager::new().with_data_root(root.clone()));
+    manager.init_self_ref().await;
+    register_mock_adapter(&manager).await;
+    let admin = BotAdmin::new(path.clone(), manager.clone());
+
+    // 手写错的 dataDir（顶层目录）：拒绝删除，避免把整个配置目录抹掉
+    let mut config = bot_config("unsafe-dir", "test-mock", false);
+    config.data_dir = Some("bots".to_string());
+    admin.create(config).await.unwrap();
+    std::fs::create_dir_all(root.join("bots")).unwrap();
+    std::fs::write(root.join("bots/keep.txt"), "keep").unwrap();
+
+    admin.delete("unsafe-dir").await.unwrap();
+
+    assert!(
+        root.join("bots/keep.txt").exists(),
+        "top-level dataDir must not be deleted"
+    );
+}
+
+#[tokio::test]
+async fn instance_summary_ignores_stale_status_entries() {
+    let manager = new_manager().await;
+    // 模拟「bot 已被删除但状态缓存还在」的历史残留
+    manager
+        .set_bots(BotsFile::new(vec![bot_config("alive", "test-mock", true)]))
+        .await;
+    {
+        let mut statuses = manager.statuses.write().await;
+        statuses.insert("alive".to_string(), adapter_status("alive", true));
+        statuses.insert("ghost".to_string(), adapter_status("ghost", true));
+    }
+
+    let summary = manager.instance_summary().await;
+    assert_eq!(summary.configured, 1);
+    assert_eq!(
+        summary.connected, 1,
+        "ghost instance must not be counted as connected"
+    );
+    let statuses = manager.list_statuses().await;
+    assert!(
+        statuses
+            .iter()
+            .all(|status| status.bot_id.as_deref() != Some("ghost")),
+        "list_statuses must not leak instances missing from bots.yaml"
+    );
+}
+
+/// 构造一个最小 status 摘要（测试用）
+fn adapter_status(bot_id: &str, connected: bool) -> AdapterStatusSummary {
+    AdapterStatusSummary {
+        platform: "test-mock".to_string(),
+        bot_id: Some(bot_id.to_string()),
+        display_name: "Test Mock".to_string(),
+        state: if connected {
+            AdapterState::Connected
+        } else {
+            AdapterState::Stopped
+        },
+        connected,
+        health: None,
+        last_error: None,
+        uptime: None,
+        messages_in: 0,
+        messages_out: 0,
+    }
+}

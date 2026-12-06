@@ -2,6 +2,7 @@
 
 pub mod adapters;
 pub mod admin;
+pub mod apikey_debug;
 pub mod billing;
 pub mod bots;
 pub mod chats;

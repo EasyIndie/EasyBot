@@ -158,7 +158,14 @@ async function openDebugWithNewKey() {
   closeCreateDialog(false);
   if (currentTab !== 'apikeys') switchTab('apikeys');
   await loadApiKeys();
-  openDebugPanel(lastCreatedKeyId, lastCreatedKeyName, lastCreatedKey.slice(0, 8) + '****', lastCreatedSubjectId, lastCreatedPermissions);
+  const created = {
+    id: lastCreatedKeyId,
+    name: lastCreatedKeyName,
+    prefix: lastCreatedKey.slice(0, 8),
+    subject_id: lastCreatedSubjectId,
+    permissions: lastCreatedPermissions,
+  };
+  await openDebugPanel(created);
 }
 
 let lastCreatedKeyId = '';
@@ -276,335 +283,40 @@ async function deleteApiKey(id, name, button) {
   }
 }
 
-// ─── 调试面板 ──────────────────────────────────
+// ─── 调试面板（内联在该 Key 行下方；不需要明文 Key）──────────────
+//
+// 设计要点（用户要求 2）：
+// 1. **点在哪个条目就调试哪个**：面板插在该 `<tr>` 之后，而不是页面底部一个
+//    游离的浮层 —— 面板与条目的关联必须一眼可见；
+// 2. **不让用户填 Key**：明文只在创建时返回一次，历史 Key 服务端也不持有；
+//    让用户把生产密钥粘进浏览器既是泄漏面也不可用。判定改由服务端模拟
+//    （`POST /api/v1/api-keys/{id}/debug`），权限规则与真实鉴权同一张表；
+// 3. **事件观察**用管理会话 + `as_key_id`：服务端改用被调试 Key 的
+//    subject/权限过滤事件，所以「这个 Key 能收到什么」依然可验证。
 
-function openDebugPanel(id, name, masked, subjectId, permissions = []) {
-  const panel = document.getElementById('debug-panel');
-  if (!panel) return;
+const DEBUG_SIM_PATHS = [
+  ['GET', '/api/v1/health'],
+  ['GET', '/api/v1/sessions'],
+  ['GET', '/api/v1/messages'],
+  ['POST', '/api/v1/messages/send'],
+  ['GET', '/api/v1/bots'],
+  ['GET', '/api/v1/logs'],
+  ['GET', '/api/v1/metrics'],
+];
 
-  // Raw values are available for keys created in this page lifecycle and for
-  // the credential currently authenticating the management page when prefixes match.
-  const rememberedKey = sessionRawApiKeys.get(String(id)) || '';
-  const selectedPrefix = String(masked || '').replace(/\*+$/, '');
-  const currentPageKey = apiKey && selectedPrefix && apiKey.startsWith(selectedPrefix) ? apiKey : '';
-  const savedTestKey = rememberedKey || currentPageKey;
-  const normalizedPermissions = Array.isArray(permissions) ? permissions : [];
-  const permissionLabel = normalizedPermissions.includes('*')
-    ? '全部接口权限'
-    : (normalizedPermissions.join(', ') || '无接口权限');
-  const keyInputHint = rememberedKey
-    ? '已自动填入本次页面会话中创建的 Key。'
-    : (currentPageKey
-      ? '已自动填入当前管理页面正在使用的 Key。'
-      : '历史 Key 的明文不会由服务端返回，请粘贴该 Key 的完整值。');
+/** 当前调试的 Key id（面板同一时刻只开一个，避免多处日志串台）。 */
+let activeDebugKeyId = '';
 
-  panel.style.display = 'block';
-  panel.innerHTML = `
-    <div class="dbg-header">
-      <div>
-        <h3>${icon('search')} 调试: ${escapeHtml(name)}</h3>
-        <div class="dbg-meta">${escapeHtml(masked)} · API Key 接口权限：${escapeHtml(permissionLabel)}</div>
-      </div>
-      <button class="modal-close" data-action="close-debug">&times;</button>
-    </div>
-    <div style="padding:8px 16px;border-bottom:1px solid var(--border-muted)">
-      <label class="dbg-key-label">输入要测试的 API Key（独立连接，不影响主页面）</label>
-      <input type="password" class="dbg-key-input" id="debug-key-input" value="${escapeHtml(savedTestKey)}" autocomplete="off" placeholder="粘贴完整 API Key 进行测试...">
-      <div class="target-picker-help">${keyInputHint}</div>
-    </div>
-    <div style="padding:12px 16px;border-bottom:1px solid var(--border-muted)">
-      <div style="font-size:13px;font-weight:600;margin-bottom:6px">${icon('shield')} Target 授权验证</div>
-      <div style="color:var(--text-muted);font-size:12px;margin-bottom:8px">有效权限 = API Key 接口权限 ∩ Subject Target action。验证会分别指出缺失的授权层；不会发送实际消息。</div>
-      <input type="search" id="debug-target-search" placeholder="搜索平台、Chat ID 或会话名称..." style="width:100%;font-size:12px;margin-bottom:8px">
-      <div id="debug-target-options" class="target-picker-list debug-target-picker">
-        <div class="target-picker-empty">正在加载可用 Target...</div>
-      </div>
-      <div id="debug-target-grant-hint" style="color:var(--text-muted);font-size:12px;margin-top:6px">仅展示管理后台当前可见的活跃会话。</div>
-      <button class="btn btn-sm btn-primary" id="debug-target-verify-btn" data-action="debug-verify-target" style="margin-top:8px">${icon('flask')} 验证所选 Target</button>
-      <div id="debug-target-results" style="margin-top:8px"></div>
-    </div>
-    <div class="dbg-toolbar">
-      <button class="btn btn-sm btn-primary" id="debug-connect-btn" data-action="debug-connect">${icon('link')} 连接</button>
-      <button class="btn btn-sm" id="debug-disconnect-btn" data-action="debug-disconnect" disabled>${icon('stop')} 断开</button>
-      <button class="btn btn-sm" data-action="debug-clear-log">${icon('trash')} 清空日志</button>
-      <span id="debug-status" style="font-size:12px;color:var(--text-muted)">● 已断开</span>
-    </div>
-    <div style="padding:8px 16px"><input type="text" id="debug-filter" placeholder="筛选事件..." data-input-action="debug-filter" style="width:100%;font-size:12px"></div>
-    <div class="dbg-log" id="debug-log-container">
-      <div class="dbg-empty">填入 Key 点击"连接"开始测试</div>
-    </div>
-  `;
-
-  // 存储当前调试的 key id 和 info
-  panel.dataset.keyId = id;
-  panel.dataset.keyName = name;
-  panel.dataset.subjectId = subjectId || '';
-  panel.dataset.permissions = JSON.stringify(normalizedPermissions);
-
-  // 重置调试状态
-  debugLog = [];
-  debugWs = null;
-  loadDebugTargets(subjectId);
+function debugPanelRow() {
+  return document.querySelector(`tr.debug-row[data-debug-key="${CSS.escape(activeDebugKeyId)}"]`);
 }
 
 function closeDebugPanel() {
   debugDisconnect();
-  const panel = document.getElementById('debug-panel');
-  if (panel) panel.style.display = 'none';
-}
-
-async function debugRequest(path, testKey, opts = {}) {
-  const { method = 'GET', body } = opts;
-  try {
-    const headers = { 'Authorization': `Bearer ${testKey}` };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch(path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await response.text();
-    let data = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch (_) {
-      data = { message: text };
-    }
-    return { ok: response.ok, status: response.status, data };
-  } catch (error) {
-    return { ok: false, status: 0, data: { message: error.message } };
-  }
-}
-
-function debugResponseMessage(response) {
-  return response?.data?.error?.message
-    || response?.data?.message
-    || response?.data?.error
-    || (response?.status ? `HTTP ${response.status}` : '请求失败');
-}
-
-function updateDebugTargetHint() {
-  const list = document.getElementById('debug-target-options');
-  const hint = document.getElementById('debug-target-grant-hint');
-  if (!list || !hint) return;
-  const target = selectedTargetPickerValues(list, 'debug-target-radio')[0];
-  if (!target) {
-    hint.textContent = '仅展示管理后台当前可见的活跃会话。';
-    return;
-  }
-  hint.textContent = target.actions.length
-    ? `后台配置的 Target action：${target.actions.join(', ')}；验证结果仍以该 API Key 的实际请求为准。`
-    : '该 Subject 当前没有匹配的 Target Grant；验证请求应被服务端拒绝。';
-}
-
-async function loadDebugTargets(subjectId) {
-  const panel = document.getElementById('debug-panel');
-  const list = document.getElementById('debug-target-options');
-  const search = document.getElementById('debug-target-search');
-  if (!panel || !list || !search) return;
-  const loadId = String(Date.now());
-  panel.dataset.targetLoadId = loadId;
-  list.innerHTML = '<div class="target-picker-empty">正在加载可用 Target...</div>';
-  try {
-    const { targets } = await loadTargetCatalog(subjectId);
-    if (panel.dataset.targetLoadId !== loadId) return;
-    list.innerHTML = renderTargetPickerOptions(targets, {
-      inputType: 'radio',
-      inputClass: 'debug-target-radio',
-      inputName: 'debug-target',
-      showGrantActions: true,
-    });
-    const firstTarget = list.querySelector('.debug-target-radio');
-    if (firstTarget) firstTarget.checked = true;
-    updateDebugTargetHint();
-    bindTargetPicker(search, list, updateDebugTargetHint);
-  } catch (error) {
-    if (panel.dataset.targetLoadId !== loadId) return;
-    list.innerHTML = '<div class="target-picker-empty">加载 Target 失败</div>';
-    const hint = document.getElementById('debug-target-grant-hint');
-    if (hint) hint.textContent = `无法加载活跃会话：${error.message}`;
-  }
-}
-
-function debugResultRow(label, endpoint, state, response, detail) {
-  const states = {
-    passed: { color: 'var(--success)', icon: icon('checkCircle'), label: '通过' },
-    permission: { color: 'var(--warning)', icon: icon('alert'), label: '接口权限不足' },
-    grant: { color: 'var(--warning)', icon: icon('alert'), label: 'Target action 不足' },
-    failed: { color: 'var(--danger)', icon: icon('xCircle'), label: '请求失败' },
-  };
-  const display = states[state] || states.failed;
-  const status = response.status ? `HTTP ${response.status}` : '网络错误';
-  return `<div style="display:grid;grid-template-columns:120px 1fr auto;gap:8px;align-items:start;padding:6px 8px;border-bottom:1px solid var(--border-muted);font-size:12px">
-    <strong style="color:${display.color}">${display.icon} ${escapeHtml(label)}</strong>
-    <span><code>${escapeHtml(endpoint)}</code><br><span style="color:var(--text-muted)">${escapeHtml(detail)}</span></span>
-    <span style="color:${display.color};white-space:nowrap">${escapeHtml(display.label)} · ${escapeHtml(status)}</span>
-  </div>`;
-}
-
-function debugAuthorizationState(permissions, targetActions, requiredPermission, requiredAction, passed) {
-  const globalAccess = permissions.includes('*');
-  if (!globalAccess && !permissions.includes(requiredPermission)) return 'permission';
-  if (!globalAccess && !targetActions.includes(requiredAction)) return 'grant';
-  return passed ? 'passed' : 'failed';
-}
-
-function debugAuthorizationDetail(permissions, targetActions, requiredPermission, requiredAction, passedDetail, failureDetail) {
-  const globalAccess = permissions.includes('*');
-  if (!globalAccess && !permissions.includes(requiredPermission)) {
-    return `API Key 缺少接口权限 ${requiredPermission}；Target Grant 即使包含 ${requiredAction} 也无法访问。`;
-  }
-  if (!globalAccess && !targetActions.includes(requiredAction)) {
-    return `Subject 对该 Target 缺少 action ${requiredAction}。`;
-  }
-  return failureDetail || passedDetail;
-}
-
-async function debugVerifyTarget() {
-  const button = document.getElementById('debug-target-verify-btn');
-  const list = document.getElementById('debug-target-options');
-  const keyInput = document.getElementById('debug-key-input');
-  const results = document.getElementById('debug-target-results');
-  if (!button || !list || !keyInput || !results) return;
-  if (!beginAction('debug-target-verify', button, '验证中...')) return;
-  try {
-    const panel = document.getElementById('debug-panel');
-    const testKey = keyInput.value.trim();
-    const selectedTarget = selectedTargetPickerValues(list, 'debug-target-radio')[0];
-    if (!testKey) {
-      results.innerHTML = '<div class="error-msg">请先填入要测试的 API Key。</div>';
-      return;
-    }
-    if (!selectedTarget) {
-      results.innerHTML = '<div class="error-msg">请选择一个活跃 Target。</div>';
-      return;
-    }
-    const platform = selectedTarget.platform;
-    const chatId = selectedTarget.chat_id;
-    const target = `${platform}:${chatId}`;
-    let permissions = [];
-    try {
-      permissions = JSON.parse(panel?.dataset.permissions || '[]');
-    } catch (_) { /* invalid metadata is treated as no declared permissions */ }
-    if (!Array.isArray(permissions)) permissions = [];
-    const targetActions = Array.isArray(selectedTarget.actions) ? selectedTarget.actions : [];
-    const historyQuery = new URLSearchParams({ platform, chat_id: chatId, limit: '1' });
-    const [sessionsResponse, historyResponse, sendProbeResponse] = await Promise.all([
-      debugRequest('/api/v1/sessions', testKey),
-      debugRequest(`/api/v1/messages?${historyQuery.toString()}`, testKey),
-      // send_message 先执行 Target 授权，再校验文本长度；超长文本会在授权成功后以 400 返回，绝不会触达适配器。
-      debugRequest('/api/v1/messages/send', testKey, {
-        method: 'POST',
-        body: { target, text: 'x'.repeat(16385), parse_mode: null },
-      }),
-    ]);
-    const visibleSessions = Array.isArray(sessionsResponse.data?.sessions)
-      && sessionsResponse.data.sessions.some(session => session.platform === platform && session.chat_id === chatId);
-    const historyPassed = historyResponse.ok;
-    const sendMessage = debugResponseMessage(sendProbeResponse);
-    const sendPassed = sendProbeResponse.status === 400
-      && (sendProbeResponse.data?.error?.code === 'MESSAGE_TOO_LONG' || /message too long/i.test(sendMessage));
-    const sessionPassed = sessionsResponse.ok && visibleSessions;
-    const sessionActualDetail = sessionsResponse.ok
-      ? (visibleSessions ? 'Target 出现在该 Key 可见的会话列表中。' : '请求成功，但返回列表不包含该 Target。')
-      : debugResponseMessage(sessionsResponse);
-    const sessionDetail = debugAuthorizationDetail(permissions, targetActions, 'sessionsread', 'sessions:read', sessionActualDetail, sessionPassed ? '' : sessionActualDetail);
-    const historyDetail = debugAuthorizationDetail(permissions, targetActions, 'messagesread', 'messages:read', '消息历史接口允许按该 Target 查询（即使当前没有消息也算通过）。', historyPassed ? '' : debugResponseMessage(historyResponse));
-    const sendDetail = debugAuthorizationDetail(permissions, targetActions, 'messagessend', 'messages:send', '服务端先通过 Target 授权，再命中超长文本校验；未发送真实消息。', sendPassed ? '' : sendMessage);
-    results.innerHTML = `
-      <div style="border:1px solid var(--border-muted);border-radius:6px;overflow:hidden">
-        <div style="padding:8px;background:var(--bg-tertiary);font-size:12px">验证 Target：<code>${escapeHtml(target)}</code></div>
-        ${debugResultRow('sessions:read', 'GET /api/v1/sessions', debugAuthorizationState(permissions, targetActions, 'sessionsread', 'sessions:read', sessionPassed), sessionsResponse, sessionDetail)}
-        ${debugResultRow('messages:read', 'GET /api/v1/messages', debugAuthorizationState(permissions, targetActions, 'messagesread', 'messages:read', historyPassed), historyResponse, historyDetail)}
-        ${debugResultRow('messages:send', 'POST /api/v1/messages/send', debugAuthorizationState(permissions, targetActions, 'messagessend', 'messages:send', sendPassed), sendProbeResponse, sendDetail)}
-      </div>`;
-    debugAddLog('system', `Target 验证完成：${target}`);
-  } finally {
-    endAction('debug-target-verify', button);
-  }
-}
-
-function debugConnect() {
-  const panel = document.getElementById('debug-panel');
-  if (!panel) return;
-
-  // 从输入框读取要测试的 Key（独立于主管理员的 apiKey）
-  const keyInput = document.getElementById('debug-key-input');
-  const testKey = keyInput ? keyInput.value.trim() : '';
-  if (!testKey) { showToast('请先填入要测试的 API Key', 'error'); return; }
-
-  debugDisconnect();
-
-  const statusEl = document.getElementById('debug-status');
-  const connectBtn = document.getElementById('debug-connect-btn');
-  const disconnectBtn = document.getElementById('debug-disconnect-btn');
-  const logContainer = document.getElementById('debug-log-container');
-  if (!statusEl || !connectBtn || !disconnectBtn || !logContainer) return;
-
-  statusEl.textContent = '● 连接中...';
-  statusEl.style.color = 'var(--accent)';
-  connectBtn.disabled = true;
-
-  try {
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = proto + '//' + location.host + '/api/v1/ws';
-    debugWs = new WebSocket(url);
-
-    debugWs.onopen = () => {
-      debugWs.send(JSON.stringify({ token: testKey }));
-    };
-
-    debugWs.onmessage = (e) => {
-      try {
-        const msg = JSON.parse(e.data);
-        if (msg.type === 'auth_ok') {
-          statusEl.textContent = '● 已连接';
-          statusEl.style.color = 'var(--success)';
-          disconnectBtn.disabled = false;
-          debugAddLog('system', '认证成功，开始接收事件');
-          return;
-        }
-        if (msg.type === 'auth_failed') {
-          statusEl.textContent = '● 认证失败';
-          statusEl.style.color = 'var(--danger)';
-          debugAddLog('error', '认证失败: API Key 无效');
-          debugDisconnect();
-          return;
-        }
-        if (msg.type === 'ping') {
-          debugWs.send(JSON.stringify({ type: 'pong' }));
-          return;
-        }
-        // 业务事件
-        if (msg.type === 'event') {
-          debugAddLog(msg.event, msg.data);
-        }
-      } catch (err) {
-        debugAddLog('error', '解析错误: ' + err.message);
-      }
-    };
-
-    debugWs.onerror = () => {
-      statusEl.textContent = '● 连接错误';
-      statusEl.style.color = 'var(--danger)';
-      debugAddLog('error', 'WebSocket 连接错误');
-      connectBtn.disabled = false;
-    };
-
-    debugWs.onclose = () => {
-      statusEl.textContent = '● 已断开';
-      statusEl.style.color = 'var(--text-muted)';
-      connectBtn.disabled = false;
-      disconnectBtn.disabled = true;
-      debugWs = null;
-    };
-
-  } catch (err) {
-    statusEl.textContent = '● 创建失败';
-    statusEl.style.color = 'var(--danger)';
-    connectBtn.disabled = false;
-    debugAddLog('error', '创建 WebSocket 失败: ' + err.message);
-  }
+  const row = document.querySelector('tr.debug-row');
+  if (row) row.remove();
+  activeDebugKeyId = '';
+  debugLog = [];
 }
 
 function debugDisconnect() {
@@ -616,7 +328,7 @@ function debugDisconnect() {
   const statusEl = document.getElementById('debug-status');
   const connectBtn = document.getElementById('debug-connect-btn');
   const disconnectBtn = document.getElementById('debug-disconnect-btn');
-  if (statusEl) { statusEl.textContent = '● 已断开'; statusEl.style.color = 'var(--text-muted)'; }
+  if (statusEl) { statusEl.textContent = '● 未开始'; statusEl.style.color = 'var(--text-muted)'; }
   if (connectBtn) connectBtn.disabled = false;
   if (disconnectBtn) disconnectBtn.disabled = true;
 }
@@ -624,7 +336,6 @@ function debugDisconnect() {
 function debugAddLog(type, data) {
   const container = document.getElementById('debug-log-container');
   if (!container) return;
-
   const time = new Date().toLocaleTimeString();
   let typeColor = 'var(--text-muted)';
   if (type === 'message.inbound' || type === 'message.sent') typeColor = 'var(--success)';
@@ -632,19 +343,9 @@ function debugAddLog(type, data) {
   else if (type.startsWith('adapter.')) typeColor = 'var(--accent)';
   else if (type === 'system') typeColor = 'var(--accent)';
   else if (type === 'error') typeColor = 'var(--danger)';
-
   const dataStr = typeof data === 'object' ? JSON.stringify(data) : String(data);
-
   debugLog.push({ time, type, data: dataStr, typeColor });
-
-  // 限制数量
   if (debugLog.length > MAX_DEBUG_LOG) debugLog.shift();
-
-  // 移除空状态提示
-  const emptyMsg = container.querySelector('div[style*="text-align:center"]');
-  if (emptyMsg) emptyMsg.remove();
-
-  // 渲染
   debugRenderLog(container);
 }
 
@@ -653,15 +354,13 @@ function debugRenderLog(container) {
   const filtered = filterText
     ? debugLog.filter(l => l.type.toLowerCase().includes(filterText) || l.data.toLowerCase().includes(filterText))
     : debugLog;
-
   container.innerHTML = filtered.map(l =>
     `<div class="dbg-log-entry">
       <span class="dbg-time">${l.time}</span>
-      <span class="dbg-type" style="color:${l.typeColor}">${l.type}</span>
+      <span class="dbg-type" style="color:${l.typeColor}">${escapeHtml(l.type)}</span>
       <span class="dbg-data">${escapeHtml(l.data)}</span>
     </div>`
-  ).join('') || '<div class="dbg-empty">无匹配事件</div>';
-
+  ).join('') || '<div class="dbg-empty">还没有事件（先点「开始观察」）</div>';
   container.scrollTop = container.scrollHeight;
 }
 
@@ -673,8 +372,215 @@ function debugFilterLog() {
 function debugClearLog() {
   debugLog = [];
   const container = document.getElementById('debug-log-container');
-  if (container) {
-    container.innerHTML = '<div class="dbg-empty">日志已清空</div>';
+  if (container) container.innerHTML = '<div class="dbg-empty">日志已清空</div>';
+}
+
+/** 打开调试面板：插在该 Key 所在行**下方**（不需要明文 Key）。 */
+async function openDebugPanel(key) {
+  const id = String(key.id);
+  const row = document.querySelector(`tr[data-key-id="${CSS.escape(id)}"]`);
+  if (!row) return;
+
+  // 已在该行打开 → 收起（再次点击是自然的「关闭」手势）
+  if (activeDebugKeyId === id && row.nextElementSibling?.classList.contains('debug-row')) {
+    closeDebugPanel();
+    return;
+  }
+  closeDebugPanel();
+  activeDebugKeyId = id;
+
+  const permissions = Array.isArray(key.permissions) ? key.permissions : [];
+  const permissionLabel = permissions.includes('*')
+    ? '全部接口权限'
+    : (permissions.join(', ') || '无接口权限');
+  const masked = key.prefix ? key.prefix + '****' : '****';
+
+  const debugRow = document.createElement('tr');
+  debugRow.className = 'debug-row';
+  debugRow.dataset.debugKey = id;
+  debugRow.innerHTML = `<td colspan="7">
+    <div class="debug-panel" id="debug-panel">
+      <div class="dbg-header">
+        <div>
+          <h3>${icon('search')} 调试 · ${escapeHtml(String(key.name || ''))}</h3>
+          <div class="dbg-meta">${escapeHtml(masked)} · Subject <code>${escapeHtml(String(key.subject_id || ''))}</code> · 接口权限：${escapeHtml(permissionLabel)}</div>
+          <div class="dbg-meta dbg-meta-hint">${icon('info', { size: 11 })} 调试由服务端模拟鉴权（状态 / 接口权限 / Target 授权 / 配额），不需要也不能在这里输入 Key 明文。</div>
+        </div>
+        <button class="modal-close" data-action="close-debug" aria-label="关闭调试面板">&times;</button>
+      </div>
+      <div class="dbg-section">
+        <div class="dbg-section-title">${icon('flask', { size: 12 })} 请求模拟</div>
+        <div class="dbg-sim-row">
+          <select id="debug-method" class="toolbar-select" style="width:110px">
+            ${['GET', 'POST', 'PUT', 'DELETE'].map(m => `<option value="${m}">${m}</option>`).join('')}
+          </select>
+          <input id="debug-path" list="debug-path-options" class="toolbar-input" value="/api/v1/messages/send" autocomplete="off" spellcheck="false">
+          <datalist id="debug-path-options">
+            ${DEBUG_SIM_PATHS.map(([m, p]) => `<option value="${p}">${m} ${p}</option>`).join('')}
+          </datalist>
+          <select id="debug-target-select" class="toolbar-select" style="width:220px">
+            <option value="">（可选）不校验 Target</option>
+          </select>
+          <button class="btn btn-sm btn-primary" data-action="debug-simulate">${icon('play', { size: 12 })}模拟</button>
+        </div>
+        <div id="debug-sim-result" class="dbg-sim-result"></div>
+      </div>
+      <div class="dbg-section">
+        <div class="dbg-section-title">该 Key 会收到的事件（实时，按它的授权过滤）</div>
+        <div class="dbg-toolbar">
+          <button class="btn btn-sm btn-primary" id="debug-connect-btn" data-action="debug-connect">${icon('link', { size: 12 })}开始观察</button>
+          <button class="btn btn-sm" id="debug-disconnect-btn" data-action="debug-disconnect" disabled>${icon('stop', { size: 12 })}停止</button>
+          <button class="btn btn-sm" data-action="debug-clear-log">${icon('trash', { size: 12 })}清空</button>
+          <span id="debug-status" class="dbg-status">● 未开始</span>
+        </div>
+        <input type="text" id="debug-filter" placeholder="筛选事件..." data-input-action="debug-filter" class="toolbar-input" style="width:100%;margin:8px 0">
+        <div class="dbg-log" id="debug-log-container">
+          <div class="dbg-empty">还没有事件（先点「开始观察」）</div>
+        </div>
+      </div>
+    </div>
+  </td>`;
+  row.after(debugRow);
+  debugRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+  await debugLoadTargets();
+}
+
+/** Target 下拉：仅供「模拟请求」附带 target（校验 Target 授权）。 */
+async function debugLoadTargets() {
+  const select = document.getElementById('debug-target-select');
+  if (!select) return;
+  try {
+    const data = await api('/api/v1/sessions');
+    const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    select.innerHTML = '<option value="">（可选）不校验 Target</option>';
+    const seen = new Set();
+    for (const session of sessions) {
+      const botId = messageBotId(session);
+      const target = `${botId}:${session.chat_id}`;
+      if (!botId || !session.chat_id || seen.has(target)) continue;
+      seen.add(target);
+      const option = document.createElement('option');
+      option.value = target;
+      const name = session.custom_name || session.source?.chat_name || '';
+      option.textContent = name ? `${target} · ${name}` : target;
+      select.appendChild(option);
+    }
+  } catch (_) { /* Target 只是可选项 */ }
+}
+
+/** 模拟一次请求：由服务端按真实鉴权规则判定，无副作用。 */
+async function debugSimulate(button) {
+  if (!activeDebugKeyId) return;
+  const method = document.getElementById('debug-method')?.value || 'GET';
+  const path = document.getElementById('debug-path')?.value?.trim() || '/api/v1/health';
+  const target = document.getElementById('debug-target-select')?.value || '';
+  const resultEl = document.getElementById('debug-sim-result');
+  if (!resultEl) return;
+  if (!beginAction('debug-simulate', button, '判定中...')) return;
+  try {
+    const data = await api(`/api/v1/api-keys/${encodeURIComponent(activeDebugKeyId)}/debug`, {
+      method: 'POST',
+      body: {
+        method,
+        path,
+        target: target || null,
+        action: target ? 'messages:send' : null,
+      },
+    });
+    const verdict = data.allowed
+      ? `<span class="dbg-verdict ok">${icon('checkCircle', { size: 13 })} 会被放行</span>`
+      : `<span class="dbg-verdict bad">${icon('xCircle', { size: 13 })} 会被拒绝</span>`;
+    const rows = (data.checks || []).map(check => `
+      <div class="dbg-check ${check.ok ? 'ok' : 'bad'}">
+        <span class="dbg-check-icon">${icon(check.ok ? 'checkCircle' : 'xCircle', { size: 12 })}</span>
+        <span class="dbg-check-name">${escapeHtml(check.name)}</span>
+        <span class="dbg-check-detail">${escapeHtml(check.detail)}</span>
+      </div>`).join('');
+    resultEl.innerHTML = `
+      <div class="dbg-verdict-row">
+        ${verdict}
+        <code>${escapeHtml(method.toUpperCase())} ${escapeHtml(path)}</code>
+        ${data.required_permission ? `<span class="dbg-meta">需要权限 <code>${escapeHtml(data.required_permission)}</code></span>` : '<span class="dbg-meta">该路径不需要接口权限</span>'}
+      </div>
+      ${rows}`;
+    debugAddLog('system', `模拟 ${method.toUpperCase()} ${path}${target ? ' → ' + target : ''}：${data.allowed ? '放行' : '拒绝'}`);
+  } catch (error) {
+    resultEl.innerHTML = `<div class="error-msg">${icon('xCircle', { size: 12 })} ${escapeHtml(error.message)}</div>`;
+  } finally {
+    endAction('debug-simulate', button);
+  }
+}
+
+/**
+ * 开始观察事件流：用**管理会话自己的** apiKey 连接，并声明 `as_key_id`，
+ * 服务端改用被调试 Key 的 subject/权限/Target 授权过滤事件。
+ * 因此不需要（也不应该）把被调试 Key 的明文交给浏览器。
+ */
+function debugConnect() {
+  if (!activeDebugKeyId) return;
+  const statusEl = document.getElementById('debug-status');
+  const connectBtn = document.getElementById('debug-connect-btn');
+  const disconnectBtn = document.getElementById('debug-disconnect-btn');
+  if (!statusEl || !connectBtn || !disconnectBtn) return;
+
+  debugDisconnect();
+  statusEl.textContent = '● 连接中...';
+  statusEl.style.color = 'var(--accent)';
+  connectBtn.disabled = true;
+
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = proto + '//' + location.host + '/api/v1/ws';
+  try {
+    debugWs = new WebSocket(url);
+    debugWs.onopen = () => {
+      // as_key_id：以被调试 Key 的视角接收事件（管理权限已覆盖全部 Target，不提权）
+      debugWs.send(JSON.stringify({ token: apiKey, as_key_id: activeDebugKeyId }));
+    };
+    debugWs.onmessage = e => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'auth_ok') {
+          statusEl.textContent = msg.debug_as_key ? `● 观察中：${msg.debug_as_key.name || msg.debug_as_key.id}` : '● 已连接';
+          statusEl.style.color = 'var(--success)';
+          disconnectBtn.disabled = false;
+          debugAddLog('system', '开始按该 Key 的授权接收事件');
+          return;
+        }
+        if (msg.type === 'auth_failed') {
+          statusEl.textContent = '● 观察失败';
+          statusEl.style.color = 'var(--danger)';
+          debugAddLog('error', '观察失败: ' + (msg.message || '未知原因'));
+          debugDisconnect();
+          return;
+        }
+        if (msg.type === 'ping') {
+          debugWs.send(JSON.stringify({ type: 'pong' }));
+          return;
+        }
+        if (msg.type === 'event') debugAddLog(msg.event, msg.data);
+      } catch (err) {
+        debugAddLog('error', '解析错误: ' + err.message);
+      }
+    };
+    debugWs.onerror = () => {
+      statusEl.textContent = '● 连接错误';
+      statusEl.style.color = 'var(--danger)';
+      debugAddLog('error', 'WebSocket 连接错误');
+      connectBtn.disabled = false;
+    };
+    debugWs.onclose = () => {
+      statusEl.textContent = '● 未开始';
+      statusEl.style.color = 'var(--text-muted)';
+      connectBtn.disabled = false;
+      disconnectBtn.disabled = true;
+      debugWs = null;
+    };
+  } catch (err) {
+    statusEl.textContent = '● 创建失败';
+    statusEl.style.color = 'var(--danger)';
+    connectBtn.disabled = false;
+    debugAddLog('error', '创建 WebSocket 失败: ' + err.message);
   }
 }
 
@@ -698,7 +604,7 @@ const DIALOG_ACTIONS = {
   'reset-create': () => resetCreateForm(),
   'close-create-refresh': () => closeCreateDialogAndRefresh(),
   'close-debug': () => closeDebugPanel(),
-  'debug-verify-target': () => debugVerifyTarget(),
+  'debug-simulate': el => debugSimulate(el),
   'debug-connect': () => debugConnect(),
   'debug-disconnect': () => debugDisconnect(),
   'debug-clear-log': () => debugClearLog(),

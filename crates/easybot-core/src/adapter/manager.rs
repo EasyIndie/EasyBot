@@ -19,6 +19,17 @@ use crate::types::error::GatewayError;
 use crate::types::event::GatewayEvent;
 use crate::types::event::event_types;
 
+/// 实例统计快照（`bots.yaml` 为唯一真值）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub struct InstanceSummary {
+    /// 配置里存在的实例数（已删除的不计入）。
+    pub configured: usize,
+    /// 其中 `enabled: true` 的实例数。
+    pub enabled: usize,
+    /// 其中当前已连接的数量。
+    pub connected: usize,
+}
+
 /// 适配器管理器
 ///
 /// 负责适配器的创建、启动、停止、健康检查等生命周期管理。
@@ -212,7 +223,7 @@ impl AdapterManager {
         }
     }
 
-    /// 解析某个 bot 的实例级数据目录（绝对路径）。    /// 解析某个 bot 的实例级数据目录（绝对路径）。
+    /// 解析某个 bot 的实例级数据目录（绝对路径）。
     ///
     /// `dataDir` 相对配置根目录；缺省 `{root}/bots/{bot_id}`。未注入根目录时
     /// 回退为相对路径 `bots/{bot_id}`（仅测试/嵌入式场景）。
@@ -790,7 +801,79 @@ impl AdapterManager {
                 statuses.insert(key, s.clone());
             }
         }
-        statuses.values().cloned().collect()
+        // 只返回**当前模型里仍然存在**的实例。
+        //
+        // `statuses` 是个缓存：`stop()` 会把条目改成 Stopped 而不是移除（健康监控需要
+        // 「已停止但仍在配置里」的语义）。于是删除 bot 后缓存里会留下孤儿条目，
+        // `/health` 的 `adapters.total`、Metrics 的「实例状态」就会一直算上已删除的实例。
+        // 这里以 `bots` 模型（bots.yaml）为唯一真值过滤，孤儿条目直接丢弃。
+        let configured: HashSet<String> = self
+            .bots
+            .read()
+            .await
+            .bots
+            .iter()
+            .map(|b| b.id.clone())
+            .collect();
+        let running: HashSet<String> = {
+            let adapters = self.adapters.read().await;
+            let pending = self.pending_connections.read().await;
+            adapters
+                .keys()
+                .chain(pending.iter())
+                .cloned()
+                .collect::<HashSet<_>>()
+        };
+        // 模型为空（嵌入式用法 / 测试里直接 start()）时不过滤：
+        // 那时没有 bots.yaml 可依据，过滤会把一切状态都吞掉。
+        if configured.is_empty() {
+            return statuses.values().cloned().collect();
+        }
+        statuses
+            .iter()
+            .filter(|(key, _)| configured.contains(*key) || running.contains(*key))
+            .map(|(_, status)| status.clone())
+            .collect()
+    }
+
+    /// 删除实例后清空它在管理器里的全部运行期痕迹。
+    ///
+    /// `stop()` 只断开连接并把状态改成 Stopped（健康监控要靠它判断「配了但没起」），
+    /// 但 **bot 被删除**时这些条目必须彻底消失，否则：
+    /// - `/health.adapters.total` 把已删除的实例算进去（用户看到 `9/20` 却只有 7 个 bot）；
+    /// - Metrics 的「实例状态」一直显示已删除的实例；
+    /// - 健康监控可能把已删除的实例「复活」（`configs` 里还留着一份凭据）。
+    pub async fn purge_bot_state(&self, bot_id: &str) {
+        self.adapters.write().await.remove(bot_id);
+        self.pending_connections.write().await.remove(bot_id);
+        self.statuses.write().await.remove(bot_id);
+        self.configs.write().await.remove(bot_id);
+        self.login_cells.write().await.remove(bot_id);
+        self.reconnect_info.write().await.remove(bot_id);
+        self.last_connect_error_kind.write().await.remove(bot_id);
+        self.cursor_states.write().await.remove(bot_id);
+    }
+
+    /// 实例统计：**唯一真值 = `bots.yaml`**。
+    ///
+    /// - `configured`：配置里存在的实例数（已删除的不再计入）；
+    /// - `enabled`：其中 `enabled: true` 的数量（关闭的实例不该算进「在线」分母）；
+    /// - `connected`：其中当前已连接的数量。
+    ///
+    /// `/health`、`/ready`、`/metrics` 与管理后台的「bot 在线」都从这里取数，
+    /// 避免「Overview 一个数、Metrics 另一个数」（它们此前一个数 statuses 缓存、
+    /// 一个数 gauge 序列）。
+    pub async fn instance_summary(&self) -> InstanceSummary {
+        let statuses = self.list_statuses().await;
+        let model = self.bots.read().await;
+        let configured = model.bots.len();
+        let enabled = model.bots.iter().filter(|bot| bot.enabled).count();
+        let connected = statuses.iter().filter(|status| status.connected).count();
+        InstanceSummary {
+            configured,
+            enabled,
+            connected,
+        }
     }
 
     /// 按 bot 模型启动所有 `enabled` 的实例（`bots.yaml` 是唯一真值）。

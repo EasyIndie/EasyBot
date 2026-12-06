@@ -24,6 +24,28 @@ function tickUptime() {
   el.textContent = formatUptime(uptimeBase + elapsed);
 }
 
+/**
+ * 实例编队快照：**唯一数据源**（Overview / Metrics / 状态 chip 都用它）。
+ *
+ * - `total` / `connected` 来自 `/health.adapters`（服务端以 bots.yaml 为准，
+ *   已删除的实例不计入）；
+ * - `bots` 来自 `/api/v1/bots`（配置里的实例列表，含每个实例的状态）；
+ * - `health` 原样返回，供页面展示版本/运行时间/会话数。
+ */
+async function fetchFleetSnapshot() {
+  const [health, botsData] = await Promise.all([
+    api('/api/v1/health'),
+    api('/api/v1/bots?limit=500&offset=0').catch(() => ({ bots: [] })),
+  ]);
+  const bots = (botsData.bots || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  return {
+    health,
+    bots,
+    total: health?.adapters?.total ?? bots.length,
+    connected: health?.adapters?.connected ?? bots.filter(bot => bot.connected).length,
+  };
+}
+
 // 首次加载（带 loading 动画）
 async function loadOverview() {
   const loading = document.getElementById('overview-loading');
@@ -44,24 +66,38 @@ async function loadOverview() {
 // 事件驱动：仅刷新统计（bot 在线数、会话数等）
 async function refreshOverviewStats() {
   try {
-    const health = await api('/api/v1/health');
+    const fleet = await fetchFleetSnapshot();
+    const health = fleet.health;
     if (!health) return;
-    updateUptimeBase(health.uptime);
+    // `/health` 默认不返回 version/uptime（`api.probe_details: false`，见 #240）。
+    // 管理后台是已认证页面，用 `/system` 补齐这两项，避免生产默认配置下显示空白。
+    let version = health.version;
+    let uptimeSeconds = health.uptime;
+    if (version === undefined || typeof uptimeSeconds !== 'number') {
+      const system = await refreshSystemInfo().catch(() => null);
+      version = version ?? system?.binary?.version;
+      if (typeof uptimeSeconds !== 'number' && typeof system?.process?.uptime === 'number') {
+        uptimeSeconds = system.process.uptime;
+      }
+    }
+    if (typeof uptimeSeconds === 'number') updateUptimeBase(uptimeSeconds);
+    const versionText = version || '—';
+    const uptime = typeof uptimeSeconds === 'number' ? formatUptime(uptimeSeconds) : '—';
     document.getElementById('ov-stats').innerHTML = `
-      <div class="stat"><div class="val">${health.version}</div><div class="lbl">版本</div></div>
-      <div class="stat"><div class="val" id="ov-uptime">${formatUptime(health.uptime)}</div><div class="lbl">运行时间</div></div>
-      <div class="stat"><div class="val">${health.adapters.connected}/${health.adapters.total}</div><div class="lbl">bot 在线</div></div>
-      <div class="stat"><div class="val">${health.sessions.active}</div><div class="lbl">会话</div></div>
+      <div class="stat"><div class="val">${escapeHtml(String(versionText))}</div><div class="lbl">版本</div></div>
+      <div class="stat"><div class="val" id="ov-uptime">${escapeHtml(uptime)}</div><div class="lbl">运行时间</div></div>
+      <div class="stat"><div class="val">${fleet.connected}/${fleet.total}</div><div class="lbl">bot 在线</div></div>
+      <div class="stat"><div class="val">${health.sessions?.active ?? 0}</div><div class="lbl">会话</div></div>
     `;
   } catch (e) { /* 静默忽略 */ }
 }
 
 // 轮询：系统信息（CPU/内存/磁盘）无事件推送，30s 一次
 async function refreshSystemInfo() {
-  if (!apiKey) return;
+  if (!apiKey) return null;
   try {
     const sys = await api('/api/v1/system').catch(() => null);
-    if (!sys) return;
+    if (!sys) return null;
     const pct = v => renderProgressBar(v);
     document.getElementById('ov-system').innerHTML = `
       <div class="card"><h3>${icon('monitor')} OS</h3><p>${sys.os.name} ${sys.os.version}</p><p style="font-size:12px;color:var(--text-muted)">${sys.os.hostname} · ${sys.os.kernel || ''}</p></div>
@@ -69,7 +105,9 @@ async function refreshSystemInfo() {
       <div class="card"><h3>${icon('memory')} 内存</h3><p>${sys.memory.used_gb.toFixed(1)} GB / ${sys.memory.total_gb.toFixed(1)} GB</p>${pct(sys.memory.percent)}</div>
       <div class="card"><h3>${icon('disk')} 磁盘</h3><p>${sys.disk.used_gb.toFixed(1)} GB / ${sys.disk.total_gb.toFixed(1)} GB</p>${pct(sys.disk.percent)}</div>
     `;
+    return sys;
   } catch (e) { /* 静默忽略 */ }
+  return null;
 }
 setInterval(() => { if (apiKey && document.getElementById('tab-overview').classList.contains('active')) refreshSystemInfo(); }, 5000);
 // 客户端走秒，运行时间实时更新
@@ -104,7 +142,7 @@ function collectInstanceStatuses(values) {
   return items;
 }
 
-function renderMetricsVisual(parsed) {
+function renderMetricsVisual(parsed, fleet) {
   const values = Object.values(parsed);
   let httpTotal = 0, wsConn = 0;
   let msgInbound = 0, msgOutbound = 0;
@@ -139,8 +177,22 @@ function renderMetricsVisual(parsed) {
     }
   }
 
-  const instanceStatuses = collectInstanceStatuses(values);
-  adaptersTotal = instanceStatuses.length;
+  // 实例状态**只认配置里的实例**（`/api/v1/bots`）：
+  // 指标序列里可能还留着已删除实例的 label（Prometheus GaugeVec 不会自删），
+  // 用它渲染就会出现「配置里没有、页面上有」的幽灵实例。
+  const fleetBots = (fleet?.bots || []).map(bot => ({
+    bot: bot.id,
+    platform: bot.platform,
+    connected: !!bot.connected,
+  }));
+  const instanceStatuses = fleetBots.length ? fleetBots : collectInstanceStatuses(values);
+  // 计数统一取 `/health`（服务端以 bots.yaml 为准）；取不到时才退回指标序列
+  if (fleet && typeof fleet.total === 'number') {
+    adaptersTotal = fleet.total;
+    adaptersConnected = fleet.connected;
+  } else {
+    adaptersTotal = instanceStatuses.length;
+  }
 
   document.getElementById('metrics-cards').innerHTML = `
     <div class="stat"><div class="val">${httpTotal.toFixed(0)}</div><div class="lbl">HTTP 请求总量</div></div>
@@ -253,7 +305,9 @@ async function loadMetrics(isRefresh) {
     metricsRawText = text;
     pre.textContent = text;
     const parsed = parsePrometheus(text);
-    renderMetricsVisual(parsed);
+    // 计数/实例状态与 Overview 同源（见 fetchFleetSnapshot 注释）
+    const fleet = await fetchFleetSnapshot().catch(() => null);
+    renderMetricsVisual(parsed, fleet);
     if (!isRefresh) {
       loading.style.display = 'none';
       contentArea.style.display = 'block';

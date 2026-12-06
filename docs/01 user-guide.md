@@ -1100,7 +1100,8 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/sessions/{key}` | GET | 会话详情 |
 | `/sessions/{key}` | PUT | 重命名会话（自定义显示名 `custom_name`） |
 | `/sessions/{key}/export` | GET | 导出会话数据 |
-| `/sessions/{key}` | DELETE | 删除会话 |
+| `/sessions/{key}` | DELETE | 删除会话（同时删除该会话的消息与投递记录） |
+| `/sessions/batch-delete` | POST | 批量删除会话（`{"keys":[…]}`，≤200 条；`skipped` 说明未删原因） |
 | `/chats/{platform}` | GET | 聊天列表 |
 | `/chats/{platform}/{chat_id}` | GET | 聊天详情 |
 | `/config` | GET/PUT | 获取/更新配置 |
@@ -1108,6 +1109,7 @@ API Key 列表中的“调试”按钮可选择活跃 Target，并使用待测 K
 | `/api-keys/types` | GET | 查看 API Key 类型 |
 | `/api-keys/{id}` | DELETE | 吊销 API Key |
 | `/api-keys/{id}/purge` | DELETE | 彻底删除 API Key |
+| `/api-keys/{id}/debug` | POST | 调试模拟：状态 / 接口权限 / Target 授权 / 配额（无副作用，不需要明文 Key） |
 | `/subjects/{subject_id}/target-grants` | GET/POST | 查询/创建 Subject 的目标授权（`bot_id` + `chat_id` + `actions`） |
 | `/subjects/{subject_id}/target-grants/{grant_id}` | DELETE | 删除目标授权 |
 | `/plugins` | GET | 已安装插件（含加载失败清单与原因） |

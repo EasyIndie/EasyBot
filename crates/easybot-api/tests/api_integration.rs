@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use easybot_core::storage::OutboundDelivery;
+use easybot_core::storage::{MessageFilter, MessageRole, OutboundDelivery, StoredMessage};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -152,12 +152,35 @@ async fn security_defaults_hide_openapi_and_probe_details() {
         "authenticated spec must contain the routes"
     );
 
-    // 3) Swagger UI 不挂载（浏览器无法给 spec 请求带认证头）
+    // 3) Swagger UI 不挂载（浏览器无法给 spec 请求带认证头），
+    //    但必须给一页**可读的说明**：空白 404 在浏览器里就是白屏，
+    //    用户无法判断「功能没做」还是「没开配置」。
     let swagger = client().get(url(&addr, "/swagger")).send().await.unwrap();
     assert_eq!(
         swagger.status(),
         404,
         "/swagger must not be mounted when openapi_public=false"
+    );
+    let swagger_body = swagger.text().await.unwrap();
+    assert!(
+        swagger_body.contains("openapiPublic") && swagger_body.contains("/docs"),
+        "disabled /swagger must explain how to enable it, got: {swagger_body}"
+    );
+
+    // 首页的「API 文档」卡片不能直链 /swagger（那会点进白屏）
+    let home = client().get(url(&addr, "/")).send().await.unwrap();
+    let home_html = home.text().await.unwrap();
+    assert!(
+        !home_html.contains("href=\"/swagger\""),
+        "home page must not link to an unmounted /swagger"
+    );
+    assert!(
+        home_html.contains("href=\"/docs\""),
+        "home page must keep a working documentation link"
+    );
+    assert!(
+        !home_html.contains("__SWAGGER_CARD__"),
+        "placeholder must be substituted at request time"
     );
 
     // 4) 公共探针不泄漏版本号与 uptime
@@ -2204,4 +2227,359 @@ async fn test_bots_list_supports_pagination_fields() {
     assert_eq!(body["limit"], 5);
     assert_eq!(body["offset"], 0);
     assert_eq!(body["total"], 0);
+}
+
+// ── 批量删除会话（多选批量操作）──────────────────────────────
+
+#[tokio::test]
+async fn batch_delete_sessions_reports_counts_and_skips() {
+    use easybot_core::types::message::ChatType;
+    use easybot_core::types::session::SessionSource;
+
+    let (state, key, addr) = test_server().await;
+    let client = authed_client(&key);
+
+    // 两个会话，各自带一条消息
+    for chat in ["batch-a", "batch-b"] {
+        let session_key = format!("telegram:{chat}");
+        state
+            .session_manager
+            .get_or_create(
+                &session_key,
+                SessionSource {
+                    platform: "telegram".into(),
+                    bot_id: Some("telegram".into()),
+                    chat_id: chat.into(),
+                    chat_name: None,
+                    chat_type: ChatType::Dm,
+                    user_id: None,
+                    user_name: None,
+                    is_bot: false,
+                    user_username: None,
+                    user_role: None,
+                },
+            )
+            .await;
+        state
+            .message_store
+            .store_message(&StoredMessage {
+                id: format!("batch-message-{chat}"),
+                session_key: session_key.clone(),
+                platform: "telegram".into(),
+                bot_id: "telegram".into(),
+                chat_id: chat.into(),
+                role: MessageRole::User,
+                text: Some("hi".into()),
+                raw_data: Value::Null,
+                timestamp: 1,
+                created_at: 1,
+            })
+            .await
+            .unwrap();
+    }
+
+    let body: Value = client
+        .post(url(&addr, "/api/v1/sessions/batch-delete"))
+        .json(&serde_json::json!({
+            "keys": ["telegram:batch-a", "telegram:batch-b", "telegram:does-not-exist"]
+        }))
+        .send()
+        .await
+        .expect("request failed")
+        .json()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        body["deleted"], 2,
+        "two real sessions must be deleted: {body}"
+    );
+    assert_eq!(body["deleted_messages"], 2);
+    let skipped = body["skipped"].as_array().unwrap();
+    assert_eq!(
+        skipped.len(),
+        1,
+        "unknown key must be reported, not silently dropped"
+    );
+    assert_eq!(skipped[0]["key"], "telegram:does-not-exist");
+
+    // 会话与其消息一起消失（存在性一致，用户要求 5）
+    assert!(state.session_manager.get("telegram:batch-a").is_none());
+    let remaining = state
+        .message_store
+        .list_messages(&MessageFilter {
+            session_key: Some("telegram:batch-a".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        remaining.is_empty(),
+        "messages of a deleted session must be gone"
+    );
+}
+
+#[tokio::test]
+async fn batch_delete_sessions_rejects_empty_and_oversized_batches() {
+    let (_state, key, addr) = test_server().await;
+    let client = authed_client(&key);
+
+    let empty = client
+        .post(url(&addr, "/api/v1/sessions/batch-delete"))
+        .json(&serde_json::json!({"keys": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty.status(), 400);
+
+    let oversized: Vec<String> = (0..201).map(|i| format!("telegram:{i}")).collect();
+    let too_many = client
+        .post(url(&addr, "/api/v1/sessions/batch-delete"))
+        .json(&serde_json::json!({"keys": oversized}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(too_many.status(), 400);
+}
+
+// ── API Key 调试（服务端模拟，不需要明文）────────────────────
+
+#[tokio::test]
+async fn api_key_debug_simulates_without_key_material() {
+    let (state, key, addr) = test_server().await;
+    let client = authed_client(&key);
+
+    // 创建一个只有消息读权限的 Key（明文只在创建响应里出现一次，这里用来校验「不回显」）
+    let created: Value = client
+        .post(url(&addr, "/api/v1/api-keys"))
+        .json(&serde_json::json!({
+            "name": "debug-target",
+            "permissions": ["messagesread"],
+            "requests_per_minute": 30
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let debug_id = created["id"].as_str().unwrap().to_string();
+    let raw = created["key"].as_str().unwrap_or("").to_string();
+    assert!(
+        !debug_id.is_empty(),
+        "created key id must be present: {created}"
+    );
+
+    // 1) 有权限的接口 → 放行
+    let allowed: Value = client
+        .post(url(&addr, &format!("/api/v1/api-keys/{debug_id}/debug")))
+        .json(&serde_json::json!({"method": "GET", "path": "/api/v1/messages"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(allowed["allowed"], true, "{allowed}");
+    assert_eq!(allowed["required_permission"], "messagesread");
+    assert!(
+        allowed["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|check| check["ok"] == true),
+        "all checks should pass: {allowed}"
+    );
+    // 响应里不得出现任何密钥材料
+    if !raw.is_empty() {
+        assert!(
+            !allowed.to_string().contains(&raw),
+            "debug response must never echo the key material"
+        );
+    }
+
+    // 2) 缺权限的接口 → 拒绝，且说明缺哪个权限
+    let denied: Value = client
+        .post(url(&addr, &format!("/api/v1/api-keys/{debug_id}/debug")))
+        .json(&serde_json::json!({"method": "POST", "path": "/api/v1/messages/send"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(denied["allowed"], false, "{denied}");
+    let permission_check = denied["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["name"] == "permission")
+        .expect("permission check must be present");
+    assert_eq!(permission_check["ok"], false);
+    assert!(
+        permission_check["detail"]
+            .as_str()
+            .unwrap()
+            .contains("messagessend"),
+        "detail must name the missing permission: {permission_check}"
+    );
+
+    // 3) 不存在的 Key → 404
+    let missing = client
+        .post(url(&addr, "/api/v1/api-keys/no-such-key/debug"))
+        .json(&serde_json::json!({"method": "GET", "path": "/api/v1/messages"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+
+    // 4) 调试不产生副作用：Key 依然存在
+    assert!(
+        state
+            .auth_manager
+            .find_key_info(&debug_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+// ── 删除 bot：会话/消息/授权一起消失 ───────────────────────
+
+#[tokio::test]
+async fn deleting_bot_purges_sessions_messages_and_grants() {
+    use easybot_core::config::{BotConfig, BotsFile};
+    use easybot_core::types::message::ChatType;
+    use easybot_core::types::session::SessionSource;
+
+    let (state, key, addr) = test_server().await;
+    let client = authed_client(&key);
+
+    // 直接用 bot 管理写入一个实例（enabled: false，避免需要真实适配器）
+    let bots_file = state.bot_admin.bots_file().to_path_buf();
+    let bot = BotConfig {
+        id: "purge-me".into(),
+        platform: "telegram".into(),
+        enabled: false,
+        token: Some("123456:test-token".into()),
+        token_file: None,
+        api_key: None,
+        base_url: None,
+        extra: Value::Null,
+        data_dir: None,
+        tags: Vec::new(),
+    };
+    BotsFile::new(vec![bot.clone()]).save(&bots_file).unwrap();
+    state
+        .adapter_manager
+        .set_bots(BotsFile::new(vec![bot]))
+        .await;
+
+    // 该实例的会话 + 消息
+    state
+        .session_manager
+        .get_or_create(
+            "purge-me:purge-chat",
+            SessionSource {
+                platform: "telegram".into(),
+                bot_id: Some("purge-me".into()),
+                chat_id: "purge-chat".into(),
+                chat_name: None,
+                chat_type: ChatType::Dm,
+                user_id: None,
+                user_name: None,
+                is_bot: false,
+                user_username: None,
+                user_role: None,
+            },
+        )
+        .await;
+    if let Some(store) = state.session_manager.store_ref()
+        && let Some(session) = state.session_manager.get("purge-me:purge-chat")
+    {
+        store.upsert_session(&session).await.unwrap();
+    }
+    state
+        .message_store
+        .store_message(&StoredMessage {
+            id: "purge-message".into(),
+            session_key: "purge-me:purge-chat".into(),
+            platform: "telegram".into(),
+            bot_id: "purge-me".into(),
+            chat_id: "purge-chat".into(),
+            role: MessageRole::User,
+            text: Some("secret".into()),
+            raw_data: Value::Null,
+            timestamp: 1,
+            created_at: 1,
+        })
+        .await
+        .unwrap();
+
+    // 指向该 bot 的授权（删除后不应留下指向不存在实例的行）
+    let subject = state
+        .auth_manager
+        .authenticate(&key)
+        .await
+        .unwrap()
+        .subject_id;
+    let grant = state
+        .auth_manager
+        .create_target_grant(
+            &subject,
+            "purge-me",
+            "telegram",
+            "purge-chat",
+            vec!["messages:send".into()],
+            "test",
+        )
+        .await
+        .unwrap();
+    let grant_id = grant.id;
+
+    let resp = client
+        .delete(url(&addr, "/api/v1/bots/purge-me"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["deleted"], true);
+    assert_eq!(body["purged"]["sessions"], 1, "{body}");
+    assert_eq!(body["purged"]["messages"], 1, "{body}");
+    assert!(body["purged"]["grants"].as_u64().unwrap() >= 1, "{body}");
+
+    // 会话/消息/授权都不在了
+    assert!(state.session_manager.get("purge-me:purge-chat").is_none());
+    let leftover = state
+        .message_store
+        .list_messages(&MessageFilter {
+            bot_id: Some("purge-me".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        leftover.is_empty(),
+        "messages of a deleted bot must be gone"
+    );
+    let grants = state
+        .auth_manager
+        .list_target_grants(&subject)
+        .await
+        .unwrap();
+    assert!(
+        grants.iter().all(|grant| grant.id != grant_id),
+        "target grants pointing at the deleted bot must be removed"
+    );
+    // 计数只反映 bots.yaml（此实例已删除）
+    let summary = state.adapter_manager.instance_summary().await;
+    assert_eq!(summary.configured, 0);
+    // bots.yaml 里也不再有它
+    assert!(
+        BotsFile::load(&bots_file)
+            .unwrap()
+            .get("purge-me")
+            .is_none()
+    );
 }

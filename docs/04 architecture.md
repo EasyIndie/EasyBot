@@ -101,7 +101,8 @@ EasyBot 是连接 **IM 平台**与**业务系统**之间的独立中间层服务
 | GET | `/sessions/{key}` | 会话详情 | ✅ |
 | PUT | `/sessions/{key}` | 重命名会话（自定义显示名 `custom_name`） | ✅ |
 | GET | `/sessions/{key}/export` | 导出会话数据 | ✅ |
-| DELETE | `/sessions/{key}` | 删除会话 | ✅ |
+| DELETE | `/sessions/{key}` | 删除会话（级联删消息与投递记录） | ✅ |
+| POST | `/sessions/batch-delete` | 批量删除会话（≤200；逐条复用单条语义，返回 `skipped`） | ✅ |
 | GET | `/chats/{platform}` | 聊天列表 | ✅ |
 | GET | `/chats/{platform}/{chat_id}` | 聊天详情 | ✅ |
 | GET/PUT | `/config` | 获取/更新配置 | ✅ |

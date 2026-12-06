@@ -66,15 +66,11 @@ function botCredentialSpec(platform) {
 }
 
 // 已注册的 transport 类型（下拉数据源）。
-// 必须用 /bots/platforms（注册类型）而不是 /bots（实例）：后者在「一个 bot 都还没建」
+// 必须用 `/bots/platforms`（注册类型）而不是 `/bots`（实例）：后者在「一个 bot 都还没建」
 // 时是空的，会导致「下拉无选项 → 建不了第一个 bot」的死锁。
-let botPlatformTypes = null;
-
+// 排序/标签统一走 `03-platform-select.js` 的共用组件（内置在前、插件在后）。
 async function fetchBotPlatformTypes() {
-  if (botPlatformTypes) return botPlatformTypes;
-  const data = await api('/api/v1/bots/platforms');
-  botPlatformTypes = (data.types || []).map(t => ({ platform: t.platform, displayName: t.display_name, instances: t.instances || 0 }));
-  return botPlatformTypes;
+  return fetchPlatformTypes();
 }
 
 // 填充「新建/编辑」下拉与顶部过滤栏；extraPlatforms = 当前 bot 的类型（可能插件已卸载）
@@ -82,36 +78,20 @@ async function ensureBotPlatformOptions(extraPlatforms = []) {
   const select = document.getElementById('bot-form-platform');
   const filter = document.getElementById('bots-platform-filter');
   try {
-    const types = await fetchBotPlatformTypes();
-    const platforms = Array.from(new Set([...types.map(t => t.platform), ...extraPlatforms])).sort();
-
-    if (select && select.options.length === 0) {
-      types.sort((a, b) => a.platform.localeCompare(b.platform)).forEach(t => {
-        const opt = document.createElement('option');
-        opt.value = t.platform;
-        opt.textContent = botPlatformOptionLabel(t.platform, t.displayName);
-        select.appendChild(opt);
-      });
-      // 当前 bot 的类型若已不在列表中（插件卸载），补一项，避免静默改成第一项
-      extraPlatforms.forEach(p => {
-        if (!select.querySelector(`option[value="${p}"]`)) {
-          const opt = document.createElement('option');
-          opt.value = p;
-          opt.textContent = `${botPlatformLabel(p)}（未注册）`;
-          opt.disabled = true;
-          select.appendChild(opt);
-        }
-      });
+    const types = await fetchPlatformTypes();
+    if (platformTypesError) {
+      throw platformTypesError;
     }
-    if (filter) {
-      platforms.forEach(p => {
-        if (!filter.querySelector(`option[value="${p}"]`)) {
-          const opt = document.createElement('option');
-          opt.value = p;
-          opt.textContent = botPlatformLabel(p);
-          filter.appendChild(opt);
-        }
-      });
+    // 表单下拉：只在还没填充时初始化（避免覆盖用户当前选择）
+    if (select && select.options.length === 0) {
+      fillPlatformSelect(select, { types, extraPlatforms, keepValue: false, disabledMissing: true });
+    }
+    fillPlatformSelect(filter, { types, extraPlatforms, allLabel: '所有平台' });
+    if (!types.length) {
+      const errEl = document.getElementById('bot-form-error');
+      if (errEl && !errEl.textContent) {
+        errEl.textContent = '尚未注册任何平台（内置适配器未编译进二进制，或插件未加载）。';
+      }
     }
   } catch (e) {
     console.warn('failed to load adapter types', e);
@@ -687,8 +667,7 @@ async function renderBotHints(bots) {
   const hint = document.getElementById('bots-hint');
   if (!hint) return;
   try {
-    const typesData = await api('/api/v1/bots/platforms');
-    const types = typesData.types || [];
+    const types = await fetchPlatformTypes();
     const configured = new Set(bots.map(b => b.platform));
     const dismissed = dismissedHintPlatforms();
     const missing = types

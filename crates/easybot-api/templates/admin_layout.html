@@ -148,6 +148,7 @@
 
 <!-- Tab: Sessions -->
 <section class="tab-content" id="tab-sessions" role="tabpanel" aria-labelledby="tabbtn-sessions" tabindex="0">
+  <div id="sessions-toolbar" class="toolbar-card"></div>
   <div id="sessions-loading" class="loading">加载中...</div>
   <div id="sessions-content" style="display:none"></div>
 </section>
@@ -179,15 +180,12 @@
     <div id="msg-send-result" style="margin-top:8px"></div>
   </div>
   <div style="display:flex;gap:8px;margin-bottom:12px">
-    <select id="msg-platform-filter" style="width:160px">
+    <select id="msg-platform-filter" class="toolbar-select" style="width:180px">
       <option value="">所有平台</option>
-      <option value="telegram">Telegram</option>
-      <option value="discord">Discord</option>
-      <option value="feishu">飞书</option>
-      <option value="qq">QQ</option>
-      <option value="wechat">微信</option>
     </select>
-    <input type="text" id="msg-bot-filter" style="width:180px" placeholder="按 bot 过滤（如 telegram-work）" autocomplete="off">
+    <select id="msg-bot-filter" class="toolbar-select" style="width:200px">
+      <option value="">所有 bot 实例</option>
+    </select>
     <button class="btn" id="msg-refresh"><span data-icon="refresh"></span>刷新</button>
   </div>
   <div id="messages-loading" class="loading">加载中...</div>

@@ -150,82 +150,8 @@ impl Server {
             };
         }
 
-        let required = match (req.method(), route_path) {
-            (
-                &Method::POST,
-                "/adapters/telegram/start"
-                | "/adapters/qq/start"
-                | "/adapters/discord/start"
-                | "/adapters/feishu/start"
-                | "/adapters/wechat/start",
-            ) => Permission::AdaptersManage,
-            (
-                &Method::POST,
-                "/adapters/telegram/stop"
-                | "/adapters/qq/stop"
-                | "/adapters/discord/stop"
-                | "/adapters/feishu/stop"
-                | "/adapters/wechat/stop",
-            ) => Permission::AdaptersManage,
-            // Fallback: match by path prefix for dynamic segments
-            (method, _p) if matches_adapter_action(method, route_path) => {
-                Permission::AdaptersManage
-            }
-            // 改管理后台密码属于「管理配置」级别操作：要求 ConfigWrite，
-            // 且 handler 内部还会校验当前密码。
-            (&Method::POST, _) if route_path == "/admin/password" => Permission::ConfigWrite,
-            (&Method::PUT, _) if route_path == "/config" => Permission::ConfigWrite,
-            (&Method::GET, _) if route_path == "/config" => Permission::ConfigRead,
-            (&Method::POST, _) if route_path == "/messages/send" => Permission::MessagesSend,
-            (&Method::POST, _) if route_path == "/messages/batch-send" => Permission::MessagesSend,
-            (&Method::POST, _) if route_path == "/callbacks/answer" => Permission::MessagesSend,
-            (&Method::POST, _) if route_path.starts_with("/messages/deliveries/") => {
-                Permission::MessagesSend
-            }
-            (&Method::PUT, _) if route_path.starts_with("/messages/") => Permission::MessagesSend,
-            (&Method::DELETE, _) if route_path.starts_with("/messages/") => {
-                Permission::MessagesSend
-            }
-            (&Method::GET, _) if route_path == "/messages" => Permission::MessagesRead,
-            (&Method::GET, _) if route_path == "/messages/deliveries" => Permission::MessagesRead,
-            (&Method::DELETE, _) if route_path.starts_with("/sessions/") => {
-                Permission::SessionsManage
-            }
-            (&Method::PUT, _) if route_path.starts_with("/sessions/") => Permission::SessionsManage,
-            (&Method::GET, _) if route_path.starts_with("/sessions") => Permission::SessionsRead,
-            (&Method::GET, _) if route_path.starts_with("/adapters") => Permission::AdaptersRead,
-            // bot 实例管理：读复用 AdaptersRead，写复用 AdaptersManage
-            (&Method::GET, _) if route_path.starts_with("/bots") => Permission::AdaptersRead,
-            (_, _) if route_path.starts_with("/bots") => Permission::AdaptersManage,
-            // WebSocket upgrade
-            (&Method::GET, _) if route_path == "/ws" => Permission::WebSocketConnect,
-            // API Key management
-            (_, _) if route_path.starts_with("/api-keys") => Permission::ApiKeysManage,
-            (_, _) if route_path.starts_with("/subjects/") => Permission::ApiKeysManage,
-            (&Method::GET, _)
-                if route_path == "/system" || route_path == "/system/update-check" =>
-            {
-                Permission::SystemRead
-            }
-            (&Method::GET, _) if route_path == "/audit-events" => Permission::AuditRead,
-            (&Method::GET, _) if route_path == "/usage" => Permission::BillingRead,
-            (&Method::GET, _) if route_path == "/billing/events" => Permission::BillingRead,
-            (&Method::POST, _) if route_path == "/billing/events" => Permission::BillingWrite,
-            (&Method::GET, _) if route_path == "/logs" => Permission::LogsRead,
-            // Chats endpoints require adapters read
-            (&Method::GET, _) if route_path.starts_with("/chats") => Permission::AdaptersRead,
-            // 插件管理（plugin-system 特性）
-            #[cfg(feature = "plugin-system")]
-            (&Method::GET, _) if route_path.starts_with("/plugins") => Permission::PluginsRead,
-            #[cfg(feature = "plugin-system")]
-            (_, _) if route_path.starts_with("/plugins/install") => Permission::PluginsManage,
-            #[cfg(feature = "plugin-system")]
-            (&Method::DELETE, _) if route_path.starts_with("/plugins/") => {
-                Permission::PluginsManage
-            }
-            #[cfg(feature = "plugin-system")]
-            (&Method::POST, _) if route_path.starts_with("/plugins/") => Permission::PluginsManage,
-            _ => return next.run(req).await,
+        let Some(required) = required_permission(req.method(), route_path) else {
+            return next.run(req).await;
         };
 
         match require_permission(&auth, required) {
@@ -310,6 +236,83 @@ fn is_polling_path(path: &str) -> bool {
 
 /// Helper: match adapter start/stop actions on dynamic platform segments.
 /// e.g. "/adapters/{platform}/start" or "/adapters/{platform}/stop"
+/// 请求所需的接口权限（`None` = 该路径不需要额外权限校验）。
+///
+/// **单一真值**：认证中间件和 `POST /api-keys/{id}/debug`（调试面板的
+/// 「这个 Key 能不能打这个接口」模拟）都必须走这里，否则调试结论会与真实
+/// 鉴权规则不一致 —— 一个说通、一个 403，用户只会更困惑。
+pub(crate) fn required_permission(method: &Method, route_path: &str) -> Option<Permission> {
+    let required = match (method, route_path) {
+        (
+            &Method::POST,
+            "/adapters/telegram/start"
+            | "/adapters/qq/start"
+            | "/adapters/discord/start"
+            | "/adapters/feishu/start"
+            | "/adapters/wechat/start",
+        ) => Permission::AdaptersManage,
+        (
+            &Method::POST,
+            "/adapters/telegram/stop"
+            | "/adapters/qq/stop"
+            | "/adapters/discord/stop"
+            | "/adapters/feishu/stop"
+            | "/adapters/wechat/stop",
+        ) => Permission::AdaptersManage,
+        // Fallback: match by path prefix for dynamic segments
+        (method, _p) if matches_adapter_action(method, route_path) => Permission::AdaptersManage,
+        // 改管理后台密码属于「管理配置」级别操作：要求 ConfigWrite，
+        // 且 handler 内部还会校验当前密码。
+        (&Method::POST, _) if route_path == "/admin/password" => Permission::ConfigWrite,
+        (&Method::PUT, _) if route_path == "/config" => Permission::ConfigWrite,
+        (&Method::GET, _) if route_path == "/config" => Permission::ConfigRead,
+        (&Method::POST, _) if route_path == "/messages/send" => Permission::MessagesSend,
+        (&Method::POST, _) if route_path == "/messages/batch-send" => Permission::MessagesSend,
+        (&Method::POST, _) if route_path == "/callbacks/answer" => Permission::MessagesSend,
+        (&Method::POST, _) if route_path.starts_with("/messages/deliveries/") => {
+            Permission::MessagesSend
+        }
+        (&Method::PUT, _) if route_path.starts_with("/messages/") => Permission::MessagesSend,
+        (&Method::DELETE, _) if route_path.starts_with("/messages/") => Permission::MessagesSend,
+        (&Method::GET, _) if route_path == "/messages" => Permission::MessagesRead,
+        (&Method::GET, _) if route_path == "/messages/deliveries" => Permission::MessagesRead,
+        (&Method::POST, _) if route_path == "/sessions/batch-delete" => Permission::SessionsManage,
+        (&Method::DELETE, _) if route_path.starts_with("/sessions/") => Permission::SessionsManage,
+        (&Method::PUT, _) if route_path.starts_with("/sessions/") => Permission::SessionsManage,
+        (&Method::GET, _) if route_path.starts_with("/sessions") => Permission::SessionsRead,
+        (&Method::GET, _) if route_path.starts_with("/adapters") => Permission::AdaptersRead,
+        // bot 实例管理：读复用 AdaptersRead，写复用 AdaptersManage
+        (&Method::GET, _) if route_path.starts_with("/bots") => Permission::AdaptersRead,
+        (_, _) if route_path.starts_with("/bots") => Permission::AdaptersManage,
+        // WebSocket upgrade
+        (&Method::GET, _) if route_path == "/ws" => Permission::WebSocketConnect,
+        // API Key management
+        (_, _) if route_path.starts_with("/api-keys") => Permission::ApiKeysManage,
+        (_, _) if route_path.starts_with("/subjects/") => Permission::ApiKeysManage,
+        (&Method::GET, _) if route_path == "/system" || route_path == "/system/update-check" => {
+            Permission::SystemRead
+        }
+        (&Method::GET, _) if route_path == "/audit-events" => Permission::AuditRead,
+        (&Method::GET, _) if route_path == "/usage" => Permission::BillingRead,
+        (&Method::GET, _) if route_path == "/billing/events" => Permission::BillingRead,
+        (&Method::POST, _) if route_path == "/billing/events" => Permission::BillingWrite,
+        (&Method::GET, _) if route_path == "/logs" => Permission::LogsRead,
+        // Chats endpoints require adapters read
+        (&Method::GET, _) if route_path.starts_with("/chats") => Permission::AdaptersRead,
+        // 插件管理（plugin-system 特性）
+        #[cfg(feature = "plugin-system")]
+        (&Method::GET, _) if route_path.starts_with("/plugins") => Permission::PluginsRead,
+        #[cfg(feature = "plugin-system")]
+        (_, _) if route_path.starts_with("/plugins/install") => Permission::PluginsManage,
+        #[cfg(feature = "plugin-system")]
+        (&Method::DELETE, _) if route_path.starts_with("/plugins/") => Permission::PluginsManage,
+        #[cfg(feature = "plugin-system")]
+        (&Method::POST, _) if route_path.starts_with("/plugins/") => Permission::PluginsManage,
+        _ => return None,
+    };
+    Some(required)
+}
+
 fn matches_adapter_action(method: &Method, path: &str) -> bool {
     if !path.starts_with("/adapters/") {
         return false;
@@ -585,6 +588,10 @@ pub fn create_router(state: AppState) -> Router {
         .route("/sessions", get(routes::sessions::list_sessions))
         .route("/sessions/{key}", get(routes::sessions::get_session))
         .route("/sessions/{key}", put(routes::sessions::update_session))
+        .route(
+            "/sessions/batch-delete",
+            post(routes::sessions::batch_delete_sessions),
+        )
         .route("/sessions/{key}", delete(routes::sessions::delete_session))
         .route(
             "/sessions/{key}/export",
@@ -622,7 +629,13 @@ pub fn create_router(state: AppState) -> Router {
             "/api-keys/{id}/rotate",
             post(routes::admin::rotate_api_key).layer(RequestBodyLimitLayer::new(4 * 1024)),
         )
-        .route("/api-keys/{id}/purge", delete(routes::admin::purge_api_key));
+        .route("/api-keys/{id}/purge", delete(routes::admin::purge_api_key))
+        // 调试面板：**服务端模拟**一次请求（状态/接口权限/Target 授权/配额），
+        // 不需要把明文 Key 交给浏览器 —— 判定结论与真实鉴权共用同一张权限表。
+        .route(
+            "/api-keys/{id}/debug",
+            post(routes::apikey_debug::debug_api_key),
+        );
     let protected_routes = protected_routes
         .route(
             "/subjects/{subject_id}/target-grants",
@@ -825,8 +838,18 @@ pub fn create_router(state: AppState) -> Router {
         // 显式开启：Swagger UI + 匿名可读的规格（仅限受信网络/本地开发）
         app.merge(SwaggerUi::new("/swagger").url("/openapi.json", ApiDoc::openapi()))
     } else {
-        // 默认：规格仍可通过 Bearer api-key 获取（自动化工具需要），UI 不挂载
+        // 默认：规格仍可通过 Bearer api-key 获取（自动化工具需要），UI 不挂载。
+        //  给一页说明（HTTP 404 + 可读内容）——直接 404 空响应在浏览器里
+        // 就是白屏，用户无法判断「功能没做」还是「没开配置」。
         app.route("/openapi.json", get(openapi_authenticated))
+            .route(
+                "/swagger",
+                get(|| async { routes::home::swagger_disabled_page() }),
+            )
+            .route(
+                "/swagger/",
+                get(|| async { routes::home::swagger_disabled_page() }),
+            )
     };
     app.nest(base_path, api_routes)
         .layer(trace_layer)

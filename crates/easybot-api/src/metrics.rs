@@ -362,6 +362,14 @@ impl MetricsRegistry {
             .set(value);
     }
 
+    /// 删除某个实例的 status 序列（bot 被删除时调用）。
+    ///
+    /// `GaugeVec` 的 label 集合一旦创建就永远存在（值 0 也算一条 series），
+    /// 不删的话 Metrics 页会一直显示已删除的实例，`sum(adapter_status)` 也会偏差。
+    pub fn forget_adapter(&self, platform: &str, bot: &str) {
+        let _ = self.adapter_status.remove_label_values(&[platform, bot]);
+    }
+
     /// 更新「进行中的完整重连」数量。
     pub fn set_reconnect_inflight(&self, inflight: u32) {
         self.reconnect_inflight

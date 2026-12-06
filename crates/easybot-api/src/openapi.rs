@@ -164,6 +164,7 @@ macro_rules! openapi_attrs {
                 routes::sessions::get_session,
                 routes::sessions::update_session,
                 routes::sessions::delete_session,
+                routes::sessions::batch_delete_sessions,
                 routes::sessions::export_session_data,
                 routes::chats::list_chats,
                 routes::chats::get_chat,
@@ -178,6 +179,8 @@ macro_rules! openapi_attrs {
                 routes::admin::list_rotation_transitions,
                 routes::admin::reconcile_rotation_transition,
                 routes::admin::purge_api_key,
+                // 调试 = 服务端模拟（不需要明文 Key）
+                routes::apikey_debug::debug_api_key,
                 routes::admin::list_api_key_types,
                 routes::admin::list_audit_events,
                 routes::admin::list_usage,
@@ -279,6 +282,13 @@ macro_rules! openapi_attrs {
                     easybot_core::types::session::SessionSource,
                     easybot_core::types::session::ResetPolicy,
                     routes::sessions::UpdateSessionRequest,
+                    routes::sessions::BatchDeleteRequest,
+                    routes::sessions::BatchDeleteResponse,
+                    // API Key 调试（服务端模拟，响应不含密钥材料）
+                    routes::apikey_debug::DebugRequest,
+                    routes::apikey_debug::DebugResponse,
+                    routes::apikey_debug::DebugCheck,
+                    routes::apikey_debug::DebugKeyView,
                     // Adapter
                     easybot_core::types::adapter::AdapterConfig,
                     easybot_core::types::adapter::AdapterStatusSummary,

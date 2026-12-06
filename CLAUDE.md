@@ -232,6 +232,7 @@ init(config) → connect() → send()/... → disconnect()
 | `/callbacks/answer` | POST | Answer inline-keyboard callback |
 | `/sessions` | GET | List active |
 | `/sessions/{key}` | GET/PUT/DELETE | Details / rename (custom_name) / delete |
+| `/sessions/batch-delete` | POST | 批量删除（≤200 条；逐条复用单条删除语义，返回 `skipped`） |
 | `/sessions/{key}/export` | GET | Export session data |
 | `/chats/{p}[/{chat_id}]` | GET | List / info |
 | `/config` | GET/PUT | Get / PUT returns 409 (change requires reviewed restart) |
@@ -244,6 +245,7 @@ init(config) → connect() → send()/... → disconnect()
 | `/api-keys/types` | GET | List API key types |
 | `/api-keys/{id}` | DELETE | Revoke API key |
 | `/api-keys/{id}/purge` | DELETE | Purge API key entirely |
+| `/api-keys/{id}/debug` | POST | 调试模拟：状态/接口权限/Target 授权/配额（无副作用、不要明文 Key） |
 | `/admin/password` | POST | 修改管理后台密码（Argon2id 落盘 + 注销所有管理会话） |
 | `/plugins` | GET | Installed plugins（含加载失败清单与原因） |
 | `/plugins/catalog` | GET | Market catalog（`?query=`，5min 缓存） |
@@ -297,6 +299,9 @@ init(config) → connect() → send()/... → disconnect()
 | 凭据落盘（Web 入口） | 管理界面收**明文** Token/AppSecret，`BotAdmin` 立即物化为 `{config_dir}/secrets/bot-<id>.token`（目录 0700 / 文件 0600），`bots.yaml` 只写 `tokenFile: secrets/bot-<id>.token`。**用户不需要理解 `${VAR}`**（引用形式仍支持，供迁移/高级用法）。`BotsFile::to_yaml()` 在 `token_file` 存在时**丢弃内存里的 token** —— `load()` 会把文件解析进 `token`，否则任何一次 CRUD 都会把全部密钥明文写回 `bots.yaml`（v0.0.49 前真出现过）。删除 bot / `clear_token` 只删**自己托管**的密钥文件。 |
 | 平台凭据形态 | Telegram/Discord：单个 `token`；飞书/QQ：`extra.app_id` + `token`（= App Secret）；微信个人号：无凭据（扫码登录，凭据存 `dataDir`）。前端 `BOT_CREDENTIAL_SPECS` 是唯一真值，弹窗字段与导入说明都由它生成。API 请求体字段为 **snake_case 为准 + camelCase 别名**（`app_id`/`appId`、`dry_run`/`dryRun`、`clear_token`/`clearToken`…），避免前端静默丢字段。 |
 | 指标路径归一化 | 用 axum 的 **`MatchedPath`**（路由模板，如 `/api/v1/bots/{id}`）作为 `path` label；启发式归一化只作未命中路由的兜底。早先只按 UUID/数字猜测，`/api/v1/bots/flow-probe` 这类 id 会各自生成一串 series（无界基数）。1xx（WebSocket 101）不计入 `http_*` / `api_key_requests_total`。 |
+| 删除 bot 的清理边界 | `BotAdmin::delete` 依次：`stop()` → `purge_bot_state()`（清 `adapters`/`pending`/`statuses`/`configs`/登录单元格/重连/游标）→ 删除托管密钥 → 删除实例数据目录（`bots/<id>`，拒绝顶层/`..`/绝对路径）→ 写文件；API 层再清 DB（会话/消息/投递/Target 授权）并 `metrics.forget_adapter()`。**只 `stop()` 不 purge 会让健康监控把已删实例复活**，`configs` 里还留着凭据。 |
+| 实例计数唯一真值 | `AdapterManager::instance_summary()`（`bots.yaml` 为真值）是 `/health`、`/ready`、Overview、Metrics 的共同数据源。**不要用 `list_statuses().len()` 当总数**：那是运行期缓存，`stop()` 之后条目仍在（语义是「配了但没起」）。删 bot 时必须同时 `metrics.forget_adapter()`，`GaugeVec` 的 label 不会自删。 |
+| 调试面板不给 Key 明文 | API Key 调试 = 服务端模拟（`POST /api-keys/{id}/debug`），权限判定复用 `server::required_permission()`；事件观察用管理会话 + WS `as_key_id`（服务端换成被调试 Key 的 subject/授权过滤）。**禁止**再引入「让用户粘贴 Key」的路径：历史 Key 明文服务端不持有，粘进浏览器就是泄漏面。 |
 | 扫码登录（微信） | 二维码**画在管理后台**，不要求用户读日志。链路：`AdapterInstance.login`（宿主在 `AdapterManager::start()` 里按 bot 创建的共享单元格）← 微信适配器的 QR 轮询写入 → `GET /api/v1/bots/{id}/login`（服务端把内容渲染成纯 `<rect>` 的 SVG，不引前端库）→ 页面 2s 轮询。**必须是连接前就存在的单元格**：扫码发生在 `connect()` 内部，此时适配器尚未进入 `adapters` map，直接查适配器拿不到。`PlatformAdapter::login_challenge()` 仍保留（插件可用），manager 优先读单元格。 |
 | 认证性能（Argon2 缓存） | 每次请求都跑 Argon2id 校验（~450ms/次）曾让**所有** API 的耗时下限变成半秒。现在：临时管理会话（随机 256bit、仅内存、短 TTL）在 SHA-256 索引命中后直接通过；持久 Key 首次 Argon2 成功后写入 `verify_cache`（TTL 300s / 4096 条），吊销/删除时 `clear_verify_cache()` 保证即时失效。**新增认证路径时不要在请求热路径上做 Argon2。** |
 | 插件热加载 | 安装/更新只落盘**不够**：用户会看到「已启用但未加载」，必须重启。`PluginManager::install*` 落位后调用 `activate_after_install()`（= `plugin enable` 的加载→验签→注册工厂→启动实例），结果写进 `InstallOutcome{platform, load_error}` 并出现在 `POST /plugins/install` 响应里。安装/卸载/启停 API 都有超时（180s/30s/60s），避免内部阻塞把请求永久挂住。 |

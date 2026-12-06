@@ -321,6 +321,14 @@ mod tests {
             Ok(false)
         }
 
+        async fn delete_messages_by_bot(&self, _bot_id: &str) -> Result<u64, StoreError> {
+            Ok(0)
+        }
+
+        async fn delete_orphan_messages(&self, _grace_before: i64) -> Result<u64, StoreError> {
+            Ok(0)
+        }
+
         async fn delete_messages_by_session(&self, _session_key: &str) -> Result<u64, StoreError> {
             Ok(0)
         }

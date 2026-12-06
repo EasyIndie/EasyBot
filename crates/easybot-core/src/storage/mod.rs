@@ -158,6 +158,11 @@ pub trait MessageStore: Send + Sync {
         Ok(0)
     }
 
+    /// 删除某个 bot 实例的全部出站投递记录（删除 bot 时调用）。
+    async fn delete_outbound_deliveries_by_bot(&self, _bot_id: &str) -> Result<u64, StoreError> {
+        Ok(0)
+    }
+
     async fn delete_expired_outbound_deliveries(&self, _before: i64) -> Result<u64, StoreError> {
         Ok(0)
     }
@@ -211,6 +216,22 @@ pub trait MessageStore: Send + Sync {
 
     /// Delete all message bodies and raw payloads belonging to one session.
     async fn delete_messages_by_session(&self, session_key: &str) -> Result<u64, StoreError>;
+
+    /// 删除某个 bot 实例的全部消息（删除 bot 时调用）。
+    ///
+    /// 默认实现返回 0：非 SQL 存储没有 bot 维度索引，由调用方逐会话删除兜底。
+    async fn delete_messages_by_bot(&self, _bot_id: &str) -> Result<u64, StoreError> {
+        Ok(0)
+    }
+
+    /// 清理「会话已不存在」的孤儿消息（一致性兜底）。
+    ///
+    /// 会话被删（手动删除 / TTL 过期 / bot 删除）后，它的消息必须一起消失；
+    /// 历史版本留下的孤儿行由这里回收。`grace_before` 之前创建的行才删 ——
+    /// 正在写入的消息可能先于 `sessions` 行出现，不能立刻删掉。
+    async fn delete_orphan_messages(&self, _grace_before: i64) -> Result<u64, StoreError> {
+        Ok(0)
+    }
 
     /// 删除 created_at 早于 before 的过期消息
     /// 返回删除的行数。默认实现返回 0（不执行清理）。

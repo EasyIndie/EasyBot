@@ -74,9 +74,43 @@ document.getElementById('msg-send-btn').addEventListener('click', async () => {
 // Ctrl+Enter to send
 document.getElementById('msg-text').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) document.getElementById('msg-send-btn').click(); });
 
-document.getElementById('msg-bot-filter')?.addEventListener('keydown', e => {
-  if (e.key === 'Enter') loadMessages();
+document.getElementById('msg-bot-filter')?.addEventListener('change', () => {
+  msgCursor = null;
+  loadedMsgIds.clear();
+  loadMessages();
 });
+
+/**
+ * 填充 Messages 页的两个筛选下拉。
+ *
+ * 平台用共用组件（内置在前、插件在后）；bot 实例直接列 `bots.yaml` 里的 id ——
+ * 「按 bot 过滤」原来是一个需要手打的文本框，多实例下没人记得住 id。
+ */
+async function refreshMessageFilters() {
+  try {
+    const [types, botsData] = await Promise.all([
+      fetchPlatformTypes(),
+      api('/api/v1/bots?limit=500&offset=0').catch(() => ({ bots: [] })),
+    ]);
+    fillPlatformSelect(document.getElementById('msg-platform-filter'), {
+      types,
+      allLabel: '所有平台',
+    });
+    const botSelect = document.getElementById('msg-bot-filter');
+    if (botSelect) {
+      const previous = botSelect.value;
+      botSelect.innerHTML = '<option value="">所有 bot 实例</option>';
+      const bots = (botsData.bots || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      for (const bot of bots) {
+        const option = document.createElement('option');
+        option.value = bot.id;
+        option.textContent = `${bot.id} · ${botPlatformLabel(bot.platform)}`;
+        botSelect.appendChild(option);
+      }
+      if (previous && bots.some(bot => bot.id === previous)) botSelect.value = previous;
+    }
+  } catch (_) { /* 筛选只是辅助 */ }
+}
 document.getElementById('msg-platform-filter').addEventListener('change', () => {
   msgPlatform = document.getElementById('msg-platform-filter').value;
   msgCursor = null;
@@ -130,6 +164,7 @@ async function loadMessages(append = false) {
     if (msgCursor) params.set('before', msgCursor);
     const data = await api('/api/v1/messages?' + params.toString(), { signal });
     refreshTargetOptions();
+    refreshMessageFilters();
     const tbody = document.getElementById('msg-list');
     if (!append) tbody.innerHTML = '';
     for (const m of data.messages) {

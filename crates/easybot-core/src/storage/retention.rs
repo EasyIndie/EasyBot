@@ -116,6 +116,29 @@ impl RetentionWorker {
                     }
                 }
 
+                // 一致性兜底：删掉「会话已不存在」的消息。
+                //
+                // 会话可能通过手动删除、TTL 过期、bot 删除三种途径消失；历史版本
+                // 有过只删会话不删消息的路径，这里把残留回收掉（保留 1 小时宽限，
+                // 避免删掉「消息已落库但会话行还没写」的正常竞态窗口）。
+                let grace_before = now - 3_600_000;
+                match message_store.delete_orphan_messages(grace_before).await {
+                    Ok(count) => {
+                        if count > 0 {
+                            tracing::info!(
+                                "TTL cleanup: deleted {} messages whose session no longer exists",
+                                count
+                            );
+                        }
+                    }
+                    Err(StoreError::Database(e)) => {
+                        tracing::warn!("TTL cleanup (orphan messages) failed: {}", e);
+                    }
+                    Err(e) => {
+                        tracing::warn!("TTL cleanup (orphan messages) error: {}", e);
+                    }
+                }
+
                 // 等待下一个清理周期
                 tokio::time::sleep(std::time::Duration::from_secs(config.cleanup_interval_secs))
                     .await;

@@ -149,7 +149,7 @@ def main():
     raw_paths = set(re.findall(r'\.route\(\s*"([^"]+)"', server_rs))
     # 纯页面/开发端点不进 OpenAPI 是正常的
     page_only = {
-        "/", "/docs", "/swagger", "/metrics", "/openapi.json",
+        "/", "/docs", "/swagger", "/swagger/", "/metrics", "/openapi.json",
         "/admin", "/admin/_dev/revision",
     }
 

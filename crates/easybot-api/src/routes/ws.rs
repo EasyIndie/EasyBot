@@ -131,9 +131,17 @@ async fn handle_ws(socket: WebSocket, state: AppState, _permit: OwnedSemaphorePe
                             }
 
                             // 通过 ApiKeyManager 进行真实认证
-                            let token = serde_json::from_str::<serde_json::Value>(&text)
-                                .ok()
-                                .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(|s| s.to_string()));
+                            let frame = serde_json::from_str::<serde_json::Value>(&text).ok();
+                            let token = frame
+                                .as_ref()
+                                .and_then(|v| v.get("token").and_then(|t| t.as_str()))
+                                .map(|s| s.to_string());
+                            // 调试模式：以某个被调试 Key 的视角观察事件（见文件头注释）
+                            let debug_as_key = frame
+                                .as_ref()
+                                .and_then(|v| v.get("as_key_id").and_then(|t| t.as_str()))
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty());
 
                             match token {
                                 Some(ref key) => {
@@ -162,10 +170,57 @@ async fn handle_ws(socket: WebSocket, state: AppState, _permit: OwnedSemaphorePe
                                             }
                                             subject_id = Some(auth_info.subject_id.clone());
                                             global_target_access = easybot_core::auth::permissions::has_global_target_access(&auth_info);
+                                            // 调试模式：换成被调试 Key 的身份与授权再过滤事件
+                                            let mut debug_notice = String::new();
+                                            if let Some(debug_key_id) = debug_as_key.as_deref() {
+                                                if easybot_core::auth::permissions::require_permission(
+                                                    &auth_info,
+                                                    easybot_core::auth::permissions::Permission::ApiKeysManage,
+                                                )
+                                                .is_err()
+                                                {
+                                                    let _ = sender.send(Message::Text(
+                                                        r#"{"type":"auth_failed","message":"Debug mode requires apikey management permission"}"#.into()
+                                                    )).await;
+                                                    break;
+                                                }
+                                                match state.auth_manager.find_key_info(debug_key_id).await {
+                                                    Ok(Some(debug_key)) => {
+                                                        subject_id = Some(debug_key.subject_id.clone());
+                                                        global_target_access = debug_key
+                                                            .permissions
+                                                            .iter()
+                                                            .any(|item| item == "*");
+                                                        debug_notice = format!(
+                                                            r#","debug_as_key":{{"id":{},"name":{},"revoked":{}}}"#,
+                                                            serde_json::to_string(&debug_key.id).unwrap_or_else(|_| "null".into()),
+                                                            serde_json::to_string(&debug_key.name).unwrap_or_else(|_| "null".into()),
+                                                            debug_key.revoked,
+                                                        );
+                                                        info!(
+                                                            key = %debug_key.id,
+                                                            "WebSocket debug session: filtering events as the selected key"
+                                                        );
+                                                    }
+                                                    Ok(None) => {
+                                                        let _ = sender.send(Message::Text(
+                                                            r#"{"type":"auth_failed","message":"Unknown debug key"}"#.into()
+                                                        )).await;
+                                                        break;
+                                                    }
+                                                    Err(error) => {
+                                                        tracing::error!(%error, "failed to load debug key");
+                                                        let _ = sender.send(Message::Text(
+                                                            r#"{"type":"service_unavailable","message":"Debug key lookup failed"}"#.into()
+                                                        )).await;
+                                                        break;
+                                                    }
+                                                }
+                                            }
                                             event_rx = state.ws_event_tx.subscribe();
                                             authenticated = true;
                                             let _ = sender.send(Message::Text(
-                                                r#"{"type":"auth_ok"}"#.into()
+                                                format!(r#"{{"type":"auth_ok"{debug_notice}}}"#).into()
                                             )).await;
                                         }
                                         Err(_) => {

@@ -133,6 +133,22 @@ impl ApiKeyManager {
             .map_err(|error| error.to_string())
     }
 
+    /// 删除指向某个 bot 实例的全部 Target 授权（删除 bot 时调用）。
+    ///
+    /// 留着这些行有两个问题：授权表里会指向一个不存在的实例（排障时误导），
+    /// 且同名 bot 之后被重建时会**继承**旧权限。
+    pub async fn delete_target_grants_for_bot(&self, bot_id: &str) -> Result<u64, String> {
+        let Some(pool) = self.pool.as_ref() else {
+            return Ok(0);
+        };
+        sqlx::query("DELETE FROM target_grants WHERE bot_id = ?1")
+            .bind(bot_id.trim().to_ascii_lowercase())
+            .execute(pool)
+            .await
+            .map(|result| result.rows_affected())
+            .map_err(|error| error.to_string())
+    }
+
     /// 目标授权判定：`bot_id` 精确匹配（D3 禁止 wildcard bot），`chat_id` 支持 `'*'`。
     pub async fn target_authorized(
         &self,
