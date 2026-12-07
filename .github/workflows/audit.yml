@@ -44,3 +44,23 @@ jobs:
 
       - name: Enforce advisories, licenses, sources and duplicate policy
         run: cargo deny check advisories bans licenses sources
+
+  # 前端（templates）的依赖是 devDependencies（vitest / jsdom / eslint），
+  # 不进运行时产物，所以告警等级门槛放到 high：低危噪音不阻塞合并，
+  # 但「命令注入 / 原型污染」这类高危必须当场发现（cross-spawn / minimatch 就是这样漏进来的）。
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install locked frontend dependencies
+        working-directory: crates/easybot-api/templates
+        run: npm ci --ignore-scripts --no-fund --no-audit
+
+      - name: npm audit (fail on high / critical)
+        working-directory: crates/easybot-api/templates
+        run: npm audit --audit-level=high

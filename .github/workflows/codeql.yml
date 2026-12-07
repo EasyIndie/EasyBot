@@ -1,0 +1,60 @@
+name: CodeQL
+
+# 静态代码分析（GitHub 代码扫描）。之前仓库的 Security → Code scanning 是
+# "no analysis found"：只有依赖告警（Dependabot），没有对**自己写的代码**的分析。
+#
+# 只分析 javascript-typescript（模板 JS 是渲染服务端数据的地方，XSS 风险最高），
+# 用 `build-mode: none`（无需构建，几分钟内出结果）。Rust 暂不纳入：CodeQL 的
+# Rust 需要完整构建工作区，与 CI 的 14 项必需检查重复且更慢。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/easybot-api/templates/js/**'
+      - 'crates/easybot-api/templates/tests/**'
+      - 'crates/easybot-api/templates/*.html'
+      - '.github/workflows/codeql.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/easybot-api/templates/js/**'
+      - 'crates/easybot-api/templates/tests/**'
+      - 'crates/easybot-api/templates/*.html'
+      - '.github/workflows/codeql.yml'
+  schedule:
+    # 每周一次全量（周一 03:00 UTC，错开 Security Audit 的 02:00）
+    - cron: "0 3 * * 1"
+  merge_group:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: analyze (javascript-typescript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # 上传 SARIF 结果需要 security-events: write
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          queries: security-and-quality
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          category: "/language:javascript-typescript"

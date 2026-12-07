@@ -37,6 +37,19 @@
 
 ### Changed
 
+- **补齐代码侧安全门禁**：此前 Security 页只有 Dependabot 告警，**代码扫描是
+  "no analysis found"**（自己的代码没有静态分析），前端依赖也只有依赖机器人盯着。
+  - 新增 `.github/workflows/codeql.yml`：CodeQL 分析 `javascript-typescript`
+    （`build-mode: none`，覆盖 `templates/js/**` 这个渲染服务端数据的 XSS 面），
+    用 `security-and-quality` 查询集；Rust 不进 CodeQL —— 需要完整构建工作区，
+    与既有的 clippy/test/跨平台矩阵重复且更慢。
+  - `audit.yml` 新增 `npm-audit` 作业：`npm audit --audit-level=high`。
+    templates 的依赖全是 devDependencies（vitest/jsdom/eslint），不进运行时产物，
+    所以门槛定在 high：低危噪音不阻塞合并，命令注入/原型污染必须当场拦下。
+  - `docs/other/iteration-and-ci.md` 新增 §3.6（三层安全门禁）、
+    §3.7（合并队列卡在 `AWAITING_CHECKS` 的排障：出队→重新入队）、
+    §3.8（依赖类 PR 的本地验证脚本，`--admin` 合并前的兜底）。
+
 - **导航统一同标签页（保证管理后台只保持一条 WebSocket）**：管理后台 header 的「文档」与
   文档页的「管理后台」都不再 `target="_blank"` —— 之前会新开标签页，导致两个标签页
   同时挂着管理后台、各建一条 WS 连接（事件重复、连接数虚高）。

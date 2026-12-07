@@ -92,6 +92,55 @@ gh pr create --fill && gh pr merge --squash --auto   # PR 上跑一次 CI，绿�
 - 已知某个 bot 凭据待换时用 `verify --allow-partial`（会打印被排除的实例与原因）；
 - CI 永远不依赖真实凭据（当前已是如此：CI 只跑 mock / 内存夹具）。
 
+
+### 3.6 安全门禁的三个层次（2026-12 补齐）
+
+| 层次 | 门禁 | 阻塞对象 | 说明 |
+|---|---|---|---|
+| 依赖（Rust） | `cargo audit` + `cargo deny`（`audit.yml` 的 `audit` 作业，**必需检查**） | 合并 | 已在规则集的 15 项必需检查里 |
+| 依赖（前端） | `npm audit --audit-level=high`（`audit.yml` 的 `npm-audit` 作业） | 合并 | templates 依赖全是 devDependencies（vitest/jsdom/eslint），不进产物，所以门槛定在 high：低危噪音不阻塞，命令注入/原型污染必须当场拦下（cross-spawn / minimatch 就是这样漏进来的） |
+| 代码 | CodeQL `javascript-typescript`（`codeql.yml`，`build-mode: none`） | 只出告警 | 覆盖 `templates/js/**`（渲染服务端数据的 XSS 面）；Rust 不进 CodeQL —— 需要完整构建工作区，与 CI 的 clippy/test/跨平台矩阵重复且更慢 |
+
+补这两项之前仓库的 Security 页只有 Dependabot 告警、**代码扫描是 "no analysis found"**，
+等于「自己的代码没人静态分析，只有第三方依赖被盯着」。
+
+### 3.7 排障：合并队列卡在 `AWAITING_CHECKS`
+
+症状：PR 在队列里（GraphQL `mergeQueue.entries` 可见），状态长期 `AWAITING_CHECKS`，
+而 `gh run list --event merge_group` **没有新的运行**；`gh pr checks` 又显示全绿。
+
+2026-12 实测过两次（#232/#239 在队列里挂了 6 小时）。处理办法：
+
+```bash
+# 1) 看队列与条目
+gh api graphql -f query='{ repository(owner:"EasyIndie",name:"EasyBot"){ mergeQueue(branch:"main"){ entries(first:10){ nodes { position state pullRequest { number } } } } } }'
+
+# 2) 出队 → 重新入队（顺序很关键，先出队再入队）
+id=$(gh api graphql -f query='{ repository(owner:"EasyIndie",name:"EasyBot"){ pullRequest(number:232){ id } } }' --jq .data.repository.pullRequest.id)
+gh api graphql -f query="mutation { dequeuePullRequest(input: {id: \"$id\"}) { clientMutationId } }"
+gh pr merge 232 --squash     # 重新入队
+```
+
+重新入队后 `merge_group` 运行会在 1~3 分钟内出现并合并。若某个 PR 因为
+「基于旧 main 的必需检查失败」而永远等不到绿（典型：Windows 专属编译错误已在新 main 修掉），
+可以本地验证后 `gh pr merge <n> --squash --admin` 越过队列，但要**先本地跑一遍**
+（依赖类 PR 的验证方式见 §3.8）。
+
+### 3.8 依赖类 PR 的本地验证（队列卡住时的兜底）
+
+```bash
+gh pr diff <n> > target/tmp/pr<n>.diff                       # 取 diff
+git apply target/tmp/pr<n>.diff                              # Cargo: 直接应用
+cargo check --workspace --all-targets --features "easybot-bin/default,easybot-core/plugin-system"
+cargo test --workspace --features "default,plugin-system"
+bash scripts/check-dependency-duplicates.sh                  # 多版本依赖预算（当前 20）
+git checkout -- Cargo.toml Cargo.lock
+
+# 前端锁文件类
+git apply target/tmp/pr<n>.diff && (cd crates/easybot-api/templates && npm ci && npx vitest run && npx eslint js tests)
+git checkout -- crates/easybot-api/templates/package-lock.json
+```
+
 ## 4. 一句话总结
 
 慢的不是 CI，是**把 CI 当编译器和把 push 当保存键**。
