@@ -5,9 +5,11 @@
 [advisories]
 unmaintained = "workspace"
 ignore = [
-    # rustls-pemfile is unmaintained (RUSTSEC-2025-0134)
-    # Pinned by transitive deps (rustls, aws-lc-rs); awaiting upstream migration
-    "RUSTSEC-2025-0134",
+    # 说明：这里只能放**会被命中**的 advisory。`unmaintained = "workspace"` 只对
+    # 工作区 crate 报 unmaintained 类告警，传递依赖（如曾经的 rustls-pemfile /
+    # RUSTSEC-2025-0134）永远命中不了，留着会让 cargo-deny 报
+    # `warning[advisory-not-detected]` 并直接判 `check advisories` 失败
+    # （v0.0.51 发布时就是这样卡住的）。
     # libsqlite3-sys bundles SQLite < 3.54.0 (RUSTSEC-2026-0459 / CVE-2026-119375):
     # a crafted DB + sibling `-wal` file can make queries return uninitialized page-cache
     # memory. sqlx 0.9.0 pins `libsqlite3-sys >=0.30.1, <0.38.0`, so the patched 0.39 is
