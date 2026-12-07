@@ -32,6 +32,29 @@ function resetLoginForm() {
 }
 
 /**
+ * 日志脱敏：把来自服务端/URL 的值压成**单行**并截断。
+ *
+ * 目的有两个：
+ * 1. devtools / 远端控制台里不会被值里夹带的换行、控制字符伪造出「另一行日志」
+ *    （CodeQL `js/log-injection` 报的正是这类拼进 console 的污染值）；
+ * 2. 事件负载可能很大，截断避免把整包 JSON 刷进控制台。
+ */
+function logSafe(value, max = 200) {
+  let text;
+  if (typeof value === 'string') {
+    text = value;
+  } else {
+    try {
+      text = JSON.stringify(value);
+    } catch (_) {
+      text = String(value);
+    }
+  }
+  // 控制字符（含 \r \n \t \u0000-\u001f）与 DEL 一律替换成空格
+  return String(text).replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, max);
+}
+
+/**
  * 显式释放密码框焦点（macOS Chrome 的 Secure Event Input 问题）。
  *
  * 背景：macOS 上只要持有 Secure Event Input，**所有第三方输入法会系统级失效**。

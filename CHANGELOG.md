@@ -50,6 +50,10 @@
     —— 前者在测试里解析我们自己生成的 layout，后者源于「按文件拼接的全局作用域脚本」。
     新增 `.github/codeql/codeql-config.yml`：`paths-ignore` 测试目录 + 排除
     `js/unused-local-variable`，并用**替代门禁**补上这块能力。
+  - `js/log-injection`（medium ×5）：WS 日志此前把 URL / `msg.type` / `msg.event` /
+    `msg.data` / `ev.reason` 直接拼进 `console`。新增 `logSafe()`（压成单行、控制字符换空格、
+    截断 200 字符），WS 的 4 处日志统一改走它 —— 既满足规则，也让 devtools 里不会
+    被值里夹带的换行伪造出「另一行日志」。
   - 新增 `scripts/check-dead-frontend.sh`：把 `js/*.js` 当作**同一个全局作用域**统计
     顶层函数/顶层 `var` 的引用次数（符合 build.rs 内联与 dev_assets 逐文件 eval 的真实
     加载方式）。首跑抓出 3 个真死代码并删除：`debugPanelRow`（日志面板改用

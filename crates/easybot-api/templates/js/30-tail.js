@@ -96,7 +96,7 @@ function connectWebSocket() {
   try {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = proto + '//' + location.host + '/api/v1/ws';
-    console.log('[WS] Connecting to', url);
+    console.log('[WS] Connecting to', logSafe(url));
     ws = new WebSocket(url);
     ws.onopen = () => {
       console.log('[WS] Connected, sending auth');
@@ -125,10 +125,10 @@ function connectWebSocket() {
           return;
         }
         if (msg.type !== 'event') {
-          console.log('[WS] Non-event msg:', msg.type);
+          console.log('[WS] Non-event msg:', logSafe(msg.type));
           return;
         }
-        console.log('[WS] Event received:', msg.event, msg.data);
+        console.log('[WS] Event received:', logSafe(msg.event), logSafe(msg.data));
         handleGatewayEvent(msg);
       } catch (err) {
         console.error('[WS] Parse/handle error:', err, e.data);
@@ -139,7 +139,7 @@ function connectWebSocket() {
       wsStatus('var(--danger)', 'error');
     };
     ws.onclose = (ev) => {
-      console.log('[WS] Closed code=' + ev.code + ' reason=' + ev.reason);
+      console.log('[WS] Closed code=' + ev.code + ' reason=' + logSafe(ev.reason));
       wsStatus('var(--text-muted)', 'disconnected');
       if (apiKey) {
         const delay = wsReconnectDelay * 1000;
