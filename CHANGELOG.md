@@ -2,38 +2,11 @@
 
 （暂无）
 
-## [0.0.50] - 2026-12-07
+## [0.0.51] - 2026-12-07
 
-> 主题：**安全收敛与管理后台体验**。放开/收紧的都对公众可见地写清楚：
-> `/openapi.json` 默认 401、`/swagger` 改为说明页、探针默认不含版本号（#240）；
-> CSP 去掉 `'unsafe-inline'` 改为 nonce（#242）；后台首页即登录门面，文档与后台
-> 同在标签页内跳转（只有一条 WebSocket）。
-
-### Security
-
-- **收紧公网暴露面（#240）**：`/openapi.json` 与 `/swagger` 默认关闭，
-  `/api/v1/live`、`/health` 默认不再返回版本号/uptime。
-  - `/openapi.json` 匿名访问现在是 **401**（仍可用 Bearer api-key 获取，自动化工具/契约测试
-    不受影响）。本地开发/内网用 `api.openapi_public: true`（`EASYBOT_OPENAPI_PUBLIC=true`）打开。
-  - `/swagger` 不再是 Swagger UI（它的 HTML 用无 nonce 的 inline script，在收紧后的 CSP 下必然
-    白屏），改为**说明页**指向管理后台的「API 文档」标签页；`utoipa-swagger-ui` 依赖随之移除。
-  - `version` / `schema_version` / `uptime` 由 `api.probe_details`（默认 `false`）控制，
-    内网监控需要时打开（`EASYBOT_PROBE_DETAILS=true`）。
-  - 理由：公开规格等于把完整攻击面（52 条管理路径及参数结构）免费交给扫描器；
-    精确版本号配合公开 CHANGELOG 可直接定位已知问题。
-- **CSP 去掉 `'unsafe-inline'` 与遗留第三方域（#242）**：
-  - `script-src` 改为 **nonce** 模式（`'nonce-<每次响应随机>' 'strict-dynamic'`），
-    不再包含 `'unsafe-inline'`，也不再白名单 `static.cloudflareinsights.com`
-    （页面从未使用该域）—— 注入的 `<script>` 与 `on*=` 属性不会再被执行；
-  - 其余指令同步收紧：`object-src 'none'`、`base-uri 'self'`、`form-action 'self'`、
-    `font-src 'self' data:`；
-  - 前端随之改造：`admin_layout` 的 `onclick="closeModal()"` 改为 id + 绑定；
-    API Key 弹窗里 14 处 `onclick`/`oninput`/`onchange` 改为 `data-action` +
-    文档级事件委托（动态插入的节点无需重新绑定）；
-  - 三方门禁：`scripts/check-csp-policy.sh`（策略本身）、`scripts/test-admin-xss.sh`
-    （布局脚本必须带 nonce、源码不得残留 inline 事件属性）、`templates/tests/csp.test.js`
-    （每个 `data-action` 都有处理器）；运行期断言在 `tests/api_integration.rs`
-    （响应头 nonce 与页面 nonce 一致，且页面不残留占位符）。
+> 主题：**一致的 Target / 干净的日志 / 可信的复制按钮**。
+> 这一版大多是「同一份逻辑在多处各写一遍」导致的 bug：Target 拼接、
+> 剪贴板、日志脱敏各自收敛成唯一实现，并加门禁防回归。
 
 ### Changed
 
@@ -142,6 +115,41 @@
   - `docs/other/iteration-and-ci.md` 新增 §3.6（三层安全门禁）、
     §3.7（合并队列卡在 `AWAITING_CHECKS` 的排障：出队→重新入队）、
     §3.8（依赖类 PR 的本地验证脚本，`--admin` 合并前的兜底）。
+
+## [0.0.50] - 2026-12-07
+
+> 主题：**安全收敛与管理后台体验**。放开/收紧的都对公众可见地写清楚：
+> `/openapi.json` 默认 401、`/swagger` 改为说明页、探针默认不含版本号（#240）；
+> CSP 去掉 `'unsafe-inline'` 改为 nonce（#242）；后台首页即登录门面，文档与后台
+> 同在标签页内跳转（只有一条 WebSocket）。
+
+### Security
+
+- **收紧公网暴露面（#240）**：`/openapi.json` 与 `/swagger` 默认关闭，
+  `/api/v1/live`、`/health` 默认不再返回版本号/uptime。
+  - `/openapi.json` 匿名访问现在是 **401**（仍可用 Bearer api-key 获取，自动化工具/契约测试
+    不受影响）。本地开发/内网用 `api.openapi_public: true`（`EASYBOT_OPENAPI_PUBLIC=true`）打开。
+  - `/swagger` 不再是 Swagger UI（它的 HTML 用无 nonce 的 inline script，在收紧后的 CSP 下必然
+    白屏），改为**说明页**指向管理后台的「API 文档」标签页；`utoipa-swagger-ui` 依赖随之移除。
+  - `version` / `schema_version` / `uptime` 由 `api.probe_details`（默认 `false`）控制，
+    内网监控需要时打开（`EASYBOT_PROBE_DETAILS=true`）。
+  - 理由：公开规格等于把完整攻击面（52 条管理路径及参数结构）免费交给扫描器；
+    精确版本号配合公开 CHANGELOG 可直接定位已知问题。
+- **CSP 去掉 `'unsafe-inline'` 与遗留第三方域（#242）**：
+  - `script-src` 改为 **nonce** 模式（`'nonce-<每次响应随机>' 'strict-dynamic'`），
+    不再包含 `'unsafe-inline'`，也不再白名单 `static.cloudflareinsights.com`
+    （页面从未使用该域）—— 注入的 `<script>` 与 `on*=` 属性不会再被执行；
+  - 其余指令同步收紧：`object-src 'none'`、`base-uri 'self'`、`form-action 'self'`、
+    `font-src 'self' data:`；
+  - 前端随之改造：`admin_layout` 的 `onclick="closeModal()"` 改为 id + 绑定；
+    API Key 弹窗里 14 处 `onclick`/`oninput`/`onchange` 改为 `data-action` +
+    文档级事件委托（动态插入的节点无需重新绑定）；
+  - 三方门禁：`scripts/check-csp-policy.sh`（策略本身）、`scripts/test-admin-xss.sh`
+    （布局脚本必须带 nonce、源码不得残留 inline 事件属性）、`templates/tests/csp.test.js`
+    （每个 `data-action` 都有处理器）；运行期断言在 `tests/api_integration.rs`
+    （响应头 nonce 与页面 nonce 一致，且页面不残留占位符）。
+
+### Changed
 
 - **导航统一同标签页（保证管理后台只保持一条 WebSocket）**：管理后台 header 的「文档」与
   文档页的「管理后台」都不再 `target="_blank"` —— 之前会新开标签页，导致两个标签页
