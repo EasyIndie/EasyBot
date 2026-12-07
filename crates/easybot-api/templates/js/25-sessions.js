@@ -328,35 +328,6 @@ function renderSessionsTable(sessions) {
   syncSessionsSelection();
 }
 
-// 增量更新 sessions 表格：只增删变化行，保持现有行不动（避免闪烁）
-function updateSessionsTable(sessions) {
-  const content = document.getElementById('sessions-content');
-  const tbody = content.querySelector('tbody');
-  if (!tbody) { renderSessionsTable(sessions); return; }
-
-  const newKeys = new Set(sessions.map(s => s.key));
-  const existingRows = tbody.querySelectorAll('tr[data-session-key]');
-  const existingKeys = new Set();
-
-  // 移除不再存在的行
-  existingRows.forEach(row => {
-    const key = row.getAttribute('data-session-key');
-    if (!newKeys.has(key)) {
-      row.remove();
-    } else {
-      existingKeys.add(key);
-    }
-  });
-
-  // 添加新行
-  sessions.forEach(s => {
-    if (!existingKeys.has(s.key)) {
-      tbody.appendChild(renderSessionRow(s));
-    }
-  });
-  syncSessionsSelection();
-}
-
 async function loadSessions(isRefresh) {
   const loading = document.getElementById('sessions-loading');
   const content = document.getElementById('sessions-content');

@@ -37,6 +37,21 @@
 
 ### Changed
 
+- **CodeQL 首次运行的 30 条告警已逐条处理**（不是一键忽略）：
+  - `js/user-controlled-bypass`（high ×2，`30-tail.js`）：WS 的 `auth_ok`/`auth_failed`
+    帧此前直接驱动 `showLogin()` —— 等于让一条消息内容充当安全判断。现在 WS 帧**只更新
+    连接状态指示**；是否已登录一律由服务端对 Bearer 的 HTTP 校验决定
+    （`auth_failed` 时用**静态路径**请求 `/api/v1/bots?limit=1`，401 由 `api()` 统一回登录框）。
+  - `js/bad-tag-filter`（high ×2）与 `js/unused-local-variable`（51 条）：都是结构性误报
+    —— 前者在测试里解析我们自己生成的 layout，后者源于「按文件拼接的全局作用域脚本」。
+    新增 `.github/codeql/codeql-config.yml`：`paths-ignore` 测试目录 + 排除
+    `js/unused-local-variable`，并用**替代门禁**补上这块能力。
+  - 新增 `scripts/check-dead-frontend.sh`：把 `js/*.js` 当作**同一个全局作用域**统计
+    顶层函数/顶层 `var` 的引用次数（符合 build.rs 内联与 dev_assets 逐文件 eval 的真实
+    加载方式）。首跑抓出 3 个真死代码并删除：`debugPanelRow`（日志面板改用
+    `tr.debug-row` 查询）、`uiField`（被行内模板取代）、`updateSessionsTable`
+    （会话表改为整体重渲染）。已接入 `frontend.yml` 与 `release-preflight.sh`。
+
 - **补齐代码侧安全门禁**：此前 Security 页只有 Dependabot 告警，**代码扫描是
   "no analysis found"**（自己的代码没有静态分析），前端依赖也只有依赖机器人盯着。
   - 新增 `.github/workflows/codeql.yml`：CodeQL 分析 `javascript-typescript`

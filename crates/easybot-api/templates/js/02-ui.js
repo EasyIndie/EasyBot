@@ -31,35 +31,6 @@ function uiButton(options) {
 }
 
 /**
- * 一个表单字段（标签 + 输入 + 说明）。
- * @param {{id: string, label: string, type?: string, value?: string, placeholder?: string,
- *          hint?: string, disabled?: boolean, autocomplete?: string, mono?: boolean,
- *          onInput?: string, tag?: string}} options
- */
-function uiField(options) {
-  const {
-    id, label, type = 'text', value = '', placeholder = '', hint = '',
-    disabled = false, autocomplete = 'off', mono = false, tag = '',
-  } = options;
-  const inputAttrs = [
-    `id="${escapeHtml(id)}"`,
-    `type="${escapeHtml(type)}"`,
-    `value="${escapeHtml(value)}"`,
-    placeholder ? `placeholder="${escapeHtml(placeholder)}"` : '',
-    `autocomplete="${escapeHtml(autocomplete)}"`,
-    disabled ? 'disabled' : '',
-    mono ? 'spellcheck="false"' : '',
-  ].filter(Boolean).join(' ');
-  const tagHtml = tag ? ` <span class="label-tag">${escapeHtml(tag)}</span>` : '';
-  const hintHtml = hint ? `<div class="field-hint">${hint}</div>` : '';
-  return `<div class="form-group">
-      <label for="${escapeHtml(id)}">${escapeHtml(label)}${tagHtml}</label>
-      <input ${inputAttrs}>
-      ${hintHtml}
-    </div>`;
-}
-
-/**
  * 提示条（info / warning / danger / success）。
  * @param {{tone?: string, iconName?: string, html: string, className?: string}} options
  */

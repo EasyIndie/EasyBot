@@ -105,15 +105,19 @@ function connectWebSocket() {
     ws.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data);
+        // WS 帧只作**诊断**：任何「是否已登录」的判断都必须由服务端对 Bearer 的
+        // HTTP 校验结果决定（`api()` 收到 401 统一回登录框）。用 WS 消息内容
+        // 直接驱动 showLogin() 等于让一条消息充当安全判断（CodeQL
+        // js/user-controlled-bypass），所以这里只更新连接状态指示。
         if (msg.type === 'auth_ok') {
-          console.log('[WS] Authenticated successfully');
-          wsReconnectDelay = 1; // 连接成功时重置指数退避
+          wsReconnectDelay = 1; // 连接健康，重置指数退避
           wsStatus('var(--success)', 'connected');
           return;
         }
         if (msg.type === 'auth_failed') {
-          console.log('[WS] Auth failed — key invalid');
-          showLogin();
+          wsStatus('var(--danger)', 'unauthenticated');
+          // 路径是静态常量：让服务端用同一把 key 判一次，401 时由 api() 回登录框
+          api('/api/v1/bots?limit=1').catch(() => {});
           return;
         }
         if (msg.type === 'ping') {

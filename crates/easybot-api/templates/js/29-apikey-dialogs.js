@@ -307,10 +307,6 @@ const DEBUG_SIM_PATHS = [
 /** 当前调试的 Key id（面板同一时刻只开一个，避免多处日志串台）。 */
 let activeDebugKeyId = '';
 
-function debugPanelRow() {
-  return document.querySelector(`tr.debug-row[data-debug-key="${CSS.escape(activeDebugKeyId)}"]`);
-}
-
 function closeDebugPanel() {
   debugDisconnect();
   const row = document.querySelector('tr.debug-row');

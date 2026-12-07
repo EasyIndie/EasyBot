@@ -41,3 +41,10 @@ jobs:
       - name: CSP / no-inline-script gate
         working-directory: .
         run: bash scripts/test-admin-xss.sh
+
+      # 前端是按文件拼接的全局作用域脚本：跨文件调用的顶层符号在单文件里看是「未使用」，
+      # 因此死代码判定必须按整个脚本包来做（CodeQL 的 js/unused-local-variable 在这里
+      # 全误报，已在 .github/codeql/codeql-config.yml 排除）。
+      - name: Dead frontend code gate
+        working-directory: .
+        run: bash scripts/check-dead-frontend.sh

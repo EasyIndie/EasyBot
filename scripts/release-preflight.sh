@@ -49,6 +49,7 @@ bash -n scripts/test-admin-xss.sh scripts/check-csp-policy.sh
 bash -n scripts/test-container-contract.sh
 bash -n scripts/verify-container-image.sh scripts/test-container-image-verification.sh
 bash -n scripts/test-actions-pinning.sh
+bash -n scripts/check-dead-frontend.sh
 bash -n scripts/production-up.sh scripts/test-production-up.sh
 bash -n scripts/production-backup.sh
 bash -n scripts/test-production-backup.sh
@@ -69,6 +70,7 @@ bash scripts/check-csp-policy.sh >/dev/null
 bash scripts/test-container-contract.sh >/dev/null
 bash scripts/test-container-image-verification.sh >/dev/null
 bash scripts/test-actions-pinning.sh >/dev/null
+bash scripts/check-dead-frontend.sh >/dev/null
 bash scripts/test-production-up.sh >/dev/null
 bash scripts/test-production-backup.sh >/dev/null
 bash scripts/test-production-restore.sh >/dev/null
