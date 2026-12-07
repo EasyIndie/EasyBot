@@ -131,7 +131,7 @@ function connectWebSocket() {
         console.log('[WS] Event received:', logSafe(msg.event), logSafe(msg.data));
         handleGatewayEvent(msg);
       } catch (err) {
-        console.error('[WS] Parse/handle error:', err, e.data);
+        console.error('[WS] Parse/handle error:', logSafe(err && err.message || err), logSafe(e.data));
       }
     };
     ws.onerror = (err) => {
@@ -164,7 +164,7 @@ function disconnectWebSocket() {
 
 function handleGatewayEvent(msg) {
   const t = msg.event || '';
-  console.log('[EVENT]', t, {currentTab});
+  console.log('[EVENT]', logSafe(t), { currentTab });
   // Adapter 事件 → 刷新 Overview + 重新拉取列表。
   // 事件 payload 本身只携带 platform/health，不携带永久/瞬时分类与重试进度；
   // 重新拉取列表可让卡片正确区分"自动重连中"与"已永久停用"并显示重试信息。
