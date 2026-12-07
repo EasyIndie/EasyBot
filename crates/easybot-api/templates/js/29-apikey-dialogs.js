@@ -445,25 +445,42 @@ async function openDebugPanel(key) {
   await debugLoadTargets();
 }
 
-/** Target 下拉：仅供「模拟请求」附带 target（校验 Target 授权）。 */
+/**
+ * Target 下拉：仅供「模拟请求」附带 target（校验 Target 授权）。
+ *
+ * 目录 = **活跃会话 ∪ 该 Key 的授权**，与授权弹窗共用 `targetCatalog()`：
+ * - 只列会话的话，「已授权但机器人还没收到过消息」的 Target 选不到，
+ *   而这恰恰是最需要验证的场景；
+ * - 自己拼 `${botId}:${chatId}` 曾经用错 bot id 解析（把 platform 当 bot id），
+ *   生成 `discord:<chatId>` 这种会被服务端拒绝的旧格式 Target。
+ */
 async function debugLoadTargets() {
   const select = document.getElementById('debug-target-select');
   if (!select) return;
+  const keyId = activeDebugKeyId;
+  const current = select.value;
   try {
-    const data = await api('/api/v1/sessions');
-    const sessions = Array.isArray(data.sessions) ? data.sessions : [];
-    select.innerHTML = '<option value="">（可选）不校验 Target</option>';
-    const seen = new Set();
-    for (const session of sessions) {
-      const botId = messageBotId(session);
-      const target = `${botId}:${session.chat_id}`;
-      if (!botId || !session.chat_id || seen.has(target)) continue;
-      seen.add(target);
-      const option = document.createElement('option');
-      option.value = target;
-      const name = session.custom_name || session.source?.chat_name || '';
-      option.textContent = name ? `${target} · ${name}` : target;
-      select.appendChild(option);
+    const [sessionData, keyList] = await Promise.all([
+      api('/api/v1/sessions'),
+      api('/api/v1/api-keys'),
+    ]);
+    const sessions = Array.isArray(sessionData.sessions) ? sessionData.sessions : [];
+    const rows = Array.isArray(keyList) ? keyList : [];
+    const key = rows.find(item => String(item.id) === String(keyId));
+    const subjectId = key?.subject_id;
+    const grants = subjectId
+      ? await api(`/api/v1/subjects/${encodeURIComponent(subjectId)}/target-grants`).catch(() => [])
+      : [];
+    const catalog = targetCatalog(sessions, Array.isArray(grants) ? grants : []);
+    select.innerHTML = targetOptionsHtml(catalog, {
+      includeEmpty: true,
+      emptyLabel: '（可选）不校验 Target',
+      selected: current,
+    });
+    if (!catalog.length) {
+      select.title = '当前没有活跃会话，也没有已授权的 Target';
+    } else {
+      select.title = `可选 Target ${catalog.length} 个（活跃会话 + 已授权）`;
     }
   } catch (_) { /* Target 只是可选项 */ }
 }

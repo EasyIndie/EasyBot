@@ -37,6 +37,46 @@
 
 ### Changed
 
+- **Target 拼接统一到 `templates/js/04-targets.js`（唯一实现）**：
+  `bot:chat` 这一串此前在**六处**各自拼出来，每处写一遍 `bot_id || platform`：
+  `10-core.js`、`25-sessions.js`、`26-messages.js`、`28-apikeys.js`、`29-apikey-dialogs.js`。
+  结果 API Key 调试面板用错了字段（`/api/v1/sessions` 的路由身份在 `source.bot_id` 与
+  `key` 首段里），把 **platform 当成 bot id**，生成 `discord:<chatId>` —— 模拟请求必然被判
+  「target 首段必须是 bot id」。
+  - 现在只有一个 `routingBotId()`（回退链 `bot_id → botId → source.bot_id → key 首段 → platform`，
+    与后端 `Session::routing_id()` 一致）、`targetIdOf()`、`targetCatalog()`、`targetOptionsHtml()`；
+    其余文件只保留转调别名，不再重写回退链。
+  - 调试面板的 Target 目录改为 **活跃会话 ∪ 该 Key 的授权** —— 「已授权但机器人还没收到过消息」
+    的 Target 也能选中（这恰恰是最需要验证的场景）。
+  - 守卫测试 `templates/tests/targets.test.js`：禁止再出现 `platform:chat` 拼接，
+    并断言目录合并/去重/标签一致。
+
+- **配置页去掉「编辑 / 保存」（保存必然 409）**：`PUT /api/v1/config` 一律拒绝
+  （配置不支持运行时热更新），但仍摆着一个编辑按钮 —— 点下去只会得到「保存会被拒绝」。
+  现在页面**只读**，动作改为「复制 / 下载当前生效配置」，文案写清「改 `gateway.yaml` /
+  `gateway.local.yaml` 后重启」，密钥与 bot 凭据指向「Bots」页。
+
+- **日志：凭据不再泄漏，永久失败只留一条可执行的 ERROR**：
+  - 适配器的 `tracing::warn!` 会把 reqwest 的错误原样打印，而 reqwest 的 Display 带完整 URL
+    —— Telegram 的 token 就在路径里（`/bot<id>:<token>/getUpdates`）。实测轮询失败一次，
+    **完整 token 就写进了 stdout / 文件日志**。
+  - 修法（三层，互相兜底）：
+    1. `easybot_core::util::redact_secrets()` 补齐 `eb_` key、URL userinfo，并放宽短 token；
+       成为**唯一实现** —— `easybot-api` 的 `log_collector` 改为转调它（此前两份正则不一致，
+       于是 core 侧抹掉、环形缓冲里却原样可见）；
+    2. `bin` 的日志 writer 加 `RedactingMakeWriter`：**最后一道出口**按行脱敏，
+       stdout / 文件 / JSON 三种形态全覆盖（逐个调用点加脱敏必然漏）；
+    3. `easybot-adapter-kit::http::transport_error()` 先 `without_url()` 再脱敏。
+  - 降噪：一次「凭据失效」原来打三条几乎相同的 ERROR（事件层 / 连接层 / 健康监测层）。
+    现在事件层与连接层是 WARN，**唯一一条 ERROR** 给出结论 + 修复动作
+    （「Bots」页「重新初始化」，或 `easybot bots set <id> --token …` + `--hot`）。
+
+- **API 文档页内提供 OpenAPI 规格（便于生成 SDK）**：页面底部新增规格面板
+  （版本 + 操作数），支持「复制」「下载 `openapi.json`」，正文懒加载（展开时才进 DOM，
+  避免每次过滤都重渲染几百 KB）；文案给出生成示例
+  （`openapi-generator-cli generate -i openapi.json -g python -o ./sdk`）。
+  header 也有「复制 Spec / 下载 openapi.json」按钮。
+
 - **Target 授权列表新增「复制 Target」按钮**：每行一个按钮，复制
   `bot_id:chat_id`（与 `/messages/send` 的 `target` 字段完全一致），
   用户不用再自己拼 bot 与 chat、也不会拼错分隔符；点击后按钮显示「已复制」1.2s。

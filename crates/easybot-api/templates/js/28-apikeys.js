@@ -66,27 +66,9 @@ const TARGET_ACTIONS = ['inbound:read', 'messages:read', 'messages:send', 'sessi
 // Raw keys are only available when created and remain memory-only for this page lifecycle.
 const sessionRawApiKeys = new Map();
 
-// 授权按**路由身份**匹配：bot_id（多实例下 platform 会重叠）。
-// 旧数据可能只有 platform（RFC-0002 之前 bot_id == platform），回退兼容。
-function grantBotId(grant) {
-  return String(grant.bot_id || grant.platform || '');
-}
-
-function targetGrantActions(grants, botId, chatId) {
-  return [...new Set((grants || [])
-    .filter(grant => (grantBotId(grant) === '*' || grantBotId(grant) === botId)
-      && (grant.chat_id === '*' || grant.chat_id === chatId))
-    .flatMap(grant => Array.isArray(grant.actions) ? grant.actions : []))];
-}
-
-// 会话的路由身份：source.bot_id 优先，其次会话 key 的首段（key = botId:chatId[:thread]）
-function sessionBotId(session) {
-  const fromSource = session?.source?.bot_id;
-  if (fromSource) return String(fromSource);
-  const key = String(session?.key || '');
-  const head = key.split(':')[0];
-  return head || String(session?.platform || '');
-}
+// 路由身份 / Target 拼接的**唯一实现**在 04-targets.js（`routingBotId` / `targetIdOf` /
+// `targetCatalog`）。这里只做兼容别名，避免老代码 import 失败。
+function grantBotId(grant) { return routingBotId(grant); }
 
 async function loadTargetCatalog(subjectId) {
   const [sessionResponse, grants] = await Promise.all([
@@ -96,30 +78,19 @@ async function loadTargetCatalog(subjectId) {
       : Promise.resolve([]),
   ]);
   const sessions = Array.isArray(sessionResponse.sessions) ? sessionResponse.sessions : [];
-  const targets = [...new Map(sessions
-    .filter(session => session.chat_id && sessionBotId(session))
-    .map(session => [`${sessionBotId(session)}:${session.chat_id}`, session]))
-    .values()]
-    .map(session => {
-      const botId = sessionBotId(session);
-      const platform = String(session.platform || '');
-      const key = `${botId}:${session.chat_id}`;
-      const sessionName = session.custom_name ? String(session.custom_name) : (session.source?.chat_name ? String(session.source.chat_name) : '');
-      const actions = targetGrantActions(grants, botId, session.chat_id);
-      return {
-        key,
-        botId,
-        platform,
-        chatId: session.chat_id,
-        sessionName,
-        // 有会话名时：`botId:chatId · 名称 · [平台]`
-        label: sessionName ? `${key} · ${sessionName}${platform && platform !== botId ? ` · ${platform}` : ''}` : key,
-        searchText: `${key} ${botId} ${platform} ${sessionName} ${actions.join(' ')}`.toLowerCase(),
-        actions,
-        granted: actions.length > 0,
-      };
-    })
-    .sort((left, right) => left.key.localeCompare(right.key));
+  const catalog = targetCatalog(sessions, grants);
+  // 授权弹窗用 `key` 作为条目主键（历史命名），顺手映射，避免上层再改一遍
+  const targets = catalog.map(entry => ({
+    key: entry.target,
+    botId: entry.botId,
+    platform: entry.platform,
+    chatId: entry.chatId,
+    sessionName: entry.name,
+    label: entry.label,
+    searchText: entry.searchText,
+    actions: entry.actions,
+    granted: entry.granted,
+  }));
   return { targets, grants };
 }
 
@@ -406,8 +377,9 @@ async function showTargetGrantsDialog(subjectId, keyName) {
 }
 
 // Target 的完整标识：`bot_id:chat_id`，与 `/messages/send` 的 target 字段完全一致
+// （实现见 04-targets.js `targetIdOf`，这里只保留函数名方便阅读）
 function grantTargetId(grant) {
-  return `${grantBotId(grant)}:${grant.chat_id}`;
+  return targetIdOf(grant);
 }
 
 function renderTargetGrantRows(grants) {

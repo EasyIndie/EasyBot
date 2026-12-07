@@ -405,3 +405,160 @@ mod tests {
         assert_eq!(kept, vec!["kept-app-log".to_string()]);
     }
 }
+
+/// 脱敏层：按行缓冲，写入前把凭据形态替换掉。
+///
+/// 为什么放在 **writer** 而不是各调用点：适配器的 `tracing::warn!` 会把 reqwest 的
+/// 错误原样打印，而 reqwest 的 Display 里带完整 URL —— Telegram 的 token 就在路径里
+/// （`https://api.telegram.org/bot<id>:<token>/getUpdates`）。逐个调用点加脱敏必然漏，
+/// 这里拦在最后一道出口，stdout / 文件 / JSON 三种形态一并覆盖。
+///
+/// 行内替换足够安全：脱敏只把凭据段换成 `<redacted>`，不会破坏 JSON 结构。
+#[derive(Clone)]
+pub struct RedactingMakeWriter<W> {
+    inner: W,
+}
+
+impl<W> RedactingMakeWriter<W> {
+    /// 包装任意 `MakeWriter`（`BoxMakeWriter`、`non_blocking`、`stdout` 等）。
+    pub fn new(inner: W) -> Self {
+        Self { inner }
+    }
+}
+
+impl<'a, W> tracing_subscriber::fmt::MakeWriter<'a> for RedactingMakeWriter<W>
+where
+    W: tracing_subscriber::fmt::MakeWriter<'a>,
+{
+    type Writer = RedactingWriter<W::Writer>;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        RedactingWriter {
+            inner: self.inner.make_writer(),
+            pending: Vec::new(),
+        }
+    }
+}
+
+/// 见 [`RedactingMakeWriter`]：按行脱敏后再落盘。
+pub struct RedactingWriter<W: std::io::Write> {
+    inner: W,
+    pending: Vec<u8>,
+}
+
+impl<W: std::io::Write> RedactingWriter<W> {
+    fn flush_pending(&mut self, last: bool) -> std::io::Result<()> {
+        while let Some(pos) = self.pending.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=pos).collect();
+            let text = String::from_utf8_lossy(&line);
+            let redacted = easybot_core::util::redact_secrets(&text);
+            self.inner.write_all(redacted.as_bytes())?;
+        }
+        if last && !self.pending.is_empty() {
+            let text = String::from_utf8_lossy(&self.pending).into_owned();
+            self.pending.clear();
+            let redacted = easybot_core::util::redact_secrets(&text);
+            self.inner.write_all(redacted.as_bytes())?;
+        }
+        Ok(())
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for RedactingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.pending.extend_from_slice(buf);
+        // 满一行就落盘，避免长时间没有换行时日志延迟
+        self.flush_pending(false)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_pending(true)?;
+        self.inner.flush()
+    }
+}
+
+impl<W: std::io::Write> Drop for RedactingWriter<W> {
+    fn drop(&mut self) {
+        let _ = self.flush_pending(true);
+        let _ = self.inner.flush();
+    }
+}
+
+#[cfg(test)]
+mod redact_writer_tests {
+    use super::*;
+    use std::io::Write as _;
+    use tracing_subscriber::fmt::MakeWriter as _;
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl SharedBuf {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
+        type Writer = SharedBufWriter;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            SharedBufWriter(self.0.clone())
+        }
+    }
+
+    struct SharedBufWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for SharedBufWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn telegram_token_in_url_is_redacted_before_writing() {
+        // 运行时拼装夹具：完整 token 形态写进源码会被 check-secrets.sh 拦下
+        let token = format!(
+            "{}{}{}",
+            9104755742_u64, ":", "AAEPNtfRflNzOfowJZLbw1g0p_wliLnT7xI"
+        );
+        let sink = SharedBuf::default();
+        {
+            let mut writer = RedactingMakeWriter::new(sink.clone()).make_writer();
+            writeln!(
+                writer,
+                "WARN easybot_adapter_telegram: poll failed url \
+                 (https://api.telegram.org/bot{token}/getUpdates)"
+            )
+            .unwrap();
+            writer.flush().unwrap();
+        }
+        let text = sink.text();
+        assert!(
+            !text.contains("AAEPNtfRflNzOfowJZLbw1g0p_wliLnT7xI"),
+            "token leaked into log sink: {text}"
+        );
+        assert!(text.contains("api.telegram.org"), "host 应保留：{text}");
+    }
+
+    #[test]
+    fn partial_lines_are_buffered_until_newline() {
+        let sink = SharedBuf::default();
+        {
+            let mut writer = RedactingMakeWriter::new(sink.clone()).make_writer();
+            write!(writer, "token=supersecretvalue").unwrap();
+            // 还没换行：不应提前写出（否则脱敏会跨行失效）
+            assert!(sink.text().is_empty(), "未换行不应落盘");
+            writeln!(writer).unwrap();
+            writer.flush().unwrap();
+        }
+        let text = sink.text();
+        assert!(!text.contains("supersecretvalue"), "leaked: {text}");
+    }
+}

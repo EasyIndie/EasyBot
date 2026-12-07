@@ -61,17 +61,31 @@ pub fn user_agent() -> String {
 /// 否则健康监测器的启发式会把 `"X auth failed: <网络错误>"` 误判为永久凭据错误。
 /// 本函数就是那条约定的唯一实现点。
 pub fn transport_error(context: &str, err: reqwest::Error) -> GatewayError {
-    if err.is_timeout() {
-        GatewayError::Transient(format!("{context}: 请求超时 ({err})"))
-    } else if err.is_connect() {
-        GatewayError::Transient(format!("{context}: 连接失败 ({err})"))
-    } else if err.is_request() || err.is_body() || err.is_decode() {
+    // 分类在**原始** error 上做（is_timeout / is_connect …）；只有**格式化文本**脱敏：
+    // `reqwest::Error` 的 Display 带完整 URL，而 Telegram 把 bot token 放在路径里
+    // （`/bot<id>:<token>/getUpdates`）—— 这些文本会进日志 / `last_error` /
+    // `/api/v1/logs` / API 响应。
+    // 先取分类（原始 error），再取脱敏后的文本（without_url 会消费 err）
+    let is_timeout = err.is_timeout();
+    let is_connect = err.is_connect();
+    let is_protocol = err.is_request() || err.is_body() || err.is_decode();
+    let detail = sanitize_error_text(&err.without_url().to_string());
+    if is_timeout {
+        GatewayError::Transient(format!("{context}: 请求超时 ({detail})"))
+    } else if is_connect {
+        GatewayError::Transient(format!("{context}: 连接失败 ({detail})"))
+    } else if is_protocol {
         // 请求构造/解码失败属于本地或协议问题，同样按瞬态处理：
         // 让健康监测器重试而不是直接停用适配器。
-        GatewayError::Transient(format!("{context}: 请求失败 ({err})"))
+        GatewayError::Transient(format!("{context}: 请求失败 ({detail})"))
     } else {
-        GatewayError::Transient(format!("{context}: {err}"))
+        GatewayError::Transient(format!("{context}: {detail}"))
     }
+}
+
+/// 错误文本的脱敏兜底（唯一实现在 core，这里只给适配器一个顺手入口）。
+pub fn sanitize_error_text(text: &str) -> String {
+    easybot_core::util::redact_secrets(text.trim())
 }
 
 /// 把 HTTP 状态码归类为网关错误。

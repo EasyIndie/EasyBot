@@ -1029,6 +1029,31 @@ ps -p <PID> -o comm=                            # 通常是 Google Chrome
 - 永久删除（purge）已吊销的 Key 时，只有当这个 subject **再没有任何凭据**时
   才会一并清掉授权，避免留下指向不存在身份的孤儿行。
 
+#### 用 OpenAPI 规格生成客户端 SDK
+
+管理后台「API 文档」页底部有 **OpenAPI 规格** 面板（也可点 header 的「下载 openapi.json」）。
+拿到 `openapi.json` 后不需要手写接口层：
+
+```bash
+# Python
+openapi-generator-cli generate -i openapi.json -g python -o ./easybot-sdk
+# TypeScript (fetch)
+openapi-generator-cli generate -i openapi.json -g typescript-fetch -o ./easybot-sdk
+# Go
+openapi-generator-cli generate -i openapi.json -g go -o ./easybot-sdk
+```
+
+也可直接导入 Postman / Insomnia。注意：
+- 生产环境默认 `api.openapi_public: false`，`/openapi.json` 需要 Bearer；
+  文档页的下载按钮用的是当前管理会话的凭据；
+- 规格里的 `servers` 是网关的 `basePath`，部署在反代后面时按实际前缀调整。
+
+#### 配置页为什么只读
+
+`PUT /api/v1/config` 会返回 **409**：配置不支持运行时热更新（避免线上被一次误点改坏）。
+所以页面不提供「编辑 / 保存」，只提供「复制 / 下载当前生效配置」。要修改请编辑
+`gateway.yaml` / `gateway.local.yaml` 后重启 EasyBot；bot 凭据与平台配置在「Bots」页。
+
 ### 6.8 内容安全策略（CSP）
 
 所有响应都带 nonce 模式的 CSP：

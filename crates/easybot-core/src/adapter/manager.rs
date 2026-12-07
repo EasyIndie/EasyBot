@@ -523,7 +523,18 @@ impl AdapterManager {
                     // prevents infinite retries; explicit stop() still removes it.
 
                     self_arc.publish_adapter_error(&pname, &error_msg).await;
-                    error!("Adapter '{}' failed to connect: {}", pname, error_msg);
+                    // 凭据类（永久）失败由健康监测统一给结论（含如何修复），
+                    // 这里只留一条 WARN 便于对照；瞬态失败仍然算 ERROR。
+                    let permanent = matches!(kind, Some(ConnectErrorKind::Permanent))
+                        || matches!(
+                            classify_error(&GatewayError::Internal(error_msg.clone())),
+                            ReconnectFailure::Permanent(_)
+                        );
+                    if permanent {
+                        tracing::warn!("Adapter '{}' failed to connect: {}", pname, error_msg);
+                    } else {
+                        error!("Adapter '{}' failed to connect: {}", pname, error_msg);
+                    }
                 }
             }
         });
@@ -1361,9 +1372,11 @@ impl AdapterManager {
                 Err(e) => match classify_error(&e) {
                     ReconnectFailure::Permanent(msg) => {
                         // Auth failure — stop retrying immediately.
+                        // 这是「凭据类永久失败」唯一的一条 ERROR：给出结论 + 修复方法，
+                        // 不要只报错不指路（用户看日志时最需要知道下一步做什么）。
                         error!(
-                            "Permanent failure for '{}': {} — adapter disabled",
-                            platform, msg
+                            "Permanent failure for '{}': {} — adapter disabled. 更新凭据后从「Bots」页点「重新初始化」，或执行 `easybot bots set {} --token ...`（离线）+ `--hot` 热生效。",
+                            platform, msg, platform
                         );
                         state.permanent_failure = true;
                         self.set_status_failed(&platform, &msg).await;
@@ -1641,7 +1654,10 @@ impl AdapterManager {
         // 统一脱敏后再进日志 / 事件 / 状态缓存。
         let error = crate::util::redact_secrets(error);
         let error = error.as_str();
-        error!("Adapter '{}' error: {}", bot_id, error);
+        // 这是一条**事件通知**（同时进 `/api/v1/logs` 与 WS），不是处置点：
+        // 永久失败时健康监测会再给出唯一一条可执行的 ERROR，这里用 WARN 避免
+        // 同一次故障刷出三条 ERROR 让人分不清该看哪条。
+        tracing::warn!("Adapter '{}' error: {}", bot_id, error);
         let (platform_ty, bot_id_v) = self.identity_fields(bot_id).await;
         self.publish_event(
             event_types::ADAPTER_ERROR,

@@ -712,6 +712,28 @@ tr:hover td.col-actions { background: #1c1e2e; }
 }
 .swagger-count { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 
+/* OpenAPI 规格面板（页面底部）：默认折叠，展开时懒加载正文 */
+.swagger-spec {
+  margin-top: 8px; border: 1px solid var(--border-default); border-radius: 8px;
+  background: var(--bg-secondary); padding: 10px 14px;
+}
+.swagger-spec > summary {
+  cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-primary);
+  list-style: none; display: flex; align-items: center; gap: 6px;
+}
+.swagger-spec > summary::-webkit-details-marker { display: none; }
+.swagger-spec > summary::before { content: 'B8'; color: var(--text-faint); font-size: 11px; }
+.swagger-spec[open] > summary::before { content: 'BE'; }
+.swagger-spec-hint { margin: 8px 0 6px; font-size: 12px; color: var(--text-muted); line-height: 1.7; }
+.swagger-spec-hint code { font-size: 11.5px; }
+.swagger-spec-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+.swagger-spec-body {
+  margin: 0; max-height: 420px; overflow: auto; font-size: 12px;
+  font-family: var(--font-mono); color: var(--text-secondary);
+  background: var(--bg-tertiary); border-radius: 6px; padding: 10px 12px;
+  white-space: pre; tab-size: 2;
+}
+
 .swagger-tag-block { margin-bottom: 26px; }
 .swagger-tag {
   font-size: 20px; font-weight: 700; color: var(--text-primary);

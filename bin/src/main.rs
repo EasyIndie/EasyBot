@@ -294,7 +294,7 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let make_writer: BoxMakeWriter = match log_output.as_str() {
+    let raw_make_writer: BoxMakeWriter = match log_output.as_str() {
         "stdout" => BoxMakeWriter::new(std::io::stdout),
         "file" => {
             // 按大小轮转（logrotate 风格）：单文件上限 + 保留份数 + 可选 gzip。
@@ -324,6 +324,10 @@ async fn main() -> anyhow::Result<()> {
         }
         _ => BoxMakeWriter::new(std::io::stderr),
     };
+
+    // 最后一道出口做脱敏：适配器的 error 里常带请求 URL（Telegram 的 token 就在路径里），
+    // 逐个调用点加脱敏必然漏，这里统一拦住（stdout / 文件 / JSON 全覆盖）。
+    let make_writer = BoxMakeWriter::new(logging::RedactingMakeWriter::new(raw_make_writer));
 
     // 时间戳时区：`EASYBOT_LOG_TIMEZONE`（utc/local）优先于 logging.timezone
     let log_timezone = std::env::var("EASYBOT_LOG_TIMEZONE")

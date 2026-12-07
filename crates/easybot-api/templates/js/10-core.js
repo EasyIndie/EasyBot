@@ -207,12 +207,7 @@ function finishModal(key) {
 
 // 统一消息行渲染（纯函数 msgTypeLabel / *BadgeClass / escapeHtml 见 utils.js）
 
-// 消息的路由身份：bot_id（多实例下 platform 只是 transport 类型）。
-// 兼容三种来源：落库消息 `bot_id`、WS 事件 `botId`、旧数据（回退 platform）。
-function messageBotId(m) {
-  return String((m && (m.bot_id || m.botId || m.platform)) || '');
-}
-
+// 消息的路由身份解析见 04-targets.js 的 routingBotId()（唯一实现）。
 function renderMessageRow(m) {
   const tr = document.createElement('tr');
   tr.style.cursor = 'pointer';

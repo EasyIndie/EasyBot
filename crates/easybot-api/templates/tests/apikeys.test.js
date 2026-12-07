@@ -43,7 +43,7 @@ beforeAll(async () => {
   window.apiKey = 'test-key';
   window.eval('var apiKey = "test-key";');
   window.eval('function disconnectWebSocket() {} function stopLogPolling() {}');
-  for (const file of ['00-utils.js', '01-icons.js', '02-ui.js', '10-core.js', '28-apikeys.js', '29-apikey-dialogs.js']) {
+  for (const file of ['00-utils.js', '01-icons.js', '02-ui.js', '04-targets.js', '10-core.js', '28-apikeys.js', '29-apikey-dialogs.js']) {
     window.eval(load(file));
   }
   await window.loadApiKeys();

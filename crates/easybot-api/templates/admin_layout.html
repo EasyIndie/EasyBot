@@ -173,19 +173,19 @@
     </div>
     <div class="page-actions">
       <button class="btn" id="config-refresh"><span data-icon="refresh"></span>刷新</button>
-      <button class="btn" id="config-edit-btn"><span data-icon="edit"></span>编辑</button>
-      <button class="btn btn-primary" id="config-save-btn" style="display:none"><span data-icon="save"></span>保存</button>
-      <button class="btn" id="config-cancel-btn" style="display:none">取消</button>
+      <button class="btn" id="config-copy"><span data-icon="copy"></span>复制</button>
+      <button class="btn" id="config-download"><span data-icon="download"></span>下载</button>
     </div>
   </header>
-  <div class="ui-note ui-note-warning" style="margin-bottom:12px">
-    <span class="ui-note-icon" data-icon="alert" data-icon-size="14"></span>
-    <div class="ui-note-body">保存会被拒绝（HTTP 409）：配置不支持运行时热更新，请把变更写入
-      <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 并重启 EasyBot 后生效。</div>
+  <div class="ui-note ui-note-info" style="margin-bottom:12px">
+    <span class="ui-note-icon" data-icon="info" data-icon-size="14"></span>
+    <div class="ui-note-body"><strong>本页只读</strong>（配置不支持运行时热更新，<code>PUT /api/v1/config</code> 会返回 409）。
+      要修改请编辑 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 后重启 EasyBot；
+      密钥与 bot 凭据不在本页，走「Bots」页或 <code>bots.yaml</code>。
+      需要对照或提工单时，用「复制 / 下载」带走当前生效配置。</div>
   </div>
   <div id="config-loading" class="loading">加载中...</div>
   <pre id="config-view" style="display:none;background:var(--bg-tertiary);border:1px solid var(--border-default);border-radius:8px;padding:16px;overflow-x:auto;font-size:13px;font-family:monospace;white-space:pre-wrap"></pre>
-  <textarea id="config-editor" style="display:none;min-height:400px"></textarea>
   <div id="config-msg" style="margin-top:8px"></div>
 </section>
 
@@ -290,9 +290,11 @@
   <header class="page-header">
     <div>
       <h2 class="page-title">API 文档</h2>
-      <p class="page-desc">接口清单与参数来自网关自身的 OpenAPI 规格，仅对已认证的管理会话可见。点击任一行展开参数与 curl。</p>
+      <p class="page-desc">接口清单与参数来自网关自身的 OpenAPI 规格，仅对已认证的管理会话可见。点击任一行展开参数与 curl；页面底部的 OpenAPI 规格可直接用于生成 SDK。</p>
     </div>
     <div class="page-actions">
+      <button class="btn" id="apidocs-copy-spec" data-action="copy-spec"><span data-icon="copy"></span>复制 Spec</button>
+      <button class="btn" id="apidocs-download-spec" data-action="download-spec"><span data-icon="download"></span>下载 openapi.json</button>
       <button class="btn" id="apidocs-refresh"><span data-icon="refresh"></span>刷新</button>
     </div>
   </header>

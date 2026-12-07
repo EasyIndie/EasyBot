@@ -32,10 +32,7 @@ function getDisplayName(s) {
   return label + ' (' + s.chat_id + ')';
 }
 
-/** 会话所属的 bot 实例 id（路由身份；旧数据回退到 key 首段）。 */
-function sessionBotIdOf(s) {
-  return s.source?.bot_id || s.bot_id || String(s.key || '').split(':')[0] || '';
-}
+// 会话的路由身份解析见 04-targets.js 的 routingBotId()（唯一实现）。
 
 /** 按当前排序/分组/过滤设置算出生效列表。 */
 function applySessionsView(sessions) {

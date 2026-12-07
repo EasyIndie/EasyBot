@@ -23,9 +23,13 @@ describe('Target 授权：复制 Target ID', () => {
     expect(core).toContain('复制失败，请手动选择文本');
   });
 
-  it('Target 标识 = bot_id:chat_id（与 /messages/send 的 target 一致）', () => {
-    expect(apikeys).toContain('function grantTargetId(grant)');
-    expect(apikeys).toMatch(/return `\$\{grantBotId\(grant\)\}:\$\{grant\.chat_id\}`/);
+  it('Target 标识由共用模块拼出（04-targets.js 的 targetIdOf）', () => {
+    const targets = read('../js/04-targets.js');
+    expect(targets).toContain('function targetIdOf');
+    expect(targets).toMatch(/TARGET_SEPARATOR\}\$\{chatId\}/);
+    // 页面里不再各写一遍拼接
+    expect(apikeys).toContain('return targetIdOf(grant)');
+    expect(apikeys).not.toMatch(/grantBotId\(grant\)\}:\$/);
   });
 
   it('授权行渲染出「复制 Target」按钮，且复制值来自 data-target', () => {

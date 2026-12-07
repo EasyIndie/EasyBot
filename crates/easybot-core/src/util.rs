@@ -31,15 +31,23 @@ pub fn redact_secrets(input: &str) -> String {
     {
         out = re.replace_all(&out, "<redacted>").to_string();
     }
-    // 鉴权头文本
-    if let Ok(re) = regex::Regex::new(r"(?i)(QQBot|Bearer)\s+[A-Za-z0-9._-]{16,}") {
+    // 鉴权头文本（长度不设下限：日志里 `Bearer raw-token` 这类短 token 同样不能留）
+    if let Ok(re) = regex::Regex::new(r"(?i)(QQBot|Bearer)\s+[^\s,;]{4,}") {
         out = re.replace_all(&out, "${1} <redacted>").to_string();
     }
     // 查询参数 / JSON 字段
     if let Ok(re) = regex::Regex::new(
-        r#"(?i)((?:access_token|app_secret|client_secret|bot_token|token|secret)\s*[=:]\s*"?)[^&\s",}]{8,}"#,
+        r#"(?i)((?:access_token|app_secret|client_secret|bot_token|token|secret|password|passwd|api[_-]?key)\s*[=:]\s*"?)[^&\s",}]{4,}"#,
     ) {
         out = re.replace_all(&out, "${1}<redacted>").to_string();
+    }
+    // EasyBot 自己的 API Key（`eb_` 前缀；`/api/v1/logs` 曾经把它原样吐出来）
+    if let Ok(re) = regex::Regex::new(r"\beb_[A-Za-z0-9_-]{8,}") {
+        out = re.replace_all(&out, "<redacted>").to_string();
+    }
+    // URL 里的 userinfo：https://user:pass@host
+    if let Ok(re) = regex::Regex::new(r"(https?://)[^/@\s]+@") {
+        out = re.replace_all(&out, "${1}<redacted>@").to_string();
     }
     out
 }
@@ -69,6 +77,45 @@ pub fn backoff_with_jitter(attempt: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_redact_secrets_covers_adapter_error_shapes() {
+        // 实测形态：Telegram 轮询失败的 reqwest 错误里带完整 token。
+        // 夹具**运行时拼装**：完整 token 形态写在源码里会被 `check-secrets.sh` 拦下
+        // （这是真的门禁，不是麻烦）。
+        let token = format!(
+            "{}{}{}",
+            9104755742_u64, ":", "AAEPNtfRflNzOfowJZLbw1g0p_wliLnT7xI"
+        );
+        let leaked = format!(
+            "Telegram polling error (attempt 1): Transient failure: Poll request failed: \
+             error sending request for url \
+             (https://api.telegram.org/bot{token}/getUpdates)"
+        );
+        let redacted = redact_secrets(&leaked);
+        assert!(
+            !redacted.contains("AAEPNtfRflNzOfowJZLbw1g0p_wliLnT7xI"),
+            "telegram token leaked: {redacted}"
+        );
+        assert!(redacted.contains("api.telegram.org"), "host 应保留便于排障");
+
+        // 管理 API Key / Bearer / 查询参数 / URL userinfo
+        for (input, secret) in [
+            ("key eb_0123456789abcdef used", "eb_0123456789abcdef"),
+            ("Authorization: Bearer abcdef1234567890", "abcdef1234567890"),
+            ("https://user:hunter2@example.com/hook", "hunter2"),
+            ("GET /x?access_token=supersecretvalue", "supersecretvalue"),
+        ] {
+            let redacted = redact_secrets(input);
+            assert!(!redacted.contains(secret), "leaked {secret} in: {redacted}");
+        }
+    }
+
+    #[test]
+    fn test_redact_secrets_keeps_ordinary_text() {
+        let text = "Adapter 'telegram-test1' connected; 3 sessions active";
+        assert_eq!(redact_secrets(text), text);
+    }
 
     #[test]
     fn test_backoff_sequence() {

@@ -95,30 +95,12 @@ impl tracing::field::Visit for MessageVisitor<'_> {
     }
 }
 
+/// 日志脱敏：**唯一实现**在 `easybot_core::util::redact_secrets`。
+///
+/// 这里曾经自己维护一套正则，和 core 那份不一致 —— 于是适配器错误里带
+/// Telegram bot token 的 URL 在 core 侧被抹掉、在环形缓冲里却原样可见。
 pub(crate) fn redact_sensitive_text(message: &str) -> String {
-    use regex::Regex;
-    use std::sync::OnceLock;
-    static BEARER: OnceLock<Regex> = OnceLock::new();
-    static EASYBOT_KEY: OnceLock<Regex> = OnceLock::new();
-    static ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
-    static URL_CREDENTIALS: OnceLock<Regex> = OnceLock::new();
-
-    let message = BEARER
-        .get_or_init(|| Regex::new(r"(?i)\bbearer\s+[^\s,;]+").unwrap())
-        .replace_all(message, "Bearer ***REDACTED***");
-    let message = EASYBOT_KEY
-        .get_or_init(|| Regex::new(r"\beb_[A-Za-z0-9_-]+").unwrap())
-        .replace_all(&message, "***REDACTED***");
-    let message = ASSIGNMENT
-        .get_or_init(|| {
-            Regex::new(r"(?i)\b(token|secret|password|api[_-]?key|authorization)=([^\s&,;]+)")
-                .unwrap()
-        })
-        .replace_all(&message, "$1=***REDACTED***");
-    URL_CREDENTIALS
-        .get_or_init(|| Regex::new(r"(https?://)[^/@\s]+@").unwrap())
-        .replace_all(&message, "$1***REDACTED***@")
-        .into_owned()
+    easybot_core::util::redact_secrets(message)
 }
 
 impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for LogCollector {

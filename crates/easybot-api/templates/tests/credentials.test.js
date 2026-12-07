@@ -16,7 +16,7 @@ beforeAll(() => {
   window = dom.window;
   window.eval('var apiKey = "k";');
   window.eval('function disconnectWebSocket() {} function stopLogPolling() {}');
-  for (const file of ['00-utils.js', '01-icons.js', '02-ui.js', '10-core.js', '23-bots.js']) {
+  for (const file of ['00-utils.js', '01-icons.js', '02-ui.js', '04-targets.js', '10-core.js', '23-bots.js']) {
     window.eval(load(file));
   }
 });

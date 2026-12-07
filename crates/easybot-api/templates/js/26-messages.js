@@ -128,15 +128,9 @@ async function refreshTargetOptions() {
   try {
     const data = await api('/api/v1/sessions');
     const sessions = Array.isArray(data.sessions) ? data.sessions : [];
-    list.innerHTML = [...new Map(sessions
-      .filter(session => session.key && session.chat_id)
-      .map(session => [session.key, session]))
-      .values()]
-      .map(session => {
-        const name = session.custom_name || session.source?.chat_name || '';
-        const label = name ? `${session.key} · ${name}` : session.key;
-        return `<option value="${escapeHtml(String(session.key))}">${escapeHtml(String(label))}</option>`;
-      })
+    // 与授权弹窗 / 调试面板共用同一个目录：标签、去重、bot id 解析都只有一套
+    list.innerHTML = targetCatalog(sessions)
+      .map(entry => `<option value="${escapeHtml(entry.target)}">${escapeHtml(entry.label)}</option>`)
       .join('');
   } catch (_) { /* 候选只是辅助，失败不影响手工输入 */ }
 }

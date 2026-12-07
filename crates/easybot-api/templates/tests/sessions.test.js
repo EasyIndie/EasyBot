@@ -12,6 +12,7 @@ const utils = readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.met
 const icons = readFileSync(fileURLToPath(new URL('../js/01-icons.js', import.meta.url)), 'utf8');
 const ui = readFileSync(fileURLToPath(new URL('../js/02-ui.js', import.meta.url)), 'utf8');
 const platformSelect = readFileSync(fileURLToPath(new URL('../js/03-platform-select.js', import.meta.url)), 'utf8');
+const targets = readFileSync(fileURLToPath(new URL('../js/04-targets.js', import.meta.url)), 'utf8');
 const sessions = readFileSync(fileURLToPath(new URL('../js/25-sessions.js', import.meta.url)), 'utf8');
 
 const SESSIONS = [
@@ -38,6 +39,7 @@ beforeAll(() => {
   dom.window.eval(icons);
   dom.window.eval(ui);
   dom.window.eval(platformSelect);
+  dom.window.eval(targets);
   dom.window.eval(sessions);
   for (const name of [
     'escapeHtml', 'icon', 'platformBadgeClass', 'chatTypeBadgeClass', 'botPlatformLabel',

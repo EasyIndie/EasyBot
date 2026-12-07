@@ -500,7 +500,16 @@ function renderApiDocs() {
           title: '没有匹配的接口',
           description: '换一个关键词试试，例如 bots / messages / sessions。',
         })}
+      ${renderSpecPanel()}
     </div>`;
+
+  const specPanel = document.getElementById('apidocs-spec-panel');
+  if (specPanel) {
+    specPanel.addEventListener('toggle', () => {
+      if (specPanel.open) hydrateSpecPanel();
+    });
+    if (specPanel.open) hydrateSpecPanel();
+  }
 
   const search = document.getElementById('apidocs-search');
   search?.addEventListener('input', event => {
@@ -525,8 +534,78 @@ function renderApiDocs() {
 }
 
 /** 本页动作（与 API Key 弹窗的 DIALOG_ACTIONS 分离，避免互相污染）。 */
+/**
+ * OpenAPI 规格面板（页面底部）。
+ *
+ * 为什么要放在文档页：用户接第一行代码时最需要的是**机器可读的规格** ——
+ * `openapi-generator-cli` / `oapi-codegen` / Postman 导入都吃这一份，
+ * 有了它就不用照着文档手抄接口签名（这是接入成本最高的一步）。
+ *
+ * 正文（几百 KB）**懒加载**：`renderApiDocs()` 每次输入过滤词都会重渲染，
+ * 无条件塞进 DOM 会明显卡顿，所以只在用户展开时填。
+ */
+function renderSpecPanel() {
+  const info = apiDocsSpec?.info || {};
+  const version = info.version || 'unknown';
+  const count = flattenOperations(apiDocsSpec).length;
+  return `
+    <details class="swagger-spec" id="apidocs-spec-panel">
+      <summary>OpenAPI 规格 · <code>openapi.json</code>（v${escapeHtml(String(version))}，${count} 个操作）</summary>
+      <div class="swagger-spec-hint">
+        用于生成客户端 SDK / 导入 Postman。示例：
+        <code>openapi-generator-cli generate -i openapi.json -g python -o ./sdk</code>
+      </div>
+      <div class="swagger-spec-actions">
+        <button class="btn btn-sm" data-action="copy-spec">${icon('copy', { size: 12 })}复制</button>
+        <button class="btn btn-sm" data-action="download-spec">${icon('download', { size: 12 })}下载 openapi.json</button>
+      </div>
+      <pre class="swagger-spec-body" id="apidocs-spec-body"></pre>
+    </details>`;
+}
+
+/** 展开时才把正文填进去（只填一次）。 */
+function hydrateSpecPanel() {
+  const panel = document.getElementById('apidocs-spec-panel');
+  const body = document.getElementById('apidocs-spec-body');
+  if (!panel || !body || !apiDocsSpec) return;
+  if (body.textContent) return;
+  body.textContent = JSON.stringify(apiDocsSpec, null, 2);
+}
+
+/** 规格文本（复制/下载共用同一个来源，避免两处格式不一致）。 */
+function apiDocsSpecText() {
+  return JSON.stringify(apiDocsSpec || {}, null, 2);
+}
+
+function downloadApiDocsSpec() {
+  const blob = new Blob([apiDocsSpecText()], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'easybot-openapi.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  showToast('已下载 openapi.json（可直接用于生成 SDK）', 'success');
+}
+
 const APIDOCS_ACTIONS = {
   'reload-api-docs': () => loadApiDocs(),
+  'copy-spec': el => {
+    if (!apiDocsSpec) {
+      showToast('规格还没加载完成', 'error');
+      return;
+    }
+    copyWithFeedback(el, apiDocsSpecText(), '已复制');
+  },
+  'download-spec': () => {
+    if (!apiDocsSpec) {
+      showToast('规格还没加载完成', 'error');
+      return;
+    }
+    downloadApiDocsSpec();
+  },
   'toggle-op': el => {
     const key = el.dataset.opKey;
     if (apiDocsCollapsed.has(key)) apiDocsCollapsed.delete(key);

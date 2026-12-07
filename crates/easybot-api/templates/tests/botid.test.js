@@ -63,7 +63,7 @@ beforeAll(async () => {
   window.Element.prototype.scrollIntoView = function () {};
   window.eval('var apiKey = "test-key";');
   window.eval('function disconnectWebSocket() {} function stopLogPolling() {} function connectWebSocket() {}');
-  for (const file of ['00-utils.js', '01-icons.js', '02-ui.js', '10-core.js', '28-apikeys.js']) {
+  for (const file of ['00-utils.js', '01-icons.js', '02-ui.js', '04-targets.js', '10-core.js', '28-apikeys.js']) {
     window.eval(load(file));
   }
 });

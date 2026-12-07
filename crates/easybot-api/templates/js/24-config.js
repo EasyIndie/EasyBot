@@ -1,6 +1,9 @@
-// ─── Config Tab ──────────────────────────────
+// ─── Config Tab（只读）──────────────────────────────
+// 配置**不支持运行时热更新**：`PUT /api/v1/config` 一律 409（需要审阅后重启）。
+// 之前这里有一个「编辑 → 保存」流程，保存必然失败，等于给用户一个假按钮
+// （点下去只得到「保存会被拒绝」）。现在只保留只读视图 + 复制 / 下载：
+// 想改配置就去改 gateway.yaml 并重启，页面只负责「让你看见当前生效的到底是什么」。
 let configData = null;
-let configEditMode = false;
 
 async function loadConfig() {
   const loading = document.getElementById('config-loading');
@@ -12,79 +15,35 @@ async function loadConfig() {
     view.textContent = JSON.stringify(configData, null, 2);
     loading.style.display = 'none';
     view.style.display = 'block';
-    if (!configEditMode) document.getElementById('config-editor').value = JSON.stringify(configData, null, 2);
   } catch (e) {
     loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
   }
 }
 
-document.getElementById('config-refresh').addEventListener('click', () => { configEditMode = false; document.getElementById('config-editor').style.display = 'none'; document.getElementById('config-save-btn').style.display = 'none'; document.getElementById('config-cancel-btn').style.display = 'none'; document.getElementById('config-edit-btn').style.display = 'inline-block'; document.getElementById('config-view').style.display = 'block'; loadConfig(); });
-document.getElementById('config-edit-btn').addEventListener('click', () => {
-  configEditMode = true;
-  document.getElementById('config-view').style.display = 'none';
-  document.getElementById('config-editor').style.display = 'block';
-  document.getElementById('config-edit-btn').style.display = 'none';
-  document.getElementById('config-save-btn').style.display = 'inline-block';
-  document.getElementById('config-cancel-btn').style.display = 'inline-block';
-  document.getElementById('config-editor').value = JSON.stringify(configData, null, 2);
-});
-document.getElementById('config-cancel-btn').addEventListener('click', () => {
-  configEditMode = false;
-  document.getElementById('config-editor').style.display = 'none';
-  document.getElementById('config-save-btn').style.display = 'none';
-  document.getElementById('config-cancel-btn').style.display = 'none';
-  document.getElementById('config-edit-btn').style.display = 'inline-block';
-  document.getElementById('config-view').style.display = 'block';
-});
-document.getElementById('config-save-btn').addEventListener('click', async () => {
-  const saveButton = document.getElementById('config-save-btn');
-  if (!beginAction('config-save', saveButton, '保存中...')) return;
-  const msg = document.getElementById('config-msg');
-  const editor = document.getElementById('config-editor');
-  const raw = editor.value;
-  editor.style.borderColor = '';
-  try {
-    JSON.parse(raw);
-  } catch (e) {
-    const posMatch = e.message.match(/position\s+(\d+)/);
-    let hint = '';
-    if (posMatch) {
-      const pos = parseInt(posMatch[1]);
-      const before = raw.substring(0, pos);
-      const line = (before.match(/\n/g) || []).length + 1;
-      const col = pos - before.lastIndexOf('\n');
-      hint = ` (第 ${line} 行第 ${col} 列)`;
-      editor.style.borderColor = 'var(--danger)';
-      editor.focus();
-      editor.setSelectionRange(pos, pos);
-      editor.scrollTop = editor.scrollHeight * (line / (raw.split('\n').length || 1));
-    }
-    msg.innerHTML = '<span class="error-msg" style="display:inline-block;background:#471a1a;border:1px solid #f851494d;border-radius:6px;padding:6px 10px">' + icon('xCircle') + ' JSON 格式错误' + escapeHtml(hint) + '<br><span style="font-size:11px;color:#f85149cc">' + escapeHtml(e.message) + '</span></span>';
-    endAction('config-save', saveButton);
+document.getElementById('config-refresh').addEventListener('click', () => loadConfig());
+
+document.getElementById('config-copy').addEventListener('click', event => {
+  if (configData === null) {
+    showToast('配置还没加载完成', 'error');
     return;
   }
-  editor.style.borderColor = '';
-  try {
-    await api('/api/v1/config', { method: 'PUT', body: JSON.parse(document.getElementById('config-editor').value) });
-    msg.innerHTML = '<span class="success-msg">' + icon('checkCircle') + ' 配置已更新（重启后生效）</span>';
-    showToast('配置已更新（重启后生效）', 'success');
-    configEditMode = false;
-    document.getElementById('config-editor').style.display = 'none';
-    document.getElementById('config-save-btn').style.display = 'none';
-    document.getElementById('config-cancel-btn').style.display = 'none';
-    document.getElementById('config-edit-btn').style.display = 'inline-block';
-    loadConfig();
-  } catch (e) {
-    if (e.status === 409) {
-      // 后端设计如此：运行时不可热更新配置，需审阅后重启。这不是失败。
-      msg.innerHTML = '<span class="success-msg">' + icon('info') + ' 运行时不可热更新配置：请将上述内容写入 <code>gateway.yaml</code> / <code>gateway.local.yaml</code>，重启 EasyBot 后生效。</span>';
-      showToast('配置变更需审阅后重启生效', 'info');
-    } else {
-      msg.innerHTML = '<span class="error-msg">' + icon('xCircle') + ' 保存失败: ' + escapeHtml(e.message) + '</span>';
-    }
-  } finally {
-    endAction('config-save', saveButton);
-  }
+  copyWithFeedback(event.currentTarget, JSON.stringify(configData, null, 2));
 });
 
-
+document.getElementById('config-download').addEventListener('click', () => {
+  if (configData === null) {
+    showToast('配置还没加载完成', 'error');
+    return;
+  }
+  const blob = new Blob([JSON.stringify(configData, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'easybot-config.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // 立刻 revoke 在部分浏览器会取消下载，延后释放
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  showToast('已下载当前生效配置（不含凭据）', 'success');
+});
