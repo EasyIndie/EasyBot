@@ -232,7 +232,7 @@ function openTargetGrantsForCreatedKey() {
 
 function copyResultKey() {
   if (!lastCreatedKey) return;
-  navigator.clipboard.writeText(lastCreatedKey).catch(() => {});
+  copyTextToClipboard(lastCreatedKey).catch(() => {});
   showToast('密钥已复制到剪贴板', 'success');
 }
 

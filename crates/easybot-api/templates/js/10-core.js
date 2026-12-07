@@ -32,6 +32,56 @@ function resetLoginForm() {
 }
 
 /**
+ * 复制文本到剪贴板（兼容**非安全上下文**）。
+ *
+ * 关键点：`navigator.clipboard` 只在安全上下文可用（HTTPS 或 localhost）。
+ * 管理后台经常通过 `http://192.168.x.x:18080` 在局域网访问，这时它是 `undefined`
+ * —— 之前所有复制按钮都会直接提示「浏览器不支持剪贴板」并放弃。
+ *
+ * 回退顺序：
+ * 1. 异步 Clipboard API（安全上下文，且需要用户手势）；
+ * 2. `document.execCommand('copy')` + 临时 textarea（已废弃，但非安全上下文仍可用，
+ *    主流浏览器都支持）；
+ * 3. 都失败才 reject，让调用方提示用户手动选择。
+ */
+function copyTextToClipboard(text) {
+  const value = String(text);
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    return navigator.clipboard.writeText(value).catch(() => legacyCopyText(value));
+  }
+  return legacyCopyText(value);
+}
+
+/** 兼容路径：临时 textarea + 选中 + `execCommand('copy')`。 */
+function legacyCopyText(text) {
+  return new Promise((resolve, reject) => {
+    const area = document.createElement('textarea');
+    area.value = text;
+    // 只读避免移动端弹键盘；固定定位到视口外避免页面跳动
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    area.style.left = '-1000px';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    const previousFocus = document.activeElement;
+    let ok = false;
+    try {
+      area.select();
+      area.setSelectionRange(0, text.length);
+      ok = document.execCommand('copy');
+    } catch (_) {
+      ok = false;
+    } finally {
+      area.remove();
+      if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
+    }
+    if (ok) resolve();
+    else reject(new Error('execCommand copy rejected'));
+  });
+}
+
+/**
  * 复制文本到剪贴板，并在按钮上给 1.2s 的「已复制」反馈。
  *
  * 复制值里可能带冒号（`bot_id:chat_id` 形式的 Target），所以不做任何改写：
@@ -48,13 +98,9 @@ function copyWithFeedback(el, text, label = '已复制') {
       el.style.color = '';
     }, 1200);
   };
-  if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(String(text)).then(done).catch(() => {
-      showToast('复制失败，请手动选择文本', 'error');
-    });
-  } else {
-    showToast('当前浏览器不支持剪贴板，请手动选择文本', 'error');
-  }
+  copyTextToClipboard(text).then(done).catch(() => {
+    showToast('复制失败，请手动选择文本', 'error');
+  });
 }
 
 /**

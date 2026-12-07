@@ -649,7 +649,7 @@ const APIDOCS_ACTIONS = {
     const op = flattenOperations(apiDocsSpec)
       .find(item => item.path === el.dataset.path && item.method === el.dataset.method);
     if (!op) return;
-    navigator.clipboard.writeText(curlFor(op))
+    copyTextToClipboard(curlFor(op))
       .then(() => showToast('curl 已复制（把 $BASE / $API_KEY 换成实际值）', 'success'))
       .catch(() => showToast('复制失败，请手动选择文本', 'error'));
   },

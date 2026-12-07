@@ -1048,6 +1048,19 @@ openapi-generator-cli generate -i openapi.json -g go -o ./easybot-sdk
   文档页的下载按钮用的是当前管理会话的凭据；
 - 规格里的 `servers` 是网关的 `basePath`，部署在反代后面时按实际前缀调整。
 
+#### 通过局域网地址访问管理后台（`http://192.168.x.x`）
+
+可以正常用，但要知道浏览器对**非安全上下文**的限制：
+
+| 能力 | localhost / HTTPS | 局域网明文 HTTP |
+|---|---|---|
+| 复制按钮（Target ID / curl / 配置） | `navigator.clipboard` | 走 `execCommand('copy')` 兼容路径（已内置，功能一致） |
+| Service Worker / `crypto.subtle` | 可用 | 不可用（本后台不依赖） |
+| 登录密码传输 | TLS 加密 | **明文**（同一局域网内可被抓包） |
+
+所以：局域网 HTTP 适合**验收/临时调试**；正式使用请放在 HTTPS 反向代理后面
+（Caddy / Nginx / Traefik 都可），或只在本机 `127.0.0.1` 上访问。
+
 #### 配置页为什么只读
 
 `PUT /api/v1/config` 会返回 **409**：配置不支持运行时热更新（避免线上被一次误点改坏）。

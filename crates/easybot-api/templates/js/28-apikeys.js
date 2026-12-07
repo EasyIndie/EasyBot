@@ -279,7 +279,7 @@ function showRotateKeyDialog(key) {
         <code style="display:block;word-break:break-all;padding:10px;margin:8px 0;background:var(--bg-tertiary);border-radius:6px">${escapeHtml(replacement.key)}</code>
         <button class="btn btn-sm" id="rotate-key-copy">复制新 Key</button>`;
       overlay.querySelector('#rotate-key-copy').onclick = () => {
-        navigator.clipboard.writeText(replacement.key).catch(() => {});
+        copyTextToClipboard(replacement.key).catch(() => {});
         showToast('新 Key 已复制', 'success');
       };
       button.style.display = 'none';

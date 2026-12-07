@@ -37,6 +37,19 @@
 
 ### Changed
 
+- **修「局域网 HTTP 下所有复制按钮都提示不支持剪贴板」**：
+  Clipboard API（`navigator.clipboard`）只在**安全上下文**（HTTPS / localhost）存在。
+  用 `http://192.168.x.x:18080` 从另一台机器访问管理后台时它是 `undefined`，
+  于是「复制 Target」等按钮全部走到「当前浏览器不支持剪贴板」分支。
+  - 新增 `copyTextToClipboard()`：安全上下文走异步 API；否则（或异步 API 被拒绝）
+    回退 `document.execCommand('copy')` + 临时 textarea —— 非安全上下文同样可用；
+    两条都失败才提示手动选择。
+  - 页面里其它复制入口（轮换后复制新 Key、创建后复制 Key、复制 curl、复制配置）
+    统一改走它，**唯一实现**在 `10-core.js`；守卫测试 `templates/tests/clipboard.test.js`
+    （6 项，含「非安全上下文仍能复制」「安全上下文优先异步 API」「其它文件不得直调
+    `navigator.clipboard`」）。
+  - 文档补充：局域网明文 HTTP 只适合验收，正式使用请放到 HTTPS 反代后面。
+
 - **Target 拼接统一到 `templates/js/04-targets.js`（唯一实现）**：
   `bot:chat` 这一串此前在**六处**各自拼出来，每处写一遍 `bot_id || platform`：
   `10-core.js`、`25-sessions.js`、`26-messages.js`、`28-apikeys.js`、`29-apikey-dialogs.js`。
