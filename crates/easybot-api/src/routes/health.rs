@@ -12,7 +12,7 @@ pub struct HealthResponse {
     pub status: String,
     /// 仅在 `api.probe_details: true` 时返回（默认不泄漏精确版本号）
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(example = "0.0.50")]
+    #[schema(example = "0.0.51")]
     pub version: Option<String>,
     /// 数据库 schema 版本（仅 `api.probe_details: true`）
     #[serde(skip_serializing_if = "Option::is_none")]
