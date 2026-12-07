@@ -341,7 +341,7 @@ async function showTargetGrantsDialog(subjectId, keyName) {
       <div class="modal-card target-grants-card">
         <div class="modal-header"><h3>${icon('shield')} Target 授权</h3><button class="modal-close">&times;</button></div>
         <div class="target-grants-body">
-          <p style="color:var(--text-muted);font-size:13px">授权属于 Subject <code>${escapeHtml(subjectId)}</code>，不属于 API Key；轮换 Key 不会改变这些授权。</p>
+          <p style="color:var(--text-muted);font-size:13px">授权属于 Subject <code>${escapeHtml(subjectId)}</code>，不属于 API Key；轮换 Key 不会改变这些授权。调用方填的是 <code>bot_id:chat_id</code>，可点「复制 Target」直接取。</p>
           <section class="target-grants-section">
             <h4>已授权 Target</h4>
             <div class="table-wrapper target-grants-current"><table><thead><tr><th>Bot ID</th><th>Chat ID</th><th>平台</th><th>Actions</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -405,18 +405,33 @@ async function showTargetGrantsDialog(subjectId, keyName) {
   }
 }
 
+// Target 的完整标识：`bot_id:chat_id`，与 `/messages/send` 的 target 字段完全一致
+function grantTargetId(grant) {
+  return `${grantBotId(grant)}:${grant.chat_id}`;
+}
+
 function renderTargetGrantRows(grants) {
-  return grants.length ? grants.map(grant => `
+  return grants.length ? grants.map(grant => {
+    const target = grantTargetId(grant);
+    return `
     <tr>
       <td><code>${escapeHtml(grantBotId(grant))}</code></td>
       <td><code>${escapeHtml(grant.chat_id)}</code></td>
       <td>${escapeHtml(grant.platform || '-')}</td>
       <td>${grant.actions.map(action => `<span class="badge badge-gray">${escapeHtml(action)}</span>`).join(' ')}</td>
-      <td><button class="btn btn-sm btn-danger target-grant-delete" data-id="${escapeHtml(grant.id)}">删除</button></td>
-    </tr>`).join('') : '<tr><td colspan="5" style="color:var(--text-muted)">当前 Subject 没有 Target 授权，不会接收或访问任何会话数据。</td></tr>';
+      <td><div class="row-actions">
+        <button class="btn btn-sm btn-ghost target-grant-copy" data-target="${escapeHtml(target)}" title="复制 ${escapeHtml(target)}（可直接用于 target 字段）">${icon('copy', { size: 12 })}复制 Target</button>
+        <button class="btn btn-sm btn-danger target-grant-delete" data-id="${escapeHtml(grant.id)}">删除</button>
+      </div></td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="5" style="color:var(--text-muted)">当前 Subject 没有 Target 授权，不会接收或访问任何会话数据。</td></tr>';
 }
 
 function bindTargetGrantDeleteButtons(overlay, subjectId, keyName) {
+  // 复制 Target 标识（`bot_id:chat_id`）：用户不用再自己拼 bot 与 chat，也不会拼错分隔符
+  overlay.querySelectorAll('.target-grant-copy').forEach(button => {
+    button.onclick = () => copyWithFeedback(button, button.dataset.target);
+  });
   overlay.querySelectorAll('.target-grant-delete').forEach(button => button.onclick = async () => {
     const actionKey = `target-grant-delete:${subjectId}:${button.dataset.id}`;
     if (!beginAction(actionKey, button, '删除中...')) return;

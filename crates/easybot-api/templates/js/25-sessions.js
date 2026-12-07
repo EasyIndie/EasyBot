@@ -74,17 +74,9 @@ function applySessionsView(sessions) {
     .map(([title, bucketRows]) => ({ title, rows: bucketRows }));
 }
 
-/** 复制 session key 到剪贴板，带视觉反馈 */
+/** 复制 session key 到剪贴板，带视觉反馈（与其它复制按钮共用 copyWithFeedback） */
 function copyKey(el, key) {
-  navigator.clipboard.writeText(key).then(() => {
-    const orig = el.innerHTML;
-    el.innerHTML = icon('check') + '已复制';
-    el.style.color = 'var(--success, #22c55e)';
-    setTimeout(() => {
-      el.innerHTML = orig;
-      el.style.color = '';
-    }, 1200);
-  }).catch(() => {});
+  copyWithFeedback(el, key);
 }
 
 // 渲染单个 session 行（供初始渲染和增量更新复用）

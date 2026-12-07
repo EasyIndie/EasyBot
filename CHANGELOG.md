@@ -37,6 +37,23 @@
 
 ### Changed
 
+- **Target 授权列表新增「复制 Target」按钮**：每行一个按钮，复制
+  `bot_id:chat_id`（与 `/messages/send` 的 `target` 字段完全一致），
+  用户不用再自己拼 bot 与 chat、也不会拼错分隔符；点击后按钮显示「已复制」1.2s。
+  通用的复制反馈抽成 `copyWithFeedback()`（会话页的复制 key 也改用它）。
+
+- **轮换 API Key 不再可能「连带」清掉授权**（**加固 + 回归测试**）：
+  授权按 **subject** 保存，`rotate` 生成的新 Key 与旧 Key 共享 `subject_id`，
+  所以轮换本身**不会**丢授权 —— 这一点现在有 core 与 HTTP 两层回归测试锁住
+  （`rotation_preserves_target_grants_of_the_subject`、
+  `rotation_preserves_target_grants_and_keeps_the_replacement_authorized`）。
+  顺手修掉一个真实缺陷：`purge`（永久删除已吊销 Key）此前不清理授权，
+  于是「subject 已无任何凭据」时会留下不可达的孤儿行（测试库里实测 27 条授权里有 22 条是孤儿）。
+  现在 `delete_key` 先取该 Key 的 `subject_id`，**仅当该 subject 已无任何凭据**时才删授权
+  —— 轮换后删旧 Key 不会影响新 Key 的授权，孤儿行也不会堆积。
+  另外补了注释说明：`api_key_rotation_transitions` 对 `api_keys.id` 有外键，
+  轮换过渡记录未清时 purging 旧 Key 会失败（真实流程会 `clear_rotation_transition`）。
+
 - **CodeQL 首次运行的 30 条告警已逐条处理**（不是一键忽略）：
   - `js/user-controlled-bypass`（high ×2，`30-tail.js`）：WS 的 `auth_ok`/`auth_failed`
     帧此前直接驱动 `showLogin()` —— 等于让一条消息内容充当安全判断。现在 WS 帧**只更新

@@ -2604,3 +2604,90 @@ async fn deleting_bot_purges_sessions_messages_and_grants() {
             .is_none()
     );
 }
+
+/// 轮换必须保留 Target 授权：授权属于 **subject**，不属于单把凭据。
+/// 回归 #（用户报告「APIKey 轮换后授权丢失」），同时锁住「新 Key 仍能通过
+/// target 授权校验」这一行为。
+#[tokio::test]
+async fn rotation_preserves_target_grants_and_keeps_the_replacement_authorized() {
+    let (state, admin_key, addr) = test_server().await;
+    let customer = state
+        .auth_manager
+        .create_key(
+            "rotating-customer",
+            vec!["messagesread".into(), "messagessend".into()],
+            None,
+        )
+        .await
+        .unwrap();
+    let customer = state.auth_manager.authenticate(&customer.1).await.unwrap();
+
+    let created = authed_client(&admin_key)
+        .post(url(
+            &addr,
+            &format!("/api/v1/subjects/{}/target-grants", customer.subject_id),
+        ))
+        .json(&serde_json::json!({
+            "bot_id": "qq",
+            "platform": "qq",
+            "chat_id": "group-a",
+            "actions": ["messages:send"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), 200);
+
+    let rotated = authed_client(&admin_key)
+        .post(url(
+            &addr,
+            &format!("/api/v1/api-keys/{}/rotate", customer.id),
+        ))
+        .json(&serde_json::json!({
+            "expires_at": chrono::Utc::now().timestamp_millis() + 3_600_000
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rotated.status(), 200);
+    let replacement: Value = rotated.json().await.unwrap();
+    assert_eq!(
+        replacement["subject_id"], customer.subject_id,
+        "replacement must share the subject identity"
+    );
+    let replacement_key = replacement["key"].as_str().unwrap().to_string();
+
+    // 授权仍然挂在同一个 subject 上
+    let grants: Value = authed_client(&admin_key)
+        .get(url(
+            &addr,
+            &format!("/api/v1/subjects/{}/target-grants", customer.subject_id),
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        grants.as_array().map(|items| items.len()),
+        Some(1),
+        "rotation must not drop the subject's target grants: {grants}"
+    );
+
+    // 新凭据必须仍被 target 授权放行（未授权目标依旧 403）
+    let allowed = authed_client(&replacement_key)
+        .post(url(&addr, "/api/v1/messages/send"))
+        .json(&serde_json::json!({"target": "qq:group-a", "text": "after rotation"}))
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(allowed.status(), 403);
+    let forbidden = authed_client(&replacement_key)
+        .post(url(&addr, "/api/v1/messages/send"))
+        .json(&serde_json::json!({"target": "qq:group-b", "text": "nope"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), 403);
+}

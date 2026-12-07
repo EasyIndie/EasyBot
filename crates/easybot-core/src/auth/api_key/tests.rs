@@ -1196,3 +1196,130 @@ async fn legacy_wildcard_grants_expand_to_one_row_per_bot() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn rotation_preserves_target_grants_of_the_subject() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    crate::storage::sqlite::run_migrations(&pool).await.unwrap();
+    let manager = ApiKeyManager::new(Some(pool));
+    let (source_id, raw_key) = manager
+        .create_key("rotating-owner", vec!["messagessend".into()], None)
+        .await
+        .unwrap();
+    let subject = manager.authenticate(&raw_key).await.unwrap().subject_id;
+    manager
+        .create_target_grant(
+            &subject,
+            "qq",
+            "qq",
+            "group-a",
+            vec![target_actions::MESSAGES_SEND.into()],
+            "admin",
+        )
+        .await
+        .unwrap();
+
+    let source = manager.find_key_info(&source_id).await.unwrap().unwrap();
+    let (replacement_id, replacement_raw) = manager
+        .create_rotated_key(&source, chrono::Utc::now().timestamp_millis() + 60_000)
+        .await
+        .unwrap();
+    assert!(manager.revoke_key(&source_id).await.unwrap());
+
+    // 轮换出的新 Key 与旧 Key 共享 subject → 授权必须原样保留
+    let replacement = manager
+        .authenticate(&replacement_raw)
+        .await
+        .expect("replacement key must authenticate");
+    assert_eq!(replacement.subject_id, subject);
+    assert_ne!(replacement.id, source_id);
+    assert_eq!(manager.list_target_grants(&subject).await.unwrap().len(), 1);
+    assert!(
+        manager
+            .target_authorized(&subject, "qq", "group-a", target_actions::MESSAGES_SEND)
+            .await
+            .unwrap(),
+        "rotated credential must keep the authorization of its subject"
+    );
+    let _ = replacement_id;
+}
+
+#[tokio::test]
+async fn purging_a_rotated_key_keeps_grants_while_the_subject_has_credentials() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    crate::storage::sqlite::run_migrations(&pool).await.unwrap();
+    let manager = ApiKeyManager::new(Some(pool));
+    let (source_id, raw_key) = manager
+        .create_key("purge-owner", vec!["messagessend".into()], None)
+        .await
+        .unwrap();
+    let subject = manager.authenticate(&raw_key).await.unwrap().subject_id;
+    manager
+        .create_target_grant(
+            &subject,
+            "qq",
+            "qq",
+            "group-a",
+            vec![target_actions::MESSAGES_SEND.into()],
+            "admin",
+        )
+        .await
+        .unwrap();
+
+    let source = manager.find_key_info(&source_id).await.unwrap().unwrap();
+    let (replacement_id, _) = manager
+        .create_rotated_key(&source, chrono::Utc::now().timestamp_millis() + 60_000)
+        .await
+        .unwrap();
+    assert!(manager.revoke_key(&source_id).await.unwrap());
+    // rotate_api_key 成功后会清掉过渡记录；这里照做，否则
+    // api_key_rotation_transitions.source_id 的外键会挡住 delete_key。
+    manager
+        .clear_rotation_transition(&source_id, &replacement_id)
+        .await
+        .unwrap();
+    assert!(manager.delete_key(&source_id).await.unwrap());
+
+    // 新 Key 还在用这个 subject → 删旧 Key 不能把授权一起删掉
+    assert_eq!(
+        manager.list_target_grants(&subject).await.unwrap().len(),
+        1,
+        "purging the rotated-away key must not drop the subject's target grants"
+    );
+}
+
+#[tokio::test]
+async fn purging_the_last_credential_of_a_subject_cleans_up_its_grants() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    crate::storage::sqlite::run_migrations(&pool).await.unwrap();
+    let manager = ApiKeyManager::new(Some(pool));
+    let (key_id, raw_key) = manager
+        .create_key("last-owner", vec!["messagessend".into()], None)
+        .await
+        .unwrap();
+    let subject = manager.authenticate(&raw_key).await.unwrap().subject_id;
+    manager
+        .create_target_grant(
+            &subject,
+            "qq",
+            "qq",
+            "group-a",
+            vec![target_actions::MESSAGES_SEND.into()],
+            "admin",
+        )
+        .await
+        .unwrap();
+
+    assert!(manager.revoke_key(&key_id).await.unwrap());
+    assert!(manager.delete_key(&key_id).await.unwrap());
+
+    // subject 已无任何凭据：保留授权只会留下不可达的孤儿行
+    assert!(
+        manager
+            .list_target_grants(&subject)
+            .await
+            .unwrap()
+            .is_empty(),
+        "grants of a credential-less subject must be cleaned up"
+    );
+}

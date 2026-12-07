@@ -827,6 +827,15 @@ impl ApiKeyManager {
         let _lifecycle = self.key_lifecycle_lock.lock().await;
         self.clear_verify_cache().await;
         if let Some(pool) = &self.pool {
+            // 先取 subject：轮换出来的新 Key 与旧 Key 共享 subject_id，
+            // 只要该 subject 还有凭据，它的 Target 授权就必须留着
+            // （否则表现就是「轮换后授权丢失」）。
+            let subject_id =
+                sqlx::query_scalar::<_, String>("SELECT subject_id FROM api_keys WHERE id = ?1")
+                    .bind(key_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|error| format!("failed to read API key subject: {error}"))?;
             let deleted = sqlx::query("DELETE FROM api_keys WHERE id = ?1 AND revoked = 1")
                 .bind(key_id)
                 .execute(pool)
@@ -843,6 +852,32 @@ impl ApiKeyManager {
                 .write()
                 .await
                 .retain(|stored| stored.info.id != key_id);
+            // 该 subject 已无任何凭据 → 它的 Target 授权变成不可达的孤儿行，
+            // 顺手清掉（有凭据时绝不动，见上面的注释）。
+            if let Some(subject_id) = subject_id {
+                let remaining = sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM api_keys WHERE subject_id = ?1",
+                )
+                .bind(&subject_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|error| format!("failed to count subject credentials: {error}"))?;
+                if remaining == 0 {
+                    match self.delete_target_grants_for_subject(&subject_id).await {
+                        Ok(removed) if removed > 0 => {
+                            tracing::info!(
+                                subject_id = %subject_id,
+                                removed,
+                                "removed target grants of a subject with no remaining credentials"
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            tracing::warn!(subject_id = %subject_id, %error, "failed to clean up orphan target grants");
+                        }
+                    }
+                }
+            }
             return Ok(true);
         }
         // 检查是否已吊销

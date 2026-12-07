@@ -1018,6 +1018,17 @@ ps -p <PID> -o comm=                            # 通常是 Google Chrome
 **如果仍然复现**：先确认 Chrome 已是最新（历史上多处 SEI 释放缺陷），再按上面的 `ioreg`
 定位持有者；有些场景是**别的标签页**（其它站点的密码框）持有 SEI，与 EasyBot 无关。
 
+#### Target 授权与 API Key 轮换的关系
+
+- 授权挂在 **Subject** 上，不挂在某一把 Key 上：`POST /api/v1/api-keys/{id}/rotate`
+  生成的新 Key **共享同一个 subject**，所以轮换前后授权完全一致；
+- 面板「授权」弹窗里每行都有 **复制 Target**（复制 `bot_id:chat_id`，
+  就是 `/messages/send` 的 `target`），直接粘到调用方配置里即可；
+- 如果你不是「轮换」而是**撤销后重新创建**一把 Key，那它是**新的 subject**，
+  需要重新授权 —— 想保留授权请用轮换；
+- 永久删除（purge）已吊销的 Key 时，只有当这个 subject **再没有任何凭据**时
+  才会一并清掉授权，避免留下指向不存在身份的孤儿行。
+
 ### 6.8 内容安全策略（CSP）
 
 所有响应都带 nonce 模式的 CSP：

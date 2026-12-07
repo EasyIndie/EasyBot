@@ -133,6 +133,23 @@ impl ApiKeyManager {
             .map_err(|error| error.to_string())
     }
 
+    /// 删除某个 subject 的全部 Target 授权。
+    ///
+    /// **只在该 subject 已经没有任何凭据时调用**（见 `delete_key`）：轮换出来的新
+    /// Key 与旧 Key 共享同一个 `subject_id`，此时删旧 Key 不能连带删授权，
+    /// 否则用户会看到「轮换后授权丢失」。
+    pub async fn delete_target_grants_for_subject(&self, subject_id: &str) -> Result<u64, String> {
+        let Some(pool) = self.pool.as_ref() else {
+            return Ok(0);
+        };
+        sqlx::query("DELETE FROM target_grants WHERE subject_id = ?1")
+            .bind(subject_id)
+            .execute(pool)
+            .await
+            .map(|result| result.rows_affected())
+            .map_err(|error| error.to_string())
+    }
+
     /// 删除指向某个 bot 实例的全部 Target 授权（删除 bot 时调用）。
     ///
     /// 留着这些行有两个问题：授权表里会指向一个不存在的实例（排障时误导），

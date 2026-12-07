@@ -32,6 +32,32 @@ function resetLoginForm() {
 }
 
 /**
+ * 复制文本到剪贴板，并在按钮上给 1.2s 的「已复制」反馈。
+ *
+ * 复制值里可能带冒号（`bot_id:chat_id` 形式的 Target），所以不做任何改写：
+ * 用户拿到的就是可以直接填进 `target` 字段的那一串。
+ */
+function copyWithFeedback(el, text, label = '已复制') {
+  if (!el || text === undefined || text === null) return;
+  const done = () => {
+    const original = el.innerHTML;
+    el.innerHTML = icon('check', { size: 12 }) + label;
+    el.style.color = 'var(--success, #22c55e)';
+    setTimeout(() => {
+      el.innerHTML = original;
+      el.style.color = '';
+    }, 1200);
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(String(text)).then(done).catch(() => {
+      showToast('复制失败，请手动选择文本', 'error');
+    });
+  } else {
+    showToast('当前浏览器不支持剪贴板，请手动选择文本', 'error');
+  }
+}
+
+/**
  * 日志脱敏：把来自服务端/URL 的值压成**单行**并截断。
  *
  * 目的有两个：
