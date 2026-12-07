@@ -328,7 +328,7 @@ function renderSessionsTable(sessions) {
   syncSessionsSelection();
 }
 
-async function loadSessions(isRefresh) {
+async function loadSessions(isRefresh = false) {
   const loading = document.getElementById('sessions-loading');
   const content = document.getElementById('sessions-content');
   try {

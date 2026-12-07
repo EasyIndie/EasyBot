@@ -1,14 +1,13 @@
 # CodeQL 配置（.github/workflows/codeql.yml 通过 config-file 引用）
-
-1. `crates/easybot-api/templates/tests/**` 是测试代码，不进运行时产物。
-   `js/bad-tag-filter` 命中的是测试里解析我们自己生成的 layout 的正则，不是安全面。
-
-2. 管理后台前端是**按文件拼接的全局作用域脚本**（`build.rs` 把 `js/*.js` 顺序内联，
-   `dev_assets` 逐文件 eval）。跨文件调用的顶层函数在 CodeQL 眼里是「各自脚本内未使用」，
-   所以 `js/unused-local-variable` 在这里 100% 误报。
-   死代码检查交给 `scripts/check-dead-frontend.sh` —— 它按整包统计引用次数，
-   与浏览器真实的加载方式一致。
-
+#
+# 1) crates/easybot-api/templates/tests/** 是测试代码，不进运行时产物。
+#    js/bad-tag-filter 命中的是测试里解析我们自己生成的 layout 的正则，不是安全面。
+#
+# 2) 管理后台前端是按文件拼接的全局作用域脚本（build.rs 把 js/*.js 顺序内联，
+#    dev_assets 逐文件 eval）。跨文件调用的顶层函数在 CodeQL 眼里是「各自脚本内未使用」，
+#    所以 js/unused-local-variable 在这里 100% 误报。
+#    死代码检查交给 scripts/check-dead-frontend.sh：它按整包统计引用次数，
+#    与浏览器真实的加载方式一致（已接入 frontend.yml 与 release-preflight.sh）。
 name: EasyBot CodeQL config
 
 paths-ignore:

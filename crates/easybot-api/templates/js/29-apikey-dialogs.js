@@ -1,3 +1,6 @@
+/* global debugWs, debugLog -- 定义在 28-apikeys.js（同一
+   拼接脚本里的全局作用域），这里只使用不重新声明，否则会遮蔽那份状态。 */
+
 // ─── 创建对话框（单页布局，模板 + 配置同一页面） ──
 
 function buildPermHtml() {

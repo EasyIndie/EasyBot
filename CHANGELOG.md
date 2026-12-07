@@ -42,6 +42,10 @@
     帧此前直接驱动 `showLogin()` —— 等于让一条消息内容充当安全判断。现在 WS 帧**只更新
     连接状态指示**；是否已登录一律由服务端对 Bearer 的 HTTP 校验决定
     （`auth_failed` 时用**静态路径**请求 `/api/v1/bots?limit=1`，401 由 `api()` 统一回登录框）。
+  - `js/missing-variable-declaration`（`debugWs`）：跨文件全局（定义在 `28-apikeys.js`），
+    补 `/* global debugWs, debugLog */` 注释后不再误报；
+    `js/trivial-conditional` ×2（`loadSessions(isRefresh)`）：参数补默认值 `= false`，
+    调用方本来就有「传 true / 不传」两种。
   - `js/bad-tag-filter`（high ×2）与 `js/unused-local-variable`（51 条）：都是结构性误报
     —— 前者在测试里解析我们自己生成的 layout，后者源于「按文件拼接的全局作用域脚本」。
     新增 `.github/codeql/codeql-config.yml`：`paths-ignore` 测试目录 + 排除
