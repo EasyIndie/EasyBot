@@ -25,6 +25,9 @@ bots.local.yaml
 # 测试凭据目录（scripts/setup-test-secrets.sh 默认写到仓库外，这里兜底）
 **/secrets/
 .easybot-test/
+# 测试凭据包（testenv.sh export 默认写到 ~/.easybot-test-export，这里兜底）
+*.ebx
+easybot-testenv-*.json
 *.token
 *.secret
 *.pem

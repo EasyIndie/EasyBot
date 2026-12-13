@@ -9,9 +9,12 @@
 #   bash scripts/setup-test-secrets.sh                 # 交互：逐个录入
 #   bash scripts/setup-test-secrets.sh --id tg-work --platform telegram
 #   bash scripts/setup-test-secrets.sh --from-env tg-work=TELEGRAM_WORK_TOKEN
+#   bash scripts/setup-test-secrets.sh --from-env a=A_TOKEN b=B_TOKEN   # 一次多个（可重复 --from-env）
 #   bash scripts/setup-test-secrets.sh --dir <path>    # 指定凭据目录（默认 ~/.easybot-test/secrets）
 #   bash scripts/setup-test-secrets.sh --verify        # 只检查权限/完整性（可安全贴输出）
 #   bash scripts/setup-test-secrets.sh --print-bots-yaml   # 打印 bots.yaml 模板（不含密钥）
+#
+# 换机器/整包迁移用 `scripts/testenv.sh export|bootstrap`（单文件加密包，含 app_id）。
 #
 # 目录（可用 EASYBOT_TEST_SECRETS 覆盖）：~/.easybot-test/secrets
 #   <id>.token    主凭据（telegram/discord 的 bot token；feishu 的 app_secret；qq 的 client_secret）
@@ -22,7 +25,7 @@ SECRETS_DIR=${EASYBOT_TEST_SECRETS:-$HOME/.easybot-test/secrets}
 MODE=interactive
 ARG_ID=""
 ARG_PLATFORM=""
-FROM_ENV=""
+FROM_ENVS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,8 +34,10 @@ while [ $# -gt 0 ]; do
     --dir) SECRETS_DIR=${2:?}; shift ;;
     --id) ARG_ID=${2:?}; shift ;;
     --platform) ARG_PLATFORM=${2:?}; shift ;;
-    --from-env) FROM_ENV=${2:?}; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    --from-env) FROM_ENVS+=("${2:?--from-env 需要 id=ENV_VAR}"); shift ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -*) echo "未知参数: $1" >&2; exit 2 ;;
+    *=*) FROM_ENVS+=("$1") ;;   # 裸 id=ENV_VAR 视为 --from-env 的续写
     *) echo "未知参数: $1" >&2; exit 2 ;;
   esac
   shift
@@ -189,19 +194,32 @@ interactive() {
 }
 
 import_from_env() {
-  local id=${FROM_ENV%%=*} var=${FROM_ENV#*=} value
-  [ "$id" != "$FROM_ENV" ] && [ -n "$var" ] || { echo "用法: --from-env <id>=<ENV_VAR>" >&2; exit 2; }
-  value=$(printenv "$var" || true)
-  [ -n "$value" ] || { echo "✗ 环境变量 $var 为空或不存在" >&2; exit 1; }
+  local pair id var value failed=0
   ensure_dir
-  write_secret "$SECRETS_DIR/$id.token" "$value"
-  echo "✓ $id.token（$(printf '%s' "$value" | wc -c | tr -d ' ') B, 0600）—— 值未回显"
+  for pair in "${FROM_ENVS[@]}"; do
+    id=${pair%%=*}
+    var=${pair#*=}
+    if [ "$id" = "$pair" ] || [ -z "$var" ]; then
+      echo "✗ --from-env 需要 <id>=<ENV_VAR>，收到: $pair" >&2
+      failed=1
+      continue
+    fi
+    value=$(printenv "$var" || true)
+    if [ -z "$value" ]; then
+      echo "✗ 环境变量 $var 为空或不存在（$id）" >&2
+      failed=1
+      continue
+    fi
+    write_secret "$SECRETS_DIR/$id.token" "$value"
+    echo "✓ $id.token（$(printf '%s' "$value" | wc -c | tr -d ' ') B, 0600）—— 值未回显"
+  done
+  return "$failed"
 }
 
 case "$MODE" in
   verify) verify ;;
   print) print_bots_yaml ;;
   *)
-    if [ -n "$FROM_ENV" ]; then import_from_env; else interactive; fi
+    if [ ${#FROM_ENVS[@]} -gt 0 ]; then import_from_env; else interactive; fi
     ;;
 esac

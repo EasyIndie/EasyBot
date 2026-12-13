@@ -1,6 +1,23 @@
 ## [Unreleased]
 
-（暂无）
+### Added
+
+- **测试环境凭据包：换机器/新设备一条命令重建整套测试环境**
+  （`scripts/testenv.sh export|import|bootstrap`，设计见 `docs/other/test-env-sop.md` §2）。
+  此前只能逐条交互录入（或每次一条 `--from-env`），换机器要重新问一遍所有 token。
+  - `export` → 单文件加密包（AES-256-CBC + PBKDF2 600k，口令不进 argv/shell 历史），
+    只搬凭据（`<id>.token` / `<id>.app_id`）；管理后台建的 bot 的 `app_id` 存在于
+    `bots.yaml`，导出时会从那里补上（否则新机器 feishu/qq 连不上）。
+  - `import` 先整体校验（schema / 校验和 / id 规则 / 符号链接 / 路径穿越 / 多行 token）
+    再原子写入 0600，默认拒绝覆盖同名文件（`--force` 才覆盖），**不写半个文件**。
+  - `bootstrap` = 导入 → `init --force`（路径/端口/口令按本机重新推导）→ `doctor`。
+    **不搬 `bots.yaml`**：里面的 `tokenFile` 是绝对路径，跨机必然失效。
+  - `setup-test-secrets.sh --from-env` 支持一次多个（`a=A b=B`）。
+  - 自检 `scripts/test-testenv-bundle.sh`（假凭据，已接入 `release-preflight.sh`）。
+  - **文档**：新增 `docs/20 test-environment.md`「测试环境（testenv）配置参考」——
+    目录布局、全部环境变量与默认值、每个子命令的副作用、生成的 `gateway.yaml`/`bots.yaml`
+    模板、各平台凭据形态与 `tokenFile` 校验规则、凭据包载荷/校验、验收口径、排障；
+    内置文档页（`/docs`）侧边栏可直接查阅，并从 README / SOP / 凭据安全页 / `script-env-vars` 互相链接。
 
 ## [0.0.51] - 2026-12-07
 

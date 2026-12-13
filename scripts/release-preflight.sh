@@ -61,6 +61,7 @@ bash -n scripts/generate-version-manifest.sh scripts/test-version-manifest.sh
 bash -n scripts/dev-ui.sh scripts/test-admin-ui.sh
 bash -n scripts/check-secrets.sh scripts/setup-test-secrets.sh scripts/test-tokenfile-secrets.sh
 bash -n scripts/testenv.sh
+bash -n scripts/test-testenv-bundle.sh
 python3 -m py_compile scripts/testenv/*.py
 bash scripts/test-backup.sh >/dev/null
 bash scripts/test-release-assets.sh >/dev/null
@@ -79,6 +80,7 @@ bash scripts/test-release-workflow-security.sh >/dev/null
 bash scripts/check-dependency-duplicates.sh >/dev/null
 bash scripts/test-version-manifest.sh >/dev/null
 bash scripts/test-admin-ui.sh >/dev/null
+bash scripts/test-testenv-bundle.sh >/dev/null
 bash scripts/check-secrets.sh --all >/dev/null
 bash scripts/test-tokenfile-secrets.sh >/dev/null
 cargo test -q -p easybot-api openapi_v1_contract_snapshot -- --test-threads=1

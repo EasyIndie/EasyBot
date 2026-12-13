@@ -2,6 +2,9 @@
 # 测试环境一站式命令（SOP 的执行层）
 #
 #   bash scripts/testenv.sh secrets             # 录入/补充凭据（不回显、不进历史）
+#   bash scripts/testenv.sh export              # 打包成加密凭据包（换机器/备份用，含口令）
+#   bash scripts/testenv.sh import --in <包>    # 新设备导入凭据包（--force 覆盖同名）
+#   bash scripts/testenv.sh bootstrap --in <包> # 新设备一条命令：导入 → 生成配置 → 体检
 #   bash scripts/testenv.sh init                # 生成 gateway.yaml + bots.yaml（占用中的会自动 disabled）
 #   bash scripts/testenv.sh check               # 权限 + 本机占用 + doctor
 #   bash scripts/testenv.sh start|stop|status
@@ -13,7 +16,9 @@
 #
 # 约定：
 #   EASYBOT_TEST_HOME   默认 ~/.easybot-test（Linux 侧 ext4，保证 0600 生效）
-#   EASYBOT_TEST_SECRETS 默认 $HOME/secrets
+#   EASYBOT_TEST_SECRETS 默认 $EASYBOT_TEST_HOME/secrets
+#   EASYBOT_TEST_EXPORT_DIR 凭据包输出目录，默认 ~/.easybot-test-export
+#   EASYBOT_TEST_BUNDLE_PASSWORD 包口令（非交互/CI 用；不设则终端里不回显地读两次）
 #   EASYBOT_TEST_PASSWORD 默认 test-pass（仅本机 127.0.0.1 监听）
 #   EASYBOT_TEST_HOST   默认 127.0.0.1；设 0.0.0.0 可让局域网设备访问（见下方安全提示）
 #
@@ -39,9 +44,73 @@ LISTEN_HOST=${EASYBOT_TEST_HOST:-127.0.0.1}
 BIN=${EASYBOT_BIN:-$ROOT/target/debug/easybot}
 PID_FILE="$HOME_DIR/testenv.pid"
 URL_FILE="$HOME_DIR/testenv.url"
+EXPORT_DIR=${EASYBOT_TEST_EXPORT_DIR:-$HOME/.easybot-test-export}
+# 临时文件登记表：口令/明文载荷落盘后必须立刻消失（见 cleanup_tmp）
+TMP_FILES=()
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 info() { echo "» $*"; }
+
+cleanup_tmp() {
+  local f
+  [ ${#TMP_FILES[@]} -gt 0 ] || return 0
+  for f in "${TMP_FILES[@]}"; do rm -f "$f"; done
+}
+trap cleanup_tmp EXIT
+
+# 0600 临时文件（口令文件、解密后的明文载荷）
+tmpfile() {
+  local f
+  f=$(mktemp "${TMPDIR:-/tmp}/easybot-testenv.XXXXXX")
+  TMP_FILES+=("$f")
+  printf '%s' "$f"
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+# 从终端读一行不回显的值（口令）；非交互环境要求用 EASYBOT_TEST_BUNDLE_PASSWORD
+read_hidden() {
+  local prompt=$1 out=""
+  printf '%s' "$prompt" >&2
+  if [ -r /dev/tty ] && [ -t 0 ]; then
+    read -rs out </dev/tty || true
+  elif [ -t 0 ]; then
+    read -rs out || true
+  else
+    die "非交互环境：请用 EASYBOT_TEST_BUNDLE_PASSWORD=<口令> 传入包口令"
+  fi
+  printf '\n' >&2
+  printf '%s' "$out"
+}
+
+read_passphrase() { # $1=1 时要求二次确认（导出）；导入只问一次
+  local first second
+  if [ -n "${EASYBOT_TEST_BUNDLE_PASSWORD:-}" ]; then
+    printf '%s' "$EASYBOT_TEST_BUNDLE_PASSWORD"
+    return 0
+  fi
+  first=$(read_hidden "包口令：")
+  if [ "${1:-0}" = "1" ]; then
+    second=$(read_hidden "再输一次：")
+    [ "$first" = "$second" ] || die "两次口令不一致"
+  fi
+  printf '%s' "$first"
+}
+
+bundle_need_openssl() {
+  command -v openssl >/dev/null 2>&1 \
+    || die "缺少 openssl（加密包需要它；可用 export --plaintext 导出未加密包）"
+}
+
+is_encrypted_bundle() {
+  [ "$(head -c 8 "$1" 2>/dev/null || true)" = "Salted__" ]
+}
 
 need_bin() {
   [ -x "$BIN" ] || die "缺少 $BIN（先 cargo build --features \"default,plugin-system\"）"
@@ -132,6 +201,143 @@ warn_if_exposed() {
 
 cmd_secrets() {
   bash scripts/setup-test-secrets.sh --dir "$SECRETS_DIR" "$@"
+}
+
+# 包内容摘要（不含凭据值）：导出前后、导入前后都打一遍，便于人工确认「就是这个包」
+print_bundle_summary() {
+  local out=$1 size
+  size=$(wc -c <"$out" | tr -d ' ')
+  echo "  文件  : $out"
+  echo "  大小  : $size B"
+  echo "  sha256: $(sha256_of "$out")"
+  echo "  新设备上（先 clone + cargo build，把包放任意位置后）："
+  echo "    bash scripts/testenv.sh bootstrap --in <包路径>"
+}
+
+# 导出：secrets/ → 单个加密包（AES-256-CBC + PBKDF2 600k，口令不进 argv/历史）
+cmd_export() {
+  local out="" plaintext=0 only=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --out) out=${2:?--out 需要路径}; shift ;;
+      --plaintext) plaintext=1 ;;
+      --only) only=${2:?--only 需要 id 列表}; shift ;;
+      -h|--help) die "用法: testenv.sh export [--out FILE] [--only id1,id2] [--plaintext]" ;;
+      *) die "未知参数: $1" ;;
+    esac
+    shift
+  done
+  [ -d "$SECRETS_DIR" ] || die "凭据目录不存在：$SECRETS_DIR（先执行 testenv.sh secrets）"
+  umask 077
+  mkdir -p "$EXPORT_DIR"
+  chmod 700 "$EXPORT_DIR" 2>/dev/null || true
+  out=${out:-$EXPORT_DIR/easybot-testenv-$(hostname -s 2>/dev/null || echo local)-$(date +%Y%m%d-%H%M%S).ebx}
+
+  local payload pw pwfile bots_yaml_arg=()
+  payload=$(tmpfile)
+  if [ -f "$HOME_DIR/bots.yaml" ]; then
+    # 管理后台建的 bot 的 app_id 只存在 bots.yaml 里，一并带上
+    bots_yaml_arg=(--bots-yaml "$HOME_DIR/bots.yaml")
+  fi
+  python3 scripts/testenv/bundle.py export --secrets "$SECRETS_DIR" --home "$HOME_DIR" \
+    ${bots_yaml_arg[@]+"${bots_yaml_arg[@]}"} ${only:+--only "$only"} > "$payload" || die "导出失败（见上）"
+  info "包内容（不含凭据值）："
+  python3 scripts/testenv/bundle.py info --in "$payload" | sed 's/^/  /'
+
+  if [ "$plaintext" = "1" ]; then
+    install -m 600 "$payload" "$out"
+    info "已写出**未加密**凭据包（0600）：自行决定传输方式/加密"
+  else
+    bundle_need_openssl
+    pw=$(read_passphrase 1)
+    [ "${#pw}" -ge 8 ] || die "口令至少 8 个字符"
+    pwfile=$(tmpfile)
+    printf '%s' "$pw" > "$pwfile"
+    unset pw
+    openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
+      -in "$payload" -out "$out" -pass "file:$pwfile" || die "加密失败"
+    rm -f "$pwfile"
+    info "已写出加密凭据包"
+  fi
+  chmod 600 "$out"
+  print_bundle_summary "$out"
+  echo "  ⚠ 包内含真实凭据（可在 platform 侧 revoke）；不要 commit、不要贴聊天"
+}
+
+# 导入：凭据包 → secrets/（自动识别加密/明文；先生成校验摘要再落盘）
+cmd_import() {
+  local in="" force=0 do_init=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --in) in=${2:?--in 需要路径}; shift ;;
+      --force) force=1 ;;
+      --init) do_init=1 ;;
+      -h|--help) die "用法: testenv.sh import --in FILE [--force] [--init]" ;;
+      *) die "未知参数: $1" ;;
+    esac
+    shift
+  done
+  [ -n "$in" ] || die "用法: testenv.sh import --in FILE（导出时打印的路径）"
+  [ -f "$in" ] || die "找不到凭据包：$in"
+
+  local plain="$in"
+  if is_encrypted_bundle "$in"; then
+    bundle_need_openssl
+    local pw pwfile
+    pw=$(read_passphrase 0)
+    [ -n "$pw" ] || die "口令为空"
+    plain=$(tmpfile)
+    pwfile=$(tmpfile)
+    printf '%s' "$pw" > "$pwfile"
+    unset pw
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 \
+      -in "$in" -out "$plain" -pass "file:$pwfile" \
+      || die "解密失败（口令不对或文件损坏）"
+    rm -f "$pwfile"
+  fi
+
+  info "包内容（不含凭据值）："
+  python3 scripts/testenv/bundle.py info --in "$plain" | sed 's/^/  /' || die "包格式不正确"
+  local args=(--secrets "$SECRETS_DIR" --in "$plain")
+  if [ "$force" = "1" ]; then
+    args+=(--force)
+  fi
+  python3 scripts/testenv/bundle.py import "${args[@]}" | sed 's/^/  /'
+
+  info "校验写入结果的权限"
+  bash scripts/setup-test-secrets.sh --dir "$SECRETS_DIR" --verify | sed 's/^/  /'
+  if [ "$do_init" = "1" ]; then
+    cmd_init --force
+  else
+    info "下一步：bash scripts/testenv.sh init（或 bootstrap 一步到位）"
+  fi
+}
+
+# 新设备一条命令：导入凭据 → 生成配置（端口/口令/路径都按本机重新推导）→ 体检
+cmd_bootstrap() {
+  local in="" force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --in) in=${2:?--in 需要路径}; shift ;;
+      --force) force=1 ;;
+      -h|--help) die "用法: testenv.sh bootstrap --in FILE [--force]" ;;
+      *) die "未知参数: $1" ;;
+    esac
+    shift
+  done
+  [ -n "$in" ] || die "用法: testenv.sh bootstrap --in FILE"
+  info "1/3 导入凭据"
+  local args=(--in "$in")
+  if [ "$force" = "1" ]; then
+    args+=(--force)
+  fi
+  cmd_import "${args[@]}"
+  info "2/3 生成配置（本机端口/口令/绝对路径重新推导）"
+  cmd_init --force
+  info "3/3 体检"
+  cmd_check
+  echo
+  info "完成。启动：bash scripts/testenv.sh start → 打开 /admin（密码 $PASSWORD）"
 }
 
 cmd_init() {
@@ -344,6 +550,9 @@ cmd_clean() {
 
 case "${1:-help}" in
   secrets) shift; cmd_secrets "$@" ;;
+  export) shift; cmd_export "$@" ;;
+  import) shift; cmd_import "$@" ;;
+  bootstrap) shift; cmd_bootstrap "$@" ;;
   init) shift; cmd_init "$@" ;;
   check) shift; cmd_check "$@" ;;
   start) shift; cmd_start "$@" ;;
@@ -355,7 +564,7 @@ case "${1:-help}" in
   web) shift; cmd_web "$@" ;;
   clean) shift; cmd_clean "$@" ;;
   help|--help|-h)
-    sed -n '2,28p' "$0"
+    sed -n '2,33p' "$0"
     ;;
-  *) die "未知子命令: $1（可用：secrets init check start stop status host verify e2e web clean）" ;;
+  *) die "未知子命令: $1（可用：secrets export import bootstrap init check start stop status host verify e2e web clean）" ;;
 esac
