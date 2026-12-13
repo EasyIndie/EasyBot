@@ -4,6 +4,11 @@
 > 全程凭据不进仓库、不进聊天、不进 shell 历史。
 >
 > 执行层：`scripts/testenv.sh`（薄封装）+ `scripts/testenv/*.py`（只读文件名、输出全脱敏）。
+>
+> **参数/默认值速查**（目录布局、全部环境变量、每子命令副作用、生成的 `gateway.yaml`/`bots.yaml`、
+> 各平台凭据形态、凭据包格式与校验、验收口径）：[`docs/20 test-environment.md`](../20%20test-environment.md)。
+>
+> 已有凭据包（换机器/同事机器）时不必走 §1，直接跳 §2：`bootstrap --in <包>` 一条命令。
 
 ## 0. 前置（每台机器一次）
 
@@ -22,6 +27,8 @@ bash scripts/testenv.sh verify       # ③ 起实例 → 隔离矩阵 → 泄漏
 ```
 
 `verify` 通过会打印 `验收通过`；结束用 `bash scripts/testenv.sh stop`。
+
+> 录入只在**第一次**建立环境时需要。之后换机器用 §2 的凭据包，不用再逐条录。
 
 ### ① 录入凭据
 
@@ -80,12 +87,62 @@ bash scripts/testenv.sh stop
 bash scripts/testenv.sh clean --yes   # 删除 ~/.easybot-test（含凭据）
 ```
 
+## 2. 换机器 / 新设备：加密凭据包（一条命令）
+
+逐条录入只用于第一次建环境。之后换机器（新笔记本、重装 WSL、给同事复现）用凭据包：
+旧机器导出一次，新机器导入一次 —— 不用重新问任何 token。
+
+### 旧机器：导出
+
+```bash
+bash scripts/testenv.sh export                                   # → ~/.easybot-test-export/*.ebx
+bash scripts/testenv.sh export --only telegram-test,feishu-test  # 只导出部分 bot
+```
+
+- 默认 **AES-256-CBC + PBKDF2 600k**，口令在终端里不回显问两次（或 `EASYBOT_TEST_BUNDLE_PASSWORD=<口令>`）；
+- 包内 = `secrets/` 下全部 `<id>.token` + `<id>.app_id`，**外加** `bots.yaml` 里管理后台建的 bot 的
+  `app_id`（它不落 `secrets/`，不带上的话新机器 feishu/qq 会缺 app_id）；
+- 导出后打印包内清单（id/平台/字节数，**不含值**）、大小、sha256，以及新机器要执行的那一行；
+- `--plaintext` 导出未加密 JSON（自己负责传输方式；仍是 0600）。
+
+### 新机器：导入
+
+```bash
+git clone <repo> && cd EasyBot && cargo build --features "default,plugin-system"
+bash scripts/testenv.sh bootstrap --in /path/to/easybot-testenv-xxx.ebx
+```
+
+`bootstrap` = **导入 → 生成配置 → 体检**：
+
+1. 解密（口令不回显）→ 校验 schema / 校验和 / id 规则（`[a-z0-9_-]{1,32}`、必须以平台名开头）；
+2. 原子写入 `<id>.token`（0600）+ `<id>.app_id`，目录 0700；**同名文件默认拒绝覆盖**（`--force` 才覆盖）；
+3. `init --force`：端口/口令/绝对路径**按本机重新推导**；
+4. `doctor` 体检 + 打印启动方式。
+
+只想要某几步：`bash scripts/testenv.sh import --in <包> [--force] [--init]`。
+
+### 为什么不直接拷 `~/.easybot-test` 目录
+
+| 直接拷贝目录 | 凭据包 |
+|---|---|
+| `bots.yaml` 里 `tokenFile` 是**旧机器绝对路径** → 新机器拒绝启动 | 只搬密钥，路径/端口/口令重新生成 |
+| 明文散落多文件，容易误 commit | 单文件 + 口令加密，sha256 可核对 |
+| 带上 `data/`、`logs/`、`pid` 等无关状态 | 只有凭据 |
+
+### 包的安全边界
+
+- 包内含**真实凭据**：不 commit、不贴聊天/issue，口令与包分开传递（包走网盘，口令走口头/密码管理器）；
+- 传过包的机器都算「知道过凭据」；长期共享请用 1Password / `op run`，并定期在平台侧 revoke；
+- 导入后自动跑 `setup-test-secrets.sh --verify` 复核权限（0600 / 非符号链接）；
+- 自检：`bash scripts/test-testenv-bundle.sh`（假凭据，发版预检会跑）。
+
 ## 3. 安全红线（这套流程已内置校验）
 
 | 红线 | 保障 |
 |---|---|
 | 凭据不入库 | `.gitignore` 覆盖 `bots.yaml`、`**/secrets/`、`*.token`、`*.secret` |
 | 凭据不进聊天/PR | 只录到仓库外 0600 文件；`scripts/check-secrets.sh` 在 push / preflight 门禁扫描 |
+| 换机器不产生“半套”环境 | `testenv.sh export|import` 单文件包：原子写入、整体校验后再落盘、默认不覆盖、拒绝符号链接/路径穿越 |
 | 日志不泄漏 | `easybot_core::util::redact_secrets()` 在适配器错误进日志/状态/事件前脱敏；`testenv verify` 会断言 |
 | 输出可分享 | `--verify`、`status`、`verify` 的输出只含文件名/权限/状态，不含密钥 |
 | 误用生产凭据 | `init` 的占用检测 → 自动 `enabled: false`；`check` 会指出占用者 |
@@ -160,6 +217,7 @@ bash scripts/testenv.sh verify --allow-partial
 
 | 日期 | 变更 |
 |---|---|
+| 未发布 | 新增 §2 换机器：`testenv.sh export`（AES-256-CBC/PBKDF2 加密包，可从 `bots.yaml` 补 `app_id`）/ `import`（整体校验后原子写入、默认不覆盖）/ `bootstrap`（新设备一条命令：导入→生成配置→体检）；`setup-test-secrets.sh --from-env` 支持一次多个；自检 `scripts/test-testenv-bundle.sh` |
 | v0.0.50 开发期 | `verify --allow-partial` 真正实现（列出被排除的实例与原因，不静默跳过）；一轮验收只登录一次（`scripts/testenv/_auth.py` + `EASYBOT_TEST_KEY`，429 按 `Retry-After` 退避）；泄漏审计只匹配凭据形态（`cli_...` 是飞书 App ID，不算泄漏） |
 | v0.0.50 开发期 | 新增 §7 局域网访问：`EASYBOT_TEST_HOST` / `EASYBOT_DEV_HOST`（默认仍 127.0.0.1）+ `scripts/lan-expose.sh`（WSL2 NAT 转发/防火墙，自动识别 mirrored 模式） |
 | v0.0.49 开发期 | 首次落地：`testenv.sh`（secrets/init/check/start/stop/status/verify/clean）+ 占用检测 + 泄漏审计；并修复「Telegram 错误日志带 bot token」的泄漏 |

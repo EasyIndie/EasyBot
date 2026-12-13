@@ -478,6 +478,10 @@ bash scripts/testenv.sh web         # 管理后台全功能验收（DOM 契约 +
 bash scripts/check-secrets.sh --all # 推送/发版前的凭据泄漏扫描（只输出位置，不输出内容）
 ```
 
+测试环境的目录布局、全部环境变量、子命令副作用、凭据形态与凭据包格式见
+[测试环境（testenv）配置参考](docs/20%20test-environment.md)；逐步操作见
+[测试环境 SOP](docs/other/test-env-sop.md)。
+
 开发反馈分层、性能基线与安全磁盘清理见
 [开发与 CI 性能指南](docs/other/development-performance.md)。常用入口：
 

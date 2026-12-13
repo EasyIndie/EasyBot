@@ -3,6 +3,10 @@
 > 目标：把真实机器人凭据交给**本机网关进程**做联调，同时保证
 > ① 密钥不进 git / 不进聊天记录 / 不进 shell 历史；② 能覆盖多平台、同平台多实例；
 > ③ 测试结束可一键核对「没有泄漏」。
+>
+> **配置/参数速查**（目录布局、环境变量、凭据包格式、验收口径）：
+> [`docs/20 test-environment.md`](../20%20test-environment.md)；
+> 操作步骤：[`docs/other/test-env-sop.md`](test-env-sop.md)。
 
 ## 0. 三条铁律
 
@@ -49,9 +53,35 @@ bash scripts/setup-test-secrets.sh --id qq-test        --platform qq
 # 从环境变量导入：值同样不回显、不落 shell 历史
 TELEGRAM_WORK_TOKEN=... bash scripts/setup-test-secrets.sh --from-env telegram-work=TELEGRAM_WORK_TOKEN
 
+# 一次导入多个（同一台机器上补齐所有 bot）
+TELEGRAM_A=... TELEGRAM_B=... FEISHU_S=... bash scripts/setup-test-secrets.sh \
+  --from-env telegram-work=TELEGRAM_A telegram-sales=TELEGRAM_B feishu-test=FEISHU_S
+
 # 1Password：让值只存在于子进程环境
 op run --env-file=.env.op -- bash scripts/setup-test-secrets.sh --from-env telegram-work=TELEGRAM_WORK_TOKEN
 ```
+
+### 整包迁移（换机器 / 新设备 / 给同事复现：**一条命令**）
+
+逐条录入只在第一次建环境时需要。之后用 `testenv.sh` 的凭据包：
+
+```bash
+# 旧机器：导出（AES-256-CBC + PBKDF2 600k；口令不回显问两次）
+bash scripts/testenv.sh export                        # → ~/.easybot-test-export/*.ebx
+bash scripts/testenv.sh export --only telegram-work   # 只带部分 bot
+
+# 新机器：clone + build 之后，一条命令建好整套环境
+bash scripts/testenv.sh bootstrap --in easybot-testenv-xxx.ebx
+```
+
+- 包内只有凭据（`<id>.token` / `<id>.app_id`），**不含** `bots.yaml`：`tokenFile` 是绝对路径，
+  跨机拷贝必然失效；`bootstrap` 会按新机器重新推导路径/端口/口令；
+- 管理后台建的 bot 的 `app_id` 存在 `bots.yaml` 而非 `secrets/`，导出时会从那里补上（缺了 feishu/qq 连不上）；
+- 导入会先整体校验（schema/校验和/id 规则/符号链接/路径穿越）再原子写入，默认不覆盖同名文件（`--force`）；
+- 口令与包分开传递；包本身仍视为“含真实凭据”。
+
+> 自检：`bash scripts/test-testenv-bundle.sh`（只用假凭据，发版预检会跑）。
+> 完整 SOP：`docs/other/test-env-sop.md` §2。
 
 ### 核对与生成配置
 
@@ -118,6 +148,7 @@ bots:
 
 | 方式 | 适用 | 注意 |
 |---|---|---|
+| **加密凭据包**（`testenv.sh export` / `bootstrap`） | 已有一套可用凭据，换机器/备份/给同事复现 | 单文件 + 口令；只搬密钥，不搬 `bots.yaml` |
 | `.env` + `${VAR}` | 变量很多、想让 `bots.yaml` 更短 | `.env` 必须在 `{EASYBOT_HOME}` 下、0600；**不要** `export` 到全局 shell（会被子进程继承） |
 | 1Password / `pass` CLI | 已有密钥管理工具 | `op run --env-file=.env.op -- easybot …`：值只存在于子进程环境，连操作者/AI 都看不到明文 |
 | Docker secrets | 容器部署 | `tokenFile: /run/secrets/telegram-token`，行为同上 |

@@ -20,12 +20,16 @@
 
 ## 测试夹具（`scripts/testenv.sh` 体系）
 
+> 完整说明（目录布局 / 子命令副作用 / 凭据形态 / 凭据包）：[`docs/20 test-environment.md`](../20%20test-environment.md)。
+
 | 变量 | 作用 |
 |---|---|
 | `EASYBOT_HOME` | 应用配置目录（测试用 `~/.easybot-test`） |
 | `EASYBOT_TEST_HOME` | 测试实例目录（默认 `~/.easybot-test`） |
 | `EASYBOT_TEST_PASSWORD` | 测试实例的管理密码（默认 `test-pass`） |
 | `EASYBOT_TEST_SECRETS` | 测试凭据目录（默认 `~/.easybot-test/secrets`） |
+| `EASYBOT_TEST_EXPORT_DIR` | 凭据包输出目录（`export` 默认写这里，默认 `~/.easybot-test-export`） |
+| `EASYBOT_TEST_BUNDLE_PASSWORD` | 凭据包口令（`export`/`import`；不设则终端里不回显地问） |
 | `EASYBOT_TEST_HOST` | `init` 时写入的监听地址（默认 `127.0.0.1`）。**改监听地址请用 `testenv.sh host <addr>`**（不动 bots.yaml），见 test-env-sop §7 |
 | `EASYBOT_BIN` | 被测二进制路径（默认 `target/debug/easybot`） |
 | `EASYBOT_ALLOW_PLAINTEXT` | 测试实例允许明文监听（仅回环） |
