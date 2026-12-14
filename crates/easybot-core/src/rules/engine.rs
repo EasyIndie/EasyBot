@@ -549,24 +549,24 @@ impl RulesEngine {
     /// 2) `{plugins_dir}/<pack>/rules/*.yaml` 且该目录 `plugin.yaml` 声明 `kind: rules`（A4：走插件管理安装）
     fn collect_yaml_files(dir: &Path) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        if let Some(plugins_dir) = dir.parent() {
-            if let Ok(entries) = std::fs::read_dir(plugins_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if !path.is_dir() || path == dir {
-                        continue;
-                    }
-                    let is_rules_pack = std::fs::read_to_string(path.join("plugin.yaml"))
-                        .ok()
-                        .and_then(|t| crate::plugin::manifest::PluginManifest::from_yaml(&t).ok())
-                        .map(|m| m.is_rules())
-                        .unwrap_or(false);
-                    if is_rules_pack && let Ok(sub) = std::fs::read_dir(path.join("rules")) {
-                        for f in sub.flatten() {
-                            let p = f.path();
-                            if p.extension().and_then(|e| e.to_str()) == Some("yaml") {
-                                out.push(p);
-                            }
+        if let Some(plugins_dir) = dir.parent()
+            && let Ok(entries) = std::fs::read_dir(plugins_dir)
+        {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() || path == dir {
+                    continue;
+                }
+                let is_rules_pack = std::fs::read_to_string(path.join("plugin.yaml"))
+                    .ok()
+                    .and_then(|t| crate::plugin::manifest::PluginManifest::from_yaml(&t).ok())
+                    .map(|m| m.is_rules())
+                    .unwrap_or(false);
+                if is_rules_pack && let Ok(sub) = std::fs::read_dir(path.join("rules")) {
+                    for f in sub.flatten() {
+                        let p = f.path();
+                        if p.extension().and_then(|e| e.to_str()) == Some("yaml") {
+                            out.push(p);
                         }
                     }
                 }

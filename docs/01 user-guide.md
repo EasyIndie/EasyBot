@@ -206,7 +206,7 @@ docker run -d \
 | `EASYBOT_LOG_TIMEZONE` | 日志时间戳时区：`local`（默认）/ `utc`，覆盖 `logging.timezone` |
 | `EASYBOT_RAW_PAYLOAD_ENABLED` | WebSocket 事件透传平台原始 payload（调试用，默认 `false`） |
 | `EASYBOT_ALLOW_PRIVATE_MEDIA_URLS` | 允许**内网/回环**媒体 URL（默认拒绝，见 §4.8） |
-| `EASYBOT_PLUGIN_MEMORY_LIMIT_MB` | 插件子进程内存上限（默认 512，`0` = 不限，仅 Unix） |
+| `EASYBOT_PLUGIN_MEMORY_LIMIT_MB` | 插件子进程内存上限（默认 512，`0` = 不限；Unix RLIMIT_AS / Windows Job Object） |
 
 ### 3.4 从源码构建
 
@@ -870,7 +870,17 @@ easybot [OPTIONS] [COMMAND]
   easybot plugin update <name>             # 更新（默认 pin 当前版本；--latest 跨版本）
   easybot plugin trust <pub> --public-key <k>   # 信任发布者
   easybot plugin inspect <name>            # 检查插件（清单/签名/加载错误）
+  easybot plugin conformance <name> [--write]   # 跑共享契约测试并（可选）写 conformance.json
+  easybot plugin pack <name> --out p.zip      # 打离线 Bundle（EASYBOT_BUNDLE_SIGNING_KEY 签名；--artifact triple=path 追加平台）
+  easybot plugin revoke <pub> --public-key <k>            # 撤销公钥（本地撤销记录 + .trust revoked）
+  easybot plugin rotate <pub> --statement s.json --old-key <k1> --new-key <k2>  # 应用密钥轮换（双重证明）
+  easybot plugin revocations-import revocations.json --official-key <k>     # 导入官方签名撤销列表（防回滚）
 ```
+
+规则包（声明式 DSL，Guard / Transform / Observe）：目录 `{plugins_dir}/rules/<pack>/rules/*.yaml`，
+或通过 `plugin install --file <dir>` 安装 `kind: rules` 规则包（校验器为发布门禁）；
+管理 API：`GET /api/v1/rules`、`GET /api/v1/rules/hits`、`POST /api/v1/rules/reload`；
+管线指标：`/api/v1/metrics` 中的 `easybot_pipeline_*`。
 
 > 插件安装/信任/更新等完整语义见 `docs/15 plugin-quickstart.md` 与 `docs/18 plugin-security.md`。
 

@@ -159,6 +159,16 @@ impl PluginManifest {
     }
 }
 
+impl PluginManifest {
+    /// 是否为声明式规则包（`kind: rules`）：不是可执行适配器，不加载/不注册平台
+    pub fn is_rules(&self) -> bool {
+        self.kind
+            .as_deref()
+            .map(|k| k.eq_ignore_ascii_case("rules"))
+            .unwrap_or(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,15 +395,5 @@ author: "EasyBot Contributors"
 
         let wasm = PluginManifest::from_yaml("name: \"a\"\nsdk_version: 1\nruntime: wasm").unwrap();
         assert!(!wasm.is_process_plugin());
-    }
-}
-
-impl PluginManifest {
-    /// 是否为声明式规则包（`kind: rules`）：不是可执行适配器，不加载/不注册平台
-    pub fn is_rules(&self) -> bool {
-        self.kind
-            .as_deref()
-            .map(|k| k.eq_ignore_ascii_case("rules"))
-            .unwrap_or(false)
     }
 }

@@ -41,9 +41,27 @@ function renderInstalledRow(p) {
   const name = escapeHtml(String(p.name || ''));
   const display = escapeHtml(String(p.display_name || p.name || ''));
   const loadError = p.load_error ? `<div style="font-size:11px;color:var(--danger);margin-top:3px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(String(p.load_error))}">${escapeHtml(String(p.load_error))}</div>` : '';
+  // 规则包 / 可更新 / 能力证据 / 协议协商 / 更新说明（Epic #260 UI）
+  const kindBadge = p.kind === 'rules' ? thc('<span class="badge badge-gray">规则包</span>') : '';
+  let updateBadge = '';
+  if (p.has_update) {
+    updateBadge = thc('<span class="badge badge-blue" title="有新版本可用">') + escapeHtml(tf`可更新 ${String(p.latest_version || '')}`) + thc('</span>');
+  }
+  let metaLines = '';
+  if (Array.isArray(p.capabilities) && p.capabilities.length) {
+    const verified = p.capabilities.filter(c => c.runtime === 'verified').length;
+    metaLines += `<div style="font-size:11px;color:var(--text-faint)">${escapeHtml(tf`能力 ${p.capabilities.length} 项（已验证 ${verified}）`)}</div>`;
+  }
+  if (p.negotiation) {
+    metaLines += `<div style="font-size:11px;color:var(--text-faint)">${escapeHtml(tf`协议 v${String(p.negotiation.negotiated_protocol || '')}`)}</div>`;
+  }
+  if (p.changelog) {
+    const first = String(p.changelog).split('\n').slice(0, 3).join(' · ');
+    metaLines += `<div style="font-size:11px;color:var(--text-faint)">${escapeHtml(t('更新说明'))}: ${escapeHtml(first)}</div>`;
+  }
   return th`<tr data-plugin="${name}">
-    <td><div style="font-weight:600;color:var(--text-primary)">${display}</div>
-      <div style="font-size:11px;color:var(--text-faint);font-family:var(--font-mono)">${name}</div>${loadError}</td>
+    <td><div style="font-weight:600;color:var(--text-primary)">${display} ${kindBadge} ${updateBadge}</div>
+      <div style="font-size:11px;color:var(--text-faint);font-family:var(--font-mono)">${name}</div>${metaLines}${loadError}</td>
     <td style="font-size:12px;color:var(--text-secondary)">${escapeHtml(String(p.version || ''))}</td>
     <td style="font-size:12px;color:var(--text-secondary)">${escapeHtml(String(p.publisher || '-'))}</td>
     <td>${sigBadge}</td>
