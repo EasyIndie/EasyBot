@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "description": "EasyBot 支持的目标平台（E5 单一真值）：模板矩阵 / CI matrix / 发布清单 / 市场元数据都从这里生成或校验。",
+  "targets": [
+    {
+      "triple": "x86_64-unknown-linux-musl",
+      "os": "ubuntu-latest",
+      "libc": "musl",
+      "arch": "x86_64",
+      "zigbuild": true,
+      "suffix": "",
+      "nativeRunner": "ubuntu-latest"
+    },
+    {
+      "triple": "aarch64-unknown-linux-musl",
+      "os": "ubuntu-latest",
+      "libc": "musl",
+      "arch": "aarch64",
+      "zigbuild": true,
+      "suffix": "",
+      "nativeRunner": null
+    },
+    {
+      "triple": "x86_64-apple-darwin",
+      "os": "macos-latest",
+      "libc": "darwin",
+      "arch": "x86_64",
+      "zigbuild": false,
+      "suffix": "",
+      "macosDeploymentTarget": "10.15",
+      "nativeRunner": null
+    },
+    {
+      "triple": "aarch64-apple-darwin",
+      "os": "macos-latest",
+      "libc": "darwin",
+      "arch": "aarch64",
+      "zigbuild": false,
+      "suffix": "",
+      "macosDeploymentTarget": "11.0",
+      "nativeRunner": "macos-latest"
+    },
+    {
+      "triple": "x86_64-pc-windows-msvc",
+      "os": "windows-latest",
+      "libc": "msvc",
+      "arch": "x86_64",
+      "zigbuild": false,
+      "suffix": ".exe",
+      "nativeRunner": "windows-latest"
+    },
+    {
+      "triple": "aarch64-pc-windows-msvc",
+      "os": "windows-11-arm",
+      "libc": "msvc",
+      "arch": "aarch64",
+      "zigbuild": false,
+      "suffix": ".exe",
+      "nativeRunner": "windows-11-arm"
+    }
+  ]
+}

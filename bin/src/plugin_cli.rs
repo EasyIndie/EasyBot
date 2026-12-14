@@ -78,6 +78,64 @@ pub enum PluginCmd {
     },
     /// 检查插件（清单/签名状态/加载错误）
     Inspect { name: String },
+    /// 撤销发布者的一把公钥（本地撤销记录 + .trust revoked；E3）
+    Revoke {
+        /// 发布者标识
+        publisher: String,
+        /// 要撤销的公钥（base64）
+        #[arg(long)]
+        public_key: String,
+    },
+    /// 应用密钥轮换（双重证明验过后：新钥生效、旧钥撤销；E3）
+    Rotate {
+        /// 发布者标识
+        publisher: String,
+        /// 轮换声明 JSON 文件
+        #[arg(long)]
+        statement: PathBuf,
+        /// 旧公钥（base64）
+        #[arg(long)]
+        old_key: String,
+        /// 新公钥（base64）
+        #[arg(long)]
+        new_key: String,
+    },
+    /// 导入官方签名的撤销列表（验签 + 防回滚；E3）
+    RevocationsImport {
+        /// 撤销列表 JSON 文件
+        file: PathBuf,
+        /// 官方公钥（base64）
+        #[arg(long)]
+        official_key: String,
+    },
+    /// 运行 Conformance 契约测试并生成 evidence（E7）
+    Conformance {
+        /// 已安装插件名
+        name: String,
+        /// 写出 conformance.json 证据到插件目录
+        #[arg(long)]
+        write: bool,
+        /// 证据来源（author = 作者自测；默认 author；official 仅官方 CI 用）
+        #[arg(long, default_value = "author")]
+        source: String,
+    },
+    /// 打包离线 Bundle（.zip，含清单签名与逐平台产物；E4）
+    Pack {
+        /// 已安装插件名
+        name: String,
+        /// 输出 zip 路径
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// 发布者标识（缺省按公钥在 trustedPublishers 中反查）
+        #[arg(long)]
+        publisher: Option<String>,
+        /// 发布者私钥（base64；缺省读 EASYBOT_BUNDLE_SIGNING_KEY）
+        #[arg(long)]
+        key: Option<String>,
+        /// 追加其它平台产物：<triple>=<入口文件路径>（可重复）
+        #[arg(long = "artifact")]
+        artifacts: Vec<String>,
+    },
 }
 
 /// 分发到各子命令处理器
@@ -137,6 +195,41 @@ pub async fn run(cmd: &PluginCmd, dir: Option<String>) -> anyhow::Result<()> {
             public_key,
         } => trust(&manager, publisher, public_key).await,
         PluginCmd::Inspect { name } => inspect(&manager, name).await,
+        PluginCmd::Revoke {
+            publisher,
+            public_key,
+        } => revoke(&manager, publisher, public_key).await,
+        PluginCmd::Rotate {
+            publisher,
+            statement,
+            old_key,
+            new_key,
+        } => rotate(&manager, publisher, statement, old_key, new_key).await,
+        PluginCmd::RevocationsImport { file, official_key } => {
+            import_revocations(&manager, file, official_key).await
+        }
+        PluginCmd::Conformance {
+            name,
+            write,
+            source,
+        } => conformance(&manager, name, *write, source).await,
+        PluginCmd::Pack {
+            name,
+            out,
+            publisher,
+            key,
+            artifacts,
+        } => {
+            pack(
+                &manager,
+                name,
+                out.as_deref(),
+                publisher.as_deref(),
+                key.as_deref(),
+                artifacts,
+            )
+            .await
+        }
     }
 }
 
@@ -162,7 +255,9 @@ async fn list_plugins(manager: &PluginManager) -> anyhow::Result<()> {
             (true, Some(false)) => "invalid".into(),
             (true, None) => "unverified".into(),
         };
-        let status = if let Some(plat) = &p.platform {
+        let mut status = if p.kind == "rules" {
+            "rules pack".to_string()
+        } else if let Some(plat) = &p.platform {
             format!("loaded as {plat}")
         } else if p.enabled {
             p.load_error
@@ -171,6 +266,15 @@ async fn list_plugins(manager: &PluginManager) -> anyhow::Result<()> {
         } else {
             "disabled".into()
         };
+        if p.has_update {
+            status.push_str(&format!(
+                " · update {} available",
+                p.latest_version.as_deref().unwrap_or("?")
+            ));
+        }
+        if !p.targets.is_empty() {
+            status.push_str(&format!(" · targets: {}", p.targets.join(",")));
+        }
         println!(
             "{:<22} {:<10} {:<4} {:<8} {:<9} {:<16} {}",
             p.name,
@@ -181,6 +285,11 @@ async fn list_plugins(manager: &PluginManager) -> anyhow::Result<()> {
             p.publisher.as_deref().unwrap_or("-"),
             status
         );
+        if let Some(c) = &p.changelog {
+            for line in c.lines().take(5) {
+                println!("    changelog: {line}");
+            }
+        }
     }
     Ok(())
 }
@@ -408,4 +517,213 @@ async fn load_merged_config(paths: &easybot_core::config::EasyBotPaths) -> Gatew
         }
     }
     config
+}
+
+/// 打包全平台离线 Bundle（E4）
+async fn pack(
+    manager: &PluginManager,
+    name: &str,
+    out: Option<&std::path::Path>,
+    publisher: Option<&str>,
+    key_b64: Option<&str>,
+    extras: &[String],
+) -> anyhow::Result<()> {
+    use easybot_core::plugin::bundle::pack_dir_with_artifacts;
+    use easybot_core::plugin::signing::{encode_public_key, parse_signing_key};
+
+    let dir = manager.plugins_dir().join(name);
+    if !dir.is_dir() {
+        anyhow::bail!("插件未安装：{name}（{} 不存在）", dir.display());
+    }
+    let manifest_text = std::fs::read_to_string(dir.join("plugin.yaml"))?;
+    let manifest: easybot_core::plugin::manifest::PluginManifest =
+        serde_yaml::from_str(&manifest_text)?;
+
+    let key_b64 = key_b64
+        .map(|s| s.to_string())
+        .or_else(|| std::env::var("EASYBOT_BUNDLE_SIGNING_KEY").ok())
+        .ok_or_else(|| anyhow::anyhow!("缺少发布者私钥：--key 或 EASYBOT_BUNDLE_SIGNING_KEY"))?;
+    let signing_key = parse_signing_key(key_b64.trim())?;
+
+    let publisher = match publisher {
+        Some(p) => p.to_string(),
+        None => manifest.author.clone().ok_or_else(|| {
+            anyhow::anyhow!("无法确定发布者：请用 --publisher 指定（plugin.yaml 无 author）")
+        })?,
+    };
+
+    let triple = easybot_core::updater::types::current_target_triple()?;
+    let mut extra_artifacts = Vec::new();
+    for spec in extras {
+        let (t, p) = spec
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("--artifact 需为 <triple>=<path>：{spec}"))?;
+        extra_artifacts.push((t.to_string(), PathBuf::from(p)));
+    }
+
+    let bytes = pack_dir_with_artifacts(&dir, &publisher, &signing_key, triple, &extra_artifacts)?;
+    let out_path = out
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from(format!("{}-{}.zip", manifest.name, manifest.version)));
+    std::fs::write(&out_path, &bytes)?;
+
+    println!(
+        "已打包 Bundle: {} ({} 字节, {} 个平台)",
+        out_path.display(),
+        bytes.len(),
+        extra_artifacts.len() + 1
+    );
+    println!("  发布者: {publisher}");
+    println!(
+        "  公钥: {}",
+        encode_public_key(&signing_key.verifying_key())
+    );
+    println!(
+        "  离线安装: easybot plugin install {name} --file {}",
+        out_path.display()
+    );
+    Ok(())
+}
+
+/// 运行 Conformance 契约测试并（可选）写出 evidence（E7）
+async fn conformance(
+    manager: &PluginManager,
+    name: &str,
+    write: bool,
+    source: &str,
+) -> anyhow::Result<()> {
+    use easybot_adapter_kit::conformance::{run_all, sample_config};
+    use easybot_core::plugin::IpcPluginAdapter;
+    use easybot_core::plugin::capability::{
+        CAPABILITY_MODEL_VERSION, ConformanceEvidenceDoc, ConformanceResult, ConformanceSource,
+        ConformanceStatus, HandshakeCache, capability_key, parse_capabilities,
+    };
+    use easybot_core::plugin::manifest::PluginManifest;
+
+    let dir = manager.plugins_dir().join(name);
+    if !dir.is_dir() {
+        anyhow::bail!("插件未安装：{name}（{} 不存在）", dir.display());
+    }
+    let manifest: PluginManifest =
+        serde_yaml::from_str(&std::fs::read_to_string(dir.join("plugin.yaml"))?)?;
+    let entry = manifest
+        .command_path(&dir)
+        .or_else(|_| manifest.library_path(&dir))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if !entry.exists() {
+        anyhow::bail!("入口不存在：{}", entry.display());
+    }
+
+    let platform = manifest.name.clone();
+    let display = manifest
+        .display_name
+        .clone()
+        .unwrap_or_else(|| manifest.name.clone());
+    let entry_for_factory = entry.clone();
+    let platform_for_factory = platform.clone();
+    let display_for_factory = display.clone();
+    let handle = tokio::spawn(async move {
+        run_all(
+            move || {
+                Box::new(IpcPluginAdapter::new(
+                    entry_for_factory.clone(),
+                    platform_for_factory.clone(),
+                    display_for_factory.clone(),
+                    None,
+                ))
+            },
+            sample_config(),
+        )
+        .await;
+    });
+    let passed = handle.await.is_ok();
+
+    let declared = HandshakeCache::load(&dir)
+        .map(|h| h.capabilities)
+        .unwrap_or_default();
+    let (known, _) = parse_capabilities(&declared);
+    let status = if passed {
+        ConformanceStatus::Passed
+    } else {
+        ConformanceStatus::Failed
+    };
+    let doc = ConformanceEvidenceDoc {
+        schema_version: 1,
+        plugin: manifest.name.clone(),
+        version: manifest.version.clone(),
+        conformance_version: CAPABILITY_MODEL_VERSION.to_string(),
+        source: match source {
+            "official" => ConformanceSource::Official,
+            _ => ConformanceSource::Author,
+        },
+        results: known
+            .iter()
+            .map(|c| ConformanceResult {
+                capability: capability_key(c).to_string(),
+                status,
+            })
+            .collect(),
+    };
+    if write {
+        std::fs::write(
+            dir.join("conformance.json"),
+            serde_json::to_string_pretty(&doc)?,
+        )?;
+    }
+    if !passed {
+        anyhow::bail!("conformance 未通过：{name}（见上方断言信息）");
+    }
+    println!(
+        "conformance 通过：{name}（{} 项能力，来源 {}）{}",
+        doc.results.len(),
+        source,
+        if write {
+            "；已写 conformance.json"
+        } else {
+            ""
+        }
+    );
+    Ok(())
+}
+
+/// 撤销发布者公钥（E3）
+async fn revoke(manager: &PluginManager, publisher: &str, public_key: &str) -> anyhow::Result<()> {
+    manager.revoke_key(publisher, public_key.trim()).await?;
+    println!("已撤销 {publisher} 的公钥（本地撤销记录 + .trust revoked）");
+    Ok(())
+}
+
+/// 应用密钥轮换（E3 双重证明）
+async fn rotate(
+    manager: &PluginManager,
+    publisher: &str,
+    statement_path: &std::path::Path,
+    old_key: &str,
+    new_key: &str,
+) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(statement_path)?;
+    let stmt: easybot_core::plugin::signing::rotation::RotationStatement =
+        serde_json::from_str(&text)?;
+    manager
+        .rotate_key(publisher, old_key.trim(), new_key.trim(), &stmt)
+        .await?;
+    println!("轮换已应用：{publisher} 新钥生效，旧钥已标记撤销");
+    Ok(())
+}
+
+/// 导入官方签名撤销列表（E3）
+async fn import_revocations(
+    manager: &PluginManager,
+    file: &std::path::Path,
+    official_key: &str,
+) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(file)?;
+    let list: easybot_core::plugin::signing::revocation::RevocationList =
+        serde_json::from_str(&text)?;
+    let outcome = manager.import_revocation_list(&list, official_key.trim())?;
+    println!(
+        "撤销列表已导入：序号 {}，新增 {} 条撤销记录",
+        outcome.accepted_sequence, outcome.added
+    );
+    Ok(())
 }

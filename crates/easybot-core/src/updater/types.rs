@@ -390,3 +390,104 @@ mod tests {
         assert!(format!("{}", err).contains("def"));
     }
 }
+
+#[cfg(test)]
+mod targets_single_source_tests {
+    use super::SUPPORTED_TARGETS;
+
+    /// E5：`targets.json` 是唯一真值 —— 编译期常量必须与它完全一致（顺序、数量、内容）
+    #[test]
+    fn supported_targets_match_targets_json() {
+        let raw = include_str!("../../../../targets.json");
+        let doc: serde_json::Value =
+            serde_json::from_str(raw).expect("targets.json 必须是合法 JSON");
+        let triples: Vec<String> = doc["targets"]
+            .as_array()
+            .expect("targets 数组")
+            .iter()
+            .map(|t| t["triple"].as_str().expect("triple").to_string())
+            .collect();
+        assert_eq!(
+            triples,
+            SUPPORTED_TARGETS
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+            "`SUPPORTED_TARGETS` 与 targets.json 不一致（单一真值被破坏）"
+        );
+        // 每个 target 必须声明 os 与 nativeRunner 键（null 表示无原生 runner）
+        for t in doc["targets"].as_array().unwrap() {
+            assert!(t.get("os").is_some(), "target 缺少 os: {t}");
+            assert!(
+                t.get("nativeRunner").is_some(),
+                "target 缺少 nativeRunner: {t}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod workflow_matrix_tests {
+    use super::SUPPORTED_TARGETS;
+
+    fn workflow_dir() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows")
+    }
+
+    fn matrix_triples(file: &str, job: &str, path: &[&str]) -> Vec<String> {
+        let text = std::fs::read_to_string(workflow_dir().join(file))
+            .unwrap_or_else(|e| panic!("read {file}: {e}"));
+        let doc: serde_json::Value = serde_yaml::from_str(&text).expect("workflow yaml");
+        let mut cur = &doc["jobs"][job]["strategy"]["matrix"];
+        for p in path {
+            cur = &cur[*p];
+        }
+        cur.as_array()
+            .unwrap_or_else(|| panic!("{file} {job} matrix missing"))
+            .iter()
+            .map(|v| v["target"].as_str().expect("target").to_string())
+            .collect()
+    }
+
+    /// E5：workflow 里的静态矩阵必须与 `targets.json` 完全一致（防漂移）
+    #[test]
+    fn workflow_matrices_match_targets_json() {
+        let expected: Vec<String> = SUPPORTED_TARGETS.iter().map(|s| s.to_string()).collect();
+        let mut sorted_expected = expected.clone();
+        sorted_expected.sort();
+
+        let cases = [
+            ("platform-matrix.yml", "targets"),
+            ("release.yml", "build-binaries"),
+            ("plugin-publish.yml", "build"),
+        ];
+        for (file, job) in cases {
+            let mut triples = matrix_triples(file, job, &["include"]);
+            triples.sort();
+            assert_eq!(
+                triples, sorted_expected,
+                "{file} job `{job}` 的矩阵与 targets.json 不一致（改平台请同步修改 workflow）"
+            );
+        }
+
+        // native-smoke 矩阵 = targets.json 中 nativeRunner != null 的目标
+        let raw = include_str!("../../../../targets.json");
+        let doc: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let mut native: Vec<String> = doc["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| !t["nativeRunner"].is_null())
+            .map(|t| t["triple"].as_str().unwrap().to_string())
+            .collect();
+        native.sort();
+        for file in ["release.yml", "plugin-publish.yml"] {
+            let mut got = matrix_triples(file, "native-smoke", &["include"]);
+            got.sort();
+            assert_eq!(
+                got, native,
+                "{file} 的 native-smoke 矩阵与 targets.json 不一致"
+            );
+        }
+    }
+}

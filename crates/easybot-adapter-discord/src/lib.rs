@@ -602,7 +602,7 @@ impl DiscordAdapter {
                                     "discord",
                                     serde_json::to_value(&inbound).unwrap_or_default(),
                                 );
-                                event_bus.publish(event);
+                                event_bus.publish_inbound(event).await;
                             }
                         }
                         Some(Ok(Event::GuildUpdate(guild))) => {

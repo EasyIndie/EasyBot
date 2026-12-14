@@ -185,3 +185,25 @@ let sem = Arc::new(Semaphore::new(16));
 | 4. 端到端 | 真实平台凭据 + 真实 EasyBot | 全链路 |
 
 方法论核心：**传输可注入**——HTTP client 经构造器/`init(config)` 注入，2/3 层不需要真实网络。
+
+---
+
+## 13. 消息管线与扩展契约（Epic #260 / v4.2 冻结基线）
+
+完整方案见 `docs/other/plugin-ecosystem-plan-v4.2.md` 与 `docs/other/plugin-pipeline-adr.md`。
+
+### 13.1 管线执行语义
+`原始消息 → Guard（有界等待，可阻断并短路）→ Transform（串行改写，失败/超时/非法输出保留当前消息）→ 业务 / Observe（异步）`。
+入站消息**必须**经 `EventBus::publish_inbound`（含插件 IPC），不允许绕过 Guard；出站在 `AdapterManager::send_message`。
+`failPolicy: closed` 仅在 Guard 且被授权（官方/受信发布者）时生效；预算默认单 hook 5ms / 单消息 20ms（宿主上限 2000ms，规则包不得突破）。
+
+### 13.2 信任体系（E3）
+- 完整性（SHA256）≠ 身份（签名 + 信任）；公钥随包分发**不**建立初始信任；TLS 不是信任根；
+- 一发布者多钥并存 + 状态（active/revoked）；完整公钥比对（旧数据回退指纹）；
+- 轮换**双重证明**（旧钥签 + 新钥签 + 指纹/版本/生效时间）；
+- 撤销列表为签名元数据（`generatedAt`/`expiresAt`/`sequenceNumber`/`records`/`signature`），**防回滚**（序号单调、同号异摘要拒绝、本地撤销不可恢复）；
+- 安装信任判定优先级固定：撤销 > 身份 > 签名/摘要 > 轮换链 > 列表过期（离线分级）> 允许。
+
+### 13.3 平台矩阵单一真值（E5）
+仓库根 `targets.json` 是唯一真值；`SUPPORTED_TARGETS` 与 CI matrix 由它校验/生成（`cargo test` 守一致）。
+**Cross Build**（6 个全绿，发布门禁）与 **Native Smoke**（同架构 runner）分开；无 `nativeRunner` 的目标标"未完成原生验证"，不得以交叉构建冒充通过。

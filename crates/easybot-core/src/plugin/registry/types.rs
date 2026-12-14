@@ -133,9 +133,15 @@ pub struct PluginVersionMeta {
     /// 对宿主的兼容性要求
     #[serde(default)]
     pub requires: Option<PluginRequirements>,
+    /// 插件类型（`adapter` 缺省 | `rules` 规则包，E8/A4）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// 已废弃标记（v1 预留，仅展示）
     #[serde(default)]
     pub deprecated: bool,
+    /// 变更日志（可选；更新后展示，E6）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changelog: Option<String>,
     /// 各目标平台的产物；只包含实际发布的平台（OBS 模型：插件可仅支持部分平台）
     pub artifacts: HashMap<String, PluginArtifact>,
 }
@@ -230,5 +236,22 @@ mod tests {
         let json = r#"{"url":"https://x/a","sha256":"ab"}"#;
         let a: PluginArtifact = serde_json::from_str(json).expect("parse");
         assert!(a.library.is_none());
+    }
+
+    #[test]
+    fn version_meta_changelog_is_optional() {
+        let json = r#"{
+            "schemaVersion": 1, "name": "p", "version": "1.0.0", "sdkVersion": 1,
+            "publisher": "pub", "tag": "v1.0.0", "artifacts": {},
+            "changelog": "- fix a"
+        }"#;
+        let m: PluginVersionMeta = serde_json::from_str(json).expect("parse");
+        assert_eq!(m.changelog.as_deref(), Some("- fix a"));
+        let old = r#"{
+            "schemaVersion": 1, "name": "p", "version": "1.0.0", "sdkVersion": 1,
+            "publisher": "pub", "tag": "v1.0.0", "artifacts": {}
+        }"#;
+        let m2: PluginVersionMeta = serde_json::from_str(old).expect("parse");
+        assert!(m2.changelog.is_none());
     }
 }

@@ -383,3 +383,105 @@ async fn test_plugins_routes_enforce_permissions() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(json["error"]["code"], "INVALID_REQUEST");
 }
+
+// ── 规则包 API（E13 / B2）──
+
+#[tokio::test]
+async fn test_rules_endpoints_require_auth() {
+    let (state, _key) = common::test_app_state().await;
+    let (status, _) = get(state.clone(), "/api/v1/rules", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = get(state.clone(), "/api/v1/rules/hits", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = post(state, "/api/v1/rules/reload", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn test_rules_disabled_by_default() {
+    let (state, key) = common::test_app_state().await;
+    let (status, json) = get(state.clone(), "/api/v1/rules", Some(&key)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["enabled"], false);
+    assert_eq!(json["packs"].as_array().unwrap().len(), 0);
+    let (status, json) = get(state, "/api/v1/rules/hits", Some(&key)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["hits"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn test_rules_list_hits_and_reload_with_engine() {
+    let (mut state, key) = common::test_app_state().await;
+    let dir = std::env::temp_dir().join(format!(
+        "eb-api-rules-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let pack_dir = dir.join("audit/rules");
+    std::fs::create_dir_all(&pack_dir).unwrap();
+    std::fs::write(
+        pack_dir.join("audit.yaml"),
+        r#"
+name: audit
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: observe
+rules:
+  - id: log-all
+    on: inbound
+    actions:
+      - type: log
+        message: "saw {text}"
+"#,
+    )
+    .unwrap();
+    let engine = std::sync::Arc::new(easybot_core::rules::RulesEngine::new(&dir));
+    engine.load_now();
+    // 写入一条命中
+    engine.run_observe(&easybot_core::types::event::GatewayEvent::new(
+        easybot_core::types::event::event_types::MESSAGE_INBOUND,
+        "test",
+        serde_json::json!({"text": "hi", "chat_id": "c1"}),
+    ));
+    state.rules_engine = Some(engine);
+
+    let (status, json) = get(state.clone(), "/api/v1/rules", Some(&key)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["enabled"], true);
+    assert_eq!(json["packs"][0]["name"], "audit");
+    assert_eq!(json["packs"][0]["mode"], "observe");
+
+    let (status, json) = get(
+        state.clone(),
+        "/api/v1/rules/hits?limit=10&pack=audit",
+        Some(&key),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["hits"][0]["pack"], "audit");
+    assert_eq!(json["hits"][0]["outcome"], "applied");
+
+    // 不匹配的 pack 过滤 → 空
+    let (status, json) = get(state.clone(), "/api/v1/rules/hits?pack=nope", Some(&key)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["hits"].as_array().unwrap().len(), 0);
+
+    // 重载
+    let (status, json) = post(state, "/api/v1/rules/reload", Some(&key), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(json["generation"].as_u64().unwrap() >= 2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "plugin-system")]
+#[tokio::test]
+async fn test_plugins_check_update_requires_plugin_system() {
+    let (state, key) = common::test_app_state().await;
+    // 未注入 plugin_manager → 明确错误（不是 panic）
+    let (status, _) = post(state, "/api/v1/plugins/check-update", Some(&key), None).await;
+    assert!(
+        status == StatusCode::BAD_REQUEST || status == StatusCode::NOT_FOUND,
+        "unexpected status {status}"
+    );
+}

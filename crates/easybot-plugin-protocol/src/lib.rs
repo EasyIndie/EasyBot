@@ -23,9 +23,17 @@ mod message;
 pub use lifecycle::*;
 pub use message::*;
 
-/// 当前协议版本。握手时由插件回传，宿主校验兼容性。
+/// 当前协议版本。握手时由插件回传，宿主按**区间协商**选择共同最高版本。
 ///
-/// v1 内向后兼容的新增（插件可忽略）：`InitParams.instance`（多实例身份，
-/// 见 [`InstanceInfo`]）。因此引入多实例**不 bump 版本**：
-/// 旧插件收到未知字段会被 serde 忽略，行为退化为单实例。
-pub const PROTOCOL_VERSION: u32 = 1;
+/// v1 内向后兼容的新增（插件可忽略）：`InitParams.instance`（多实例身份）。
+/// v2 新增（向后兼容）：`protocol_min`/`protocol_max` 区间、必需/可选能力协商。
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// 宿主支持的最低协议版本（区间协商用）
+pub const PROTOCOL_MIN: u32 = 1;
+
+/// 宿主支持的最高协议版本（= [`PROTOCOL_VERSION`]）
+pub const PROTOCOL_MAX: u32 = PROTOCOL_VERSION;
+
+/// 宿主**必需**的能力（插件必须声明，否则拒绝加载；仅对显式声明能力的 v2+ 插件生效）
+pub const HOST_REQUIRED_CAPABILITIES: &[&str] = &["messages.send"];

@@ -207,6 +207,11 @@ impl PluginLoader {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
 
+            // 规则包（kind: rules）不是可执行适配器 → 不加载/不注册平台（E8/A4）
+            if Self::is_rules_pack(&path) {
+                continue;
+            }
+
             match self.load_single(&path).await {
                 Ok(result) => {
                     info!(
@@ -225,6 +230,15 @@ impl PluginLoader {
         }
 
         (succeeded, failed)
+    }
+
+    /// 是否为规则包目录（`plugin.yaml` 中 `kind: rules`）
+    pub fn is_rules_pack(dir: &Path) -> bool {
+        std::fs::read_to_string(dir.join("plugin.yaml"))
+            .ok()
+            .and_then(|t| PluginManifest::from_yaml(&t).ok())
+            .map(|m| m.is_rules())
+            .unwrap_or(false)
     }
 
     /// 加载单个插件目录（`plugin enable` 的热加载路径）。

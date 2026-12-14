@@ -32,20 +32,49 @@ impl PublisherTrust for TrustStore {
     }
 }
 
-/// 单个信任条目
+/// 信任键状态（E3：多钥 + 状态）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyStatus {
+    /// 生效（可验证安装）
+    #[default]
+    Active,
+    /// 已撤销/轮换失效
+    Revoked,
+}
+
+/// 单个信任条目（一把公钥）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrustEntry {
     /// 发布者标识
     pub publisher: String,
-    /// 发布者公钥指纹（base64 公钥前 16 字符）
+    /// 发布者公钥指纹（base64 公钥前 16 字符，仅用于展示/旧数据兼容）
     #[serde(rename = "publicKeyFingerprint")]
     pub public_key_fingerprint: String,
+    /// 完整公钥（base64）。有值时比对**完整公钥**；旧数据无此字段时回退指纹比对。
+    #[serde(rename = "publicKey", default, skip_serializing_if = "Option::is_none")]
+    pub public_key: Option<String>,
+    /// 该公钥的状态
+    #[serde(default)]
+    pub status: KeyStatus,
     /// 信任时间（RFC 3339）
     #[serde(rename = "trustedAt")]
     pub trusted_at: String,
 }
 
+impl TrustEntry {
+    /// 该条目是否匹配给定公钥（优先完整公钥比对）
+    pub fn matches_key(&self, public_key_b64: &str) -> bool {
+        match &self.public_key {
+            Some(k) => k == public_key_b64,
+            None => self.public_key_fingerprint == public_key_fingerprint(public_key_b64),
+        }
+    }
+}
+
 /// 用户级信任存储（`{home}/plugins/.trust`）
+///
+/// **一发布者可多钥**（E3）：轮换期间新旧钥并存，旧钥可标记 `revoked`。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TrustStore {
     pub publishers: Vec<TrustEntry>,
@@ -69,12 +98,22 @@ impl TrustStore {
         Ok(())
     }
 
-    /// 该发布者的**这把公钥**是否受信任
+    /// 该发布者的**这把公钥**是否受信任（且未被撤销）
     pub fn is_trusted(&self, publisher: &str, public_key_b64: &str) -> bool {
-        let fp = public_key_fingerprint(public_key_b64);
-        self.publishers
-            .iter()
-            .any(|e| e.publisher == publisher && e.public_key_fingerprint == fp)
+        self.publishers.iter().any(|e| {
+            e.publisher == publisher
+                && e.status == KeyStatus::Active
+                && e.matches_key(public_key_b64)
+        })
+    }
+
+    /// 该公钥是否已被撤销（不论是否信任过）
+    pub fn is_revoked(&self, publisher: &str, public_key_b64: &str) -> bool {
+        self.publishers.iter().any(|e| {
+            e.publisher == publisher
+                && e.status == KeyStatus::Revoked
+                && e.matches_key(public_key_b64)
+        })
     }
 
     /// 是否已信任该发布者（不考虑公钥——用于 UI 展示与首次提示判断）
@@ -82,17 +121,51 @@ impl TrustStore {
         self.publishers.iter().any(|e| e.publisher == publisher)
     }
 
-    /// 添加（或更新）一个发布者信任条目
+    /// 添加（或激活）一把发布者公钥；**同一发布者的其他公钥保留**（多钥并存）
     pub fn add(&mut self, publisher: &str, public_key_b64: &str) {
-        self.publishers.retain(|e| e.publisher != publisher);
+        if let Some(entry) = self
+            .publishers
+            .iter_mut()
+            .find(|e| e.publisher == publisher && e.matches_key(public_key_b64))
+        {
+            entry.public_key = Some(public_key_b64.to_string());
+            entry.status = KeyStatus::Active;
+            return;
+        }
         self.publishers.push(TrustEntry {
             publisher: publisher.to_string(),
             public_key_fingerprint: public_key_fingerprint(public_key_b64),
+            public_key: Some(public_key_b64.to_string()),
+            status: KeyStatus::Active,
             trusted_at: chrono::Utc::now().to_rfc3339(),
         });
     }
 
-    /// 移除发布者信任
+    /// 应用密钥轮换：新钥加入并生效，旧钥标记为已撤销（双重证明须由调用方验过）
+    pub fn apply_rotation(
+        &mut self,
+        publisher: &str,
+        old_public_key_b64: &str,
+        new_public_key_b64: &str,
+    ) {
+        for entry in self.publishers.iter_mut() {
+            if entry.publisher == publisher && entry.matches_key(old_public_key_b64) {
+                entry.status = KeyStatus::Revoked;
+            }
+        }
+        self.add(publisher, new_public_key_b64);
+    }
+
+    /// 撤销某把公钥（保留条目，不再受信任）
+    pub fn revoke(&mut self, publisher: &str, public_key_b64: &str) {
+        for entry in self.publishers.iter_mut() {
+            if entry.publisher == publisher && entry.matches_key(public_key_b64) {
+                entry.status = KeyStatus::Revoked;
+            }
+        }
+    }
+
+    /// 移除发布者的所有密钥
     pub fn remove(&mut self, publisher: &str) {
         self.publishers.retain(|e| e.publisher != publisher);
     }
@@ -118,6 +191,15 @@ impl CompositePublisherTrust {
 
 impl PublisherTrust for CompositePublisherTrust {
     fn is_trusted(&self, publisher: &str, public_key_b64: &str) -> bool {
+        // 撤销优先（E3）：本地已确认撤销的公钥永不受信任
+        if self
+            .store
+            .read()
+            .map(|s| s.is_revoked(publisher, public_key_b64))
+            .unwrap_or(false)
+        {
+            return false;
+        }
         // 配置侧：精确公钥匹配（内置默认列表 + 用户配置覆盖）
         if self
             .configured
@@ -152,16 +234,55 @@ mod tests {
     }
 
     #[test]
-    fn test_add_replaces_same_publisher() {
+    fn test_add_keeps_multiple_keys_per_publisher() {
         let mut store = TrustStore::default();
         let (_, v1) = super::super::generate_keypair();
         let (_, v2) = super::super::generate_keypair();
-        store.add("pub-a", &super::super::encode_public_key(&v1));
-        store.add("pub-a", &super::super::encode_public_key(&v2));
+        let k1 = super::super::encode_public_key(&v1);
+        let k2 = super::super::encode_public_key(&v2);
+        store.add("pub-a", &k1);
+        store.add("pub-a", &k2);
 
-        assert_eq!(store.publishers.len(), 1);
-        assert!(store.is_trusted("pub-a", &super::super::encode_public_key(&v2)));
-        assert!(!store.is_trusted("pub-a", &super::super::encode_public_key(&v1)));
+        assert_eq!(store.publishers.len(), 2, "multi-key must coexist");
+        assert!(store.is_trusted("pub-a", &k1));
+        assert!(store.is_trusted("pub-a", &k2));
+    }
+
+    #[test]
+    fn test_full_key_comparison_and_legacy_fingerprint_fallback() {
+        let mut store = TrustStore::default();
+        let (_, v1) = super::super::generate_keypair();
+        let k1 = super::super::encode_public_key(&v1);
+        store.add("pub-a", &k1);
+        // 同前缀但不同完整公钥不得受信任
+        let mut same_prefix = k1.clone();
+        same_prefix.push_str("tampered");
+        assert!(!store.is_trusted("pub-a", &same_prefix));
+        // 旧数据（无 publicKey 字段）回退指纹比对
+        let legacy = TrustStore {
+            publishers: vec![TrustEntry {
+                publisher: "pub-a".into(),
+                public_key_fingerprint: public_key_fingerprint(&k1),
+                public_key: None,
+                status: KeyStatus::Active,
+                trusted_at: String::new(),
+            }],
+        };
+        assert!(legacy.is_trusted("pub-a", &k1));
+    }
+
+    #[test]
+    fn test_rotation_revokes_old_key_and_activates_new() {
+        let mut store = TrustStore::default();
+        let (_, old) = super::super::generate_keypair();
+        let (_, new) = super::super::generate_keypair();
+        let old_k = super::super::encode_public_key(&old);
+        let new_k = super::super::encode_public_key(&new);
+        store.add("pub-a", &old_k);
+        store.apply_rotation("pub-a", &old_k, &new_k);
+        assert!(!store.is_trusted("pub-a", &old_k));
+        assert!(store.is_revoked("pub-a", &old_k));
+        assert!(store.is_trusted("pub-a", &new_k));
     }
 
     #[test]

@@ -324,6 +324,41 @@ jobs:
           if-no-files-found: error
 
   # ── Human approval before any public publishing ──
+  # E5：Cross Build 成功 ≠ 原生运行成功；仅对有原生 runner 的目标跑真实启动。
+  # （静态 include 与 targets.json 的 nativeRunner != null 一一对应；
+  #  `cargo test targets_single_source` 断言两边一致，防漂移。）
+  native-smoke:
+    needs: [build-binaries, prepare-release]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            suffix: ""
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            suffix: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            suffix: ".exe"
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            suffix: ".exe"
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: easybot-${{ matrix.target }}
+          path: smoke
+      - name: Native smoke (easybot --version)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd smoke
+          chmod +x "easybot-${{ matrix.target }}${{ matrix.suffix }}" 2>/dev/null || true
+          ./easybot-${{ matrix.target }}${{ matrix.suffix }} --version
+
   approve-commercial-release:
     needs: [build-binaries, prepare-release, verify]
     runs-on: ubuntu-latest
@@ -396,14 +431,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          expected=(
-            "easybot-x86_64-unknown-linux-musl"
-            "easybot-aarch64-unknown-linux-musl"
-            "easybot-x86_64-apple-darwin"
-            "easybot-aarch64-apple-darwin"
-            "easybot-x86_64-pc-windows-msvc.exe"
-            "easybot-aarch64-pc-windows-msvc.exe"
+          # E5 单一真值：从 targets.json 生成预期资产名（不再硬编码 6 个 triple）
+          expected=()
+          while IFS= read -r line; do expected+=("$line"); done < <(
+            jq -r '.targets[] | "easybot-" + .triple + .suffix' targets.json
           )
+          [ "${#expected[@]}" -eq 6 ] || { echo "::error::targets.json should define 6 targets, got ${#expected[@]}"; exit 1; }
 
           for asset in "${expected[@]}"; do
             matches=(easybot-*/"$asset")

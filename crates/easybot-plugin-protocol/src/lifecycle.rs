@@ -8,17 +8,87 @@ use crate::message::ErrorKind;
 /// `handshake` 的结果：插件自述。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HandshakeResult {
-    /// 插件实现的协议版本，宿主须与 [`crate::PROTOCOL_VERSION`] 校验。
+    /// 插件实现的协议版本（单值；v1 风格，等价于区间 `[protocol, protocol]`）
     pub protocol: u32,
     /// 平台唯一标识（参与会话 key）。
     pub platform: String,
     /// 人类可读显示名。
     pub display_name: String,
-    /// SDK 版本。
+    /// SDK 版本（信息字段）。
     pub sdk_version: u32,
     /// 能力声明（`CapabilityName` 的字符串形式）。
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// 协议版本区间下界（v2 新增；旧插件不填 → 退化为 `[protocol, protocol]`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_min: Option<u32>,
+    /// 协议版本区间上界（v2 新增）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_max: Option<u32>,
+    /// 必需能力（v2 新增；缺失即拒绝加载）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_capabilities: Vec<String>,
+    /// 可选能力（v2 新增；缺失可降级运行并记入协商结果）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_capabilities: Vec<String>,
+}
+
+impl HandshakeResult {
+    /// 插件声明的协议区间（缺省用 `protocol` 单值）
+    pub fn protocol_range(&self) -> (u32, u32) {
+        match (self.protocol_min, self.protocol_max) {
+            (Some(min), Some(max)) => (min, max),
+            (Some(min), None) => (min, self.protocol.max(min)),
+            (None, Some(max)) => (self.protocol.min(max), max),
+            (None, None) => (self.protocol, self.protocol),
+        }
+    }
+}
+
+/// 协议与能力协商结果（E2：可查询运行记录）
+///
+/// 保存宿主/插件各自的协议区间、最终协商版本、必需能力是否满足、可选能力的
+/// 降级结果。宿主将其写入插件目录的握手缓存并供 API/UI 读取。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NegotiationOutcome {
+    /// 宿主支持的协议区间下界
+    pub host_min: u32,
+    /// 宿主支持的协议区间上界
+    pub host_max: u32,
+    /// 插件声明的协议区间下界
+    pub plugin_min: u32,
+    /// 插件声明的协议区间上界
+    pub plugin_max: u32,
+    /// 最终协商版本
+    pub negotiated_protocol: u32,
+    /// 宿主必需的能力（必须全部在插件已声明能力中出现）
+    #[serde(default)]
+    pub required_capabilities: Vec<String>,
+    /// 缺失的必需能力（非空 → 拒绝加载）
+    #[serde(default)]
+    pub missing_required: Vec<String>,
+    /// 缺失的可选能力（降级运行，记入此列表）
+    #[serde(default)]
+    pub degraded_optional: Vec<String>,
+}
+
+impl NegotiationOutcome {
+    /// 协商是否成功（协议有交集且必需能力全部满足）
+    pub fn is_ok(&self) -> bool {
+        self.missing_required.is_empty()
+    }
+}
+
+/// 计算协议区间交集的最大版本（无交集 → `None`）
+pub fn negotiate_protocol(
+    host_min: u32,
+    host_max: u32,
+    plugin_min: u32,
+    plugin_max: u32,
+) -> Option<u32> {
+    let lo = host_min.max(plugin_min);
+    let hi = host_max.min(plugin_max);
+    (lo <= hi).then_some(hi)
 }
 
 /// 插件实例身份（RFC-0002 多实例）。
@@ -177,13 +247,41 @@ mod tests {
     #[test]
     fn handshake_roundtrip() {
         let hs = HandshakeResult {
-            protocol: 1,
+            protocol: 2,
             platform: "ipc-mock".into(),
             display_name: "IPC Mock".into(),
             sdk_version: 1,
             capabilities: vec!["messages.send".into()],
+            protocol_min: Some(1),
+            protocol_max: Some(2),
+            required_capabilities: vec!["messages.send".into()],
+            optional_capabilities: vec![],
         };
         assert_eq!(roundtrip(&hs), hs);
+        assert_eq!(hs.protocol_range(), (1, 2));
+    }
+
+    #[test]
+    fn protocol_range_negative_uses_equality() {
+        let mut hs: HandshakeResult = serde_json::from_str(
+            r#"{"protocol":1,"platform":"p","display_name":"d","sdk_version":1}"#,
+        )
+        .unwrap();
+        assert_eq!(hs.protocol_range(), (1, 1));
+        hs.protocol_min = Some(1);
+        hs.protocol_max = None;
+        assert_eq!(hs.protocol_range(), (1, 1));
+        hs.protocol = 2;
+        assert_eq!(hs.protocol_range(), (1, 2));
+    }
+
+    #[test]
+    fn protocol_negotiation_picks_highest_common() {
+        assert_eq!(negotiate_protocol(1, 2, 1, 1), Some(1));
+        assert_eq!(negotiate_protocol(1, 2, 1, 2), Some(2));
+        assert_eq!(negotiate_protocol(1, 2, 2, 3), Some(2));
+        assert_eq!(negotiate_protocol(1, 2, 3, 3), None);
+        assert_eq!(negotiate_protocol(1, 2, 1, 0), None);
     }
 
     #[test]

@@ -148,8 +148,14 @@ where
                 protocol: PROTOCOL_VERSION,
                 platform: adapter.platform_name().to_string(),
                 display_name: adapter.display_name().to_string(),
-                sdk_version: 1,
+                sdk_version: crate::SDK_COMPATIBILITY_VERSION,
                 capabilities,
+                // 协议区间协商（E2）：声明支持 [PROTOCOL_MIN, PROTOCOL_MAX]
+                protocol_min: Some(easybot_plugin_protocol::PROTOCOL_MIN),
+                protocol_max: Some(easybot_plugin_protocol::PROTOCOL_MAX),
+                // 必需能力由宿主根据 HOST_REQUIRED_CAPABILITIES 判定（空 = 用宿主默认）
+                required_capabilities: Vec::new(),
+                optional_capabilities: Vec::new(),
             };
             (Response::ok(id, json!(result)), false)
         }

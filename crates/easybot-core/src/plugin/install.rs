@@ -145,6 +145,7 @@ pub fn synthesize_manifest(
         author: Some(source.publisher.clone()),
         library: None,
         protocol: Some(1),
+        kind: meta.kind.clone(),
         // 进程外插件：产物即入口可执行文件，清单用 `command`
         command: artifact.library.clone(),
         runtime: Some("process".to_string()),
@@ -289,6 +290,22 @@ pub fn check_easybot_range(range: &str, current: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// 入口文件 SHA256（十六进制小写）
+///
+/// 用于 Runtime 证据绑定：**同版本号不同二进制不得复用**旧的验证记录（E1）。
+pub fn entry_digest(plugin_dir: &Path, manifest: &PluginManifest) -> Option<String> {
+    use sha2::Digest;
+    let path = manifest
+        .command_path(plugin_dir)
+        .or_else(|_| manifest.library_path(plugin_dir))
+        .ok()?;
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(&bytes);
+    let out = hasher.finalize();
+    Some(out.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,6 +394,8 @@ mod tests {
                 channel,
                 requires: None,
                 deprecated: false,
+                kind: None,
+                changelog: None,
                 artifacts: Default::default(),
             }
         }
@@ -413,6 +432,7 @@ mod tests {
         std::fs::write(staging.join("libx.so"), b"x").unwrap();
 
         let manifest = PluginManifest {
+            kind: None,
             name: "demo".into(),
             display_name: Some("Demo".into()),
             description: None,
@@ -450,6 +470,7 @@ mod tests {
         std::fs::create_dir_all(&staging).unwrap();
 
         let manifest = PluginManifest {
+            kind: None,
             name: "demo".into(),
             display_name: None,
             description: None,
@@ -483,6 +504,7 @@ mod tests {
         std::fs::write(staging.join("new.so"), b"new").unwrap();
 
         let manifest = PluginManifest {
+            kind: None,
             name: "demo".into(),
             display_name: None,
             description: None,

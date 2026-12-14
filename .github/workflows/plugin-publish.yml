@@ -73,7 +73,8 @@ jobs:
             echo "is_plugin=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # ── 1. 交叉编译 6 target（公开 action，不引用仓库内部 action） ──
+  # ── 1. 交叉编译 6 target（静态矩阵；与 targets.json 对齐由主仓测试守。
+  #      作者想裁剪平台：删掉下方 matrix.include 中对应条目（市场只展示实际发布 target）） ──
   build:
     name: Build ${{ matrix.target }}
     needs: guard
@@ -191,6 +192,63 @@ jobs:
           path: artifacts/
           if-no-files-found: error
 
+  # ── 1.5 原生运行验证（Native Smoke，E5）──
+  # Cross Build 成功 ≠ 目标平台运行成功：对有原生 runner 的目标跑一次真实启动；
+  # 无原生 runner 的目标（如 aarch64-linux / x86_64-darwin）仅做交叉构建，
+  # 视为“未完成原生验证”（不以交叉构建冒充运行通过）。
+  native-smoke:
+    name: Native smoke ${{ matrix.target }}
+    needs: [guard, build]
+    if: needs.guard.outputs.is_plugin == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4
+        with:
+          name: artifact-${{ matrix.target }}
+          path: smoke
+      - name: Run native smoke (empty stdin → clean exit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd smoke
+          suffixed=$(jq -r .suffixed metadata.json)
+          chmod +x "$suffixed" 2>/dev/null || true
+          # 插件进程读 stdin 逐行 JSON：空输入立即 EOF → 进程应退出 0
+          printf '' | timeout 10 "./$suffixed"
+
+  # ── 1.8 Conformance 门禁（E7）──
+  # 插件必须通过共享契约测试（adapter-kit::conformance）才能发布。
+  conformance:
+    name: Conformance gate
+    needs: guard
+    if: needs.guard.outputs.is_plugin == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - name: Run conformance contract tests
+        run: |
+          set -euo pipefail
+          if [ ! -f tests/conformance.rs ]; then
+            echo "::error::缺少 tests/conformance.rs — 发布门禁要求运行共享契约测试（用 easybot plugin new 重新生成模板）"
+            exit 1
+          fi
+          cargo test --test conformance
+
   # ── 2. secret 扫描（VS Code 教训：含密钥即阻断发布） ──
   # 用 gitleaks 二进制直接跑（免 GITLEAKS_LICENSE 授权）：gitleaks-action 较新版本
   # 强制要求付费 license，自包含模板不能依赖外部 secret。主仓（非插件工程）经
@@ -219,7 +277,7 @@ jobs:
   publish:
     name: Sign and release
     runs-on: ubuntu-latest
-    needs: [build, secret-scan]
+    needs: [build, secret-scan, conformance, native-smoke]
     permissions:
       contents: write
     steps:
@@ -284,6 +342,32 @@ jobs:
           for f in downloads/artifact-*/sign.json; do
             [ "$(jq -r .public_key "$f")" = "$first_pk" ] || { echo "产物公钥不一致: $f" >&2; exit 1; }
           done
+
+      - name: Build offline bundle (E4)
+        # 全平台单文件 Bundle：发布资产额外提供一个 {name}-{version}-bundle.zip
+        # （清单签名 + 逐平台产物 sha256/签名），供 `plugin install --file bundle.zip` 离线安装。
+        env:
+          PUBLISHER_PRIVATE_KEY: ${{ secrets.PUBLISHER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          args=()
+          for dir in downloads/artifact-*/; do
+            triple=$(jq -r .triple "$dir/metadata.json")
+            suffixed=$(jq -r .suffixed "$dir/metadata.json")
+            args+=(--artifact "${triple}=$dir/$suffixed")
+          done
+          extra=()
+          [ -f conformance.json ] && extra+=(--conformance conformance.json)
+          [ -f README.md ] && extra+=(--readme README.md)
+          easybot-plugin-sign bundle \
+            --key "$PUBLISHER_PRIVATE_KEY" \
+            --publisher "${{ steps.meta.outputs.publisher }}" \
+            --name "${{ steps.meta.outputs.plugin-name }}" \
+            --version "${{ steps.meta.outputs.version }}" \
+            --plugin-yaml plugin.yaml \
+            --out "release-assets/${{ steps.meta.outputs.plugin-name }}-${{ steps.meta.outputs.version }}-bundle.zip" \
+            "${args[@]}" "${extra[@]}"
 
       - name: Assemble easybot-plugin.json + checksums.txt
         run: |

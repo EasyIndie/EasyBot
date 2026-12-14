@@ -698,7 +698,7 @@ impl crate::QqAdapter {
                     "qq",
                     serde_json::to_value(&inbound).unwrap_or_default(),
                 );
-                event_bus.publish(event);
+                event_bus.publish_inbound(event).await;
             }
             "GROUP_AT_MESSAGE_CREATE" => {
                 let msg_event: crate::types::QqGroupMessageEvent =
@@ -777,7 +777,7 @@ impl crate::QqAdapter {
                     "qq",
                     serde_json::to_value(&inbound).unwrap_or_default(),
                 );
-                event_bus.publish(event);
+                event_bus.publish_inbound(event).await;
             }
             "GROUP_MESSAGE_CREATE" => {
                 let msg_event: crate::types::QqGroupMessageCreateEvent =
@@ -881,7 +881,7 @@ impl crate::QqAdapter {
                     "qq",
                     serde_json::to_value(&inbound).unwrap_or_default(),
                 );
-                event_bus.publish(event);
+                event_bus.publish_inbound(event).await;
             }
             "C2C_MESSAGE_CREATE" => {
                 let msg_event: crate::types::QqC2cMessageEvent =
@@ -947,7 +947,7 @@ impl crate::QqAdapter {
                     "qq",
                     serde_json::to_value(&inbound).unwrap_or_default(),
                 );
-                event_bus.publish(event);
+                event_bus.publish_inbound(event).await;
             }
             _ => {}
         }

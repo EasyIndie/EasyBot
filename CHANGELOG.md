@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+### Added
+
+- **插件生态与扩展契约（Epic #260，v4.2 冻结基线）**：
+  - 消息管线（E10）：`EventBus::publish_inbound` 统一入站入口（8+1 处迁移）、
+    `AdapterManager::send_message` 出站 Guard/Transform、`message.blocked` 事件、
+    有界等待与失败策略授权、管线计数；ADR 见 `docs/other/plugin-pipeline-adr.md`。
+  - 契约（E1/E2）：能力三轴证据（Declared / Conformance Evidence / Runtime Verification）、
+    协议 v2 区间协商 + 必需/可选能力协商 + 7 项迁移矩阵、`.handshake.json` 握手缓存。
+  - 信任（E3）：TrustStore 多钥/状态/完整公钥比对、轮换双重证明、
+    撤销列表防回滚、安装信任优先级；CLI `plugin revoke|rotate|revocations-import`。
+  - 分发（E4/E5/E6）：离线 Bundle（`plugin pack` / `install --file .zip`，清单签名 + zip-slip 防护）、
+    `targets.json` 单一真值 + CI matrix/native smoke、市场更新信息与 `check-update`。
+  - 规则包（E8/E9/E11/E12/E13）：Rules DSL + 校验器 + 6 类示例、Guard/Transform/Observe 引擎、
+    不可变快照热加载、命中日志与 `/api/v1/rules*`。
+  - 发布门禁（E7）：`plugin conformance` CLI + 脚手架契约测试 + CI conformance job。
+  - Windows Job Object 插件内存上限（#274）；管理后台插件页展示能力证据/协商/可更新/更新说明；
+    `/api/v1/metrics` 暴露 `easybot_pipeline_*`。
+
 ## [0.0.52] - 2026-12-14
 
 ### Fixed

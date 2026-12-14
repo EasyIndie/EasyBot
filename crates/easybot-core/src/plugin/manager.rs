@@ -28,8 +28,10 @@ use super::manifest::PluginManifest;
 use super::registry::PluginRegistry;
 use super::registry::github::GitHubRegistry;
 use super::registry::types::{PluginChannel, PluginSource, PluginVersionMeta};
-use super::signing::trust::{CompositePublisherTrust, TrustStore};
-use super::signing::{PluginSignature, SigningError, parse_public_key, verify_artifact};
+use super::signing::trust::{CompositePublisherTrust, PublisherTrust, TrustStore};
+use super::signing::{
+    PluginSignature, SIGNATURE_SCHEMA_VERSION, SigningError, parse_public_key, verify_artifact,
+};
 use crate::adapter::AdapterManager;
 use crate::bus::EventBus;
 use crate::types::config::PluginConfig;
@@ -43,6 +45,8 @@ use tokio::sync::{Mutex, RwLock};
 #[derive(Debug, Clone)]
 pub struct InstalledPlugin {
     pub name: String,
+    /// 插件类型：`adapter`（缺省）| `rules`（声明式规则包）
+    pub kind: String,
     pub display_name: Option<String>,
     pub description: Option<String>,
     pub version: String,
@@ -58,6 +62,18 @@ pub struct InstalledPlugin {
     pub platform: Option<String>,
     /// 加载失败原因（未加载且非禁用时）
     pub load_error: Option<String>,
+    /// 能力三轴证据（按能力维度；E1）
+    pub capabilities: Vec<super::capability::CapabilityEvidence>,
+    /// 协议/能力协商结果（来自握手缓存；E2）
+    pub negotiation: Option<easybot_plugin_protocol::NegotiationOutcome>,
+    /// 市场最新版本（来自 `.update.json` 缓存；E6）
+    pub latest_version: Option<String>,
+    /// 是否存在更新（本地版本 vs 缓存；E6）
+    pub has_update: bool,
+    /// 最新版本变更日志（`.update.json`；E6）
+    pub changelog: Option<String>,
+    /// 该插件实际发布/适用的 target 平台（`.update.json` 或当前宿主 triple）
+    pub targets: Vec<String>,
 }
 
 /// 安装请求
@@ -127,6 +143,9 @@ pub struct PluginManager {
     registries: RwLock<Vec<Arc<dyn PluginRegistry>>>,
     trust_store: Arc<std::sync::RwLock<TrustStore>>,
     trust_path: PathBuf,
+    /// 撤销存储（`{plugins_dir}/.revocations.json`，E3 接线）
+    revocations: Arc<std::sync::RwLock<super::signing::revocation::RevocationStore>>,
+    revocations_path: PathBuf,
     config: Arc<RwLock<PluginConfig>>,
     loader: Arc<PluginLoader>,
     adapter_manager: Arc<AdapterManager>,
@@ -165,6 +184,10 @@ impl PluginManager {
     ) -> Self {
         let trust_path = plugins_dir.join(".trust");
         let trust_store = Arc::new(std::sync::RwLock::new(TrustStore::load(&trust_path)));
+        let revocations_path = plugins_dir.join(".revocations.json");
+        let revocations = Arc::new(std::sync::RwLock::new(
+            super::signing::revocation::RevocationStore::load(&revocations_path),
+        ));
         let cfg = config.read().await;
 
         let policy = if production && !cfg.allow_untrusted {
@@ -188,6 +211,8 @@ impl PluginManager {
             registries: RwLock::new(registries),
             trust_store,
             trust_path,
+            revocations,
+            revocations_path,
             config,
             loader,
             adapter_manager,
@@ -235,6 +260,14 @@ impl PluginManager {
         let mut platforms = HashMap::new();
         for (dir_name, result) in &named {
             platforms.insert(dir_name.clone(), result.platform_name.clone());
+        }
+        // Runtime Verification 证据（E1 / A3）：加载（握手+初始化）成功即记为探测通过
+        for (dir_name, _) in &named {
+            self.record_runtime_evidence(dir_name).await;
+        }
+        // Runtime Verification 证据（E1 / A3）：加载（握手+初始化）成功即记为探测通过
+        for (dir_name, _) in &named {
+            self.record_runtime_evidence(dir_name).await;
         }
         let mut failures = HashMap::new();
         for (path, err) in &failed {
@@ -323,6 +356,7 @@ impl PluginManager {
                 Err(e) => {
                     out.push(InstalledPlugin {
                         name,
+                        kind: "adapter".to_string(),
                         display_name: None,
                         description: None,
                         version: String::new(),
@@ -333,6 +367,12 @@ impl PluginManager {
                         publisher: None,
                         platform: None,
                         load_error: Some(format!("manifest parse error: {e}")),
+                        capabilities: Vec::new(),
+                        negotiation: None,
+                        latest_version: None,
+                        has_update: false,
+                        changelog: None,
+                        targets: Vec::new(),
                     });
                     continue;
                 }
@@ -349,8 +389,55 @@ impl PluginManager {
             let platform = lookup.iter().find_map(|n| platforms.get(*n)).cloned();
             let load_error = lookup.iter().find_map(|n| failures.get(*n)).cloned();
 
+            // 能力三轴证据（E1）：握手缓存 + conformance.json（独立证据）+ runtime 记录
+            let handshake = super::capability::HandshakeCache::load(&path);
+            let declared = handshake
+                .as_ref()
+                .map(|h| h.capabilities.clone())
+                .unwrap_or_default();
+            let conformance = super::capability::load_conformance_evidence(&path);
+            let evidence_doc = super::capability::load_runtime_evidence(&self.plugins_dir);
+            let env = super::capability::RuntimeEnv::current(Vec::new());
+            let digest = crate::plugin::install::entry_digest(&path, &manifest).unwrap_or_default();
+            let runtime = super::capability::find_runtime_record(
+                &evidence_doc,
+                &manifest.name,
+                &manifest.version,
+                &digest,
+                &env,
+            );
+            let capabilities = super::capability::merge_capability_evidence(
+                &declared,
+                conformance.as_ref(),
+                runtime,
+            );
+            let negotiation = handshake.as_ref().and_then(|h| h.negotiation.clone());
+
+            // 市场更新信息（E6）：只读本地缓存（离线可用）
+            let update = super::update_cache::UpdateCache::load(&path);
+            let latest_version = update.as_ref().map(|u| u.latest_version.clone());
+            let has_update = update
+                .as_ref()
+                .map(|u| u.has_update_over(&manifest.version))
+                .unwrap_or(false);
+            let changelog = update.as_ref().and_then(|u| u.changelog.clone());
+            let targets = update
+                .as_ref()
+                .map(|u| u.targets.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| {
+                    current_target_triple()
+                        .map(|t| vec![t.to_string()])
+                        .unwrap_or_default()
+                });
+
             out.push(InstalledPlugin {
                 name: manifest.name.clone(),
+                kind: if manifest.is_rules() {
+                    "rules".to_string()
+                } else {
+                    "adapter".to_string()
+                },
                 display_name: manifest.display_name.clone(),
                 description: manifest.description.clone(),
                 version: manifest.version.clone(),
@@ -361,7 +448,87 @@ impl PluginManager {
                 publisher: publisher.or_else(|| manifest.author.clone()),
                 platform,
                 load_error,
+                capabilities,
+                negotiation,
+                latest_version,
+                has_update,
+                changelog,
+                targets,
             });
+        }
+        out
+    }
+
+    /// 刷新市场更新信息缓存（E6）
+    ///
+    /// 逐个已安装插件查询市场最新版本，写 `{plugin_dir}/.update.json`（含支持平台与
+    /// 变更日志）。**离线可用**：列表只读缓存；本方法才打网络，失败逐插件报告。
+    pub async fn refresh_update_cache(
+        &self,
+        only: Option<&str>,
+    ) -> Vec<(String, Result<super::update_cache::UpdateCache, String>)> {
+        let mut out = Vec::new();
+        let installed = self.list_installed().await;
+        let regs = self.registries.read().await.clone();
+        for p in installed {
+            if let Some(filter) = only
+                && p.name != filter
+            {
+                continue;
+            }
+            let res: Result<super::update_cache::UpdateCache, String> = async {
+                let (registry, source) = resolve_source(&regs, None, &p.name)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let versions = registry
+                    .versions_for(&source, 50)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let meta = pick_version(&versions, PluginChannel::Stable)
+                    .ok_or_else(|| "no stable version available".to_string())?;
+                let mut targets: Vec<String> = meta.artifacts.keys().cloned().collect();
+                targets.sort();
+                let cache = super::update_cache::UpdateCache {
+                    schema_version: 1,
+                    latest_version: meta.version.clone(),
+                    channel: meta.channel,
+                    targets,
+                    changelog: meta.changelog.clone(),
+                    checked_at: chrono::Utc::now().timestamp_millis(),
+                };
+                cache
+                    .save(&self.plugins_dir.join(&p.name))
+                    .map_err(|e| e.to_string())?;
+                Ok(cache)
+            }
+            .await;
+            out.push((p.name, res));
+        }
+        out
+    }
+
+    /// 市场目录 + 版本元数据（E6/A5）：`with_versions` 时逐源拉版本列表（失败降级为空）
+    pub async fn search_catalog_with_versions(
+        &self,
+        query: Option<&str>,
+        channel: PluginChannel,
+    ) -> Vec<(PluginSource, Vec<PluginVersionMeta>)> {
+        let sources = self.search_catalog(query).await;
+        let regs = self.registries.read().await.clone();
+        let mut out = Vec::with_capacity(sources.len());
+        for source in sources {
+            let versions = match resolve_source(&regs, Some(&source.publisher), &source.name).await
+            {
+                Ok((registry, _)) => registry
+                    .versions_for(&source, 20)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|v| v.channel == channel)
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
+            out.push((source, versions));
         }
         out
     }
@@ -420,6 +587,14 @@ impl PluginManager {
         let _guard = self.op_lock.lock().await;
 
         if let Some(file) = &req.file {
+            let is_zip = file
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("zip"))
+                .unwrap_or(false);
+            if is_zip {
+                return self.install_from_bundle(file, &req).await;
+            }
             return self.install_from_file(file, &req).await;
         }
 
@@ -532,6 +707,15 @@ impl PluginManager {
         let content = std::fs::read_to_string(&manifest_path)?;
         let mut manifest = parse_manifest_yaml(&content)?;
         manifest.enabled = Some(enabled);
+
+        // 规则包只切换 enabled 开关（无适配器可启停）
+        if manifest.is_rules() {
+            let yaml = serde_yaml::to_string(&manifest)?;
+            let tmp = dir.join("plugin.yaml.tmp");
+            std::fs::write(&tmp, yaml)?;
+            std::fs::rename(&tmp, &manifest_path)?;
+            return Ok(enabled);
+        }
 
         // temp + rename 原子改写（防半写损坏清单）
         let yaml = serde_yaml::to_string(&manifest)?;
@@ -663,6 +847,54 @@ impl PluginManager {
         self.loader.unload(platform).await;
     }
 
+    /// 写入 Runtime Verification 证据（E1 / A3）：插件加载（握手+初始化）成功后的探测记录
+    ///
+    /// 绑定：插件版本 + 入口文件摘要、宿主版本、OS/架构、权限集合（当前无）、探测器版本。
+    /// 同版本号不同二进制 → 摘要变化 → 旧记录不复用。
+    async fn record_runtime_evidence(&self, name: &str) {
+        use super::capability::{
+            HandshakeCache, RuntimeEnv, RuntimeEvidenceRecord, RuntimeResult, RuntimeStatus,
+            capability_key, load_runtime_evidence, parse_capabilities, save_runtime_evidence,
+            upsert_runtime_record,
+        };
+        let dir = self.plugins_dir.join(name);
+        let Ok(Some(manifest)) = self.read_installed_manifest(name).await else {
+            return;
+        };
+        let Some(digest) = super::install::entry_digest(&dir, &manifest) else {
+            return;
+        };
+        let declared = HandshakeCache::load(&dir)
+            .map(|h| h.capabilities)
+            .unwrap_or_default();
+        let (known, _) = parse_capabilities(&declared);
+        let results: Vec<RuntimeResult> = known
+            .iter()
+            .map(|c| RuntimeResult {
+                capability: capability_key(c).to_string(),
+                status: RuntimeStatus::Verified,
+            })
+            .collect();
+        let env = RuntimeEnv::current(Vec::new());
+        let record = RuntimeEvidenceRecord {
+            plugin: manifest.name.clone(),
+            plugin_version: manifest.version.clone(),
+            plugin_digest: digest,
+            host_version: env.host_version,
+            os: env.os,
+            arch: env.arch,
+            permissions: env.permissions,
+            probe_version: env.probe_version,
+            verified_at: chrono::Utc::now().timestamp_millis(),
+            results,
+        };
+        let mut doc = load_runtime_evidence(&self.plugins_dir);
+        upsert_runtime_record(&mut doc, record);
+        if let Err(e) = save_runtime_evidence(&self.plugins_dir, &doc) {
+            tracing::debug!(error = %e, "failed to save runtime evidence");
+        }
+    }
+
     /// 显式信任发布者（写入 `{plugins_dir}/.trust`）
     ///
     /// 先校验公钥格式（ed25519 base64），防止坏数据进 `.trust`。
@@ -682,6 +914,100 @@ impl PluginManager {
         trust.save(&self.trust_path)
     }
 
+    /// 撤销这把公钥（写入 `.trust` 状态 + 本地撤销记录 `.revocations.json`，E3）
+    pub async fn revoke_key(
+        &self,
+        publisher: &str,
+        public_key_b64: &str,
+    ) -> Result<(), PluginManagerError> {
+        parse_public_key(public_key_b64)?;
+        let mut trust = self
+            .trust_store
+            .write()
+            .map_err(|_| SigningError::Other("trust store lock poisoned".to_string()))?;
+        trust.revoke(publisher, public_key_b64);
+        std::fs::create_dir_all(&self.plugins_dir)?;
+        trust.save(&self.trust_path)?;
+        drop(trust);
+        let mut rev = self
+            .revocations
+            .write()
+            .map_err(|_| SigningError::Other("revocation store lock poisoned".to_string()))?;
+        rev.add_local(super::signing::revocation::RevocationRecord {
+            publisher: publisher.to_string(),
+            key_fingerprint: super::signing::public_key_fingerprint(public_key_b64),
+            revoked_at: chrono::Utc::now().to_rfc3339(),
+            reason: "local revocation".to_string(),
+        });
+        rev.save(&self.revocations_path)
+            .map_err(|e| PluginManagerError::Other(e.to_string()))
+    }
+
+    /// 应用密钥轮换（双重证明验过后：新钥生效，旧钥标记已撤销）
+    pub async fn rotate_key(
+        &self,
+        publisher: &str,
+        old_public_key_b64: &str,
+        new_public_key_b64: &str,
+        statement: &super::signing::rotation::RotationStatement,
+    ) -> Result<(), PluginManagerError> {
+        statement
+            .verify_with(old_public_key_b64, new_public_key_b64)
+            .map_err(|e| PluginManagerError::Other(format!("rotation statement: {e}")))?;
+        if statement.publisher_id != publisher {
+            return Err(PluginManagerError::Other(
+                "rotation statement publisherId mismatch".into(),
+            ));
+        }
+        parse_public_key(new_public_key_b64)?;
+        let mut trust = self
+            .trust_store
+            .write()
+            .map_err(|_| SigningError::Other("trust store lock poisoned".to_string()))?;
+        trust.apply_rotation(publisher, old_public_key_b64, new_public_key_b64);
+        std::fs::create_dir_all(&self.plugins_dir)?;
+        trust.save(&self.trust_path)?;
+        Ok(())
+    }
+
+    /// 导入官方签名的撤销列表（验签 + 防回滚 + 记录单调）
+    pub fn import_revocation_list(
+        &self,
+        list: &super::signing::revocation::RevocationList,
+        official_public_key_b64: &str,
+    ) -> Result<super::signing::revocation::ApplyOutcome, PluginManagerError> {
+        list.verify(official_public_key_b64)
+            .map_err(|e| PluginManagerError::Other(format!("revocation list: {e}")))?;
+        let mut rev = self
+            .revocations
+            .write()
+            .map_err(|_| SigningError::Other("revocation store lock poisoned".to_string()))?;
+        let outcome = rev
+            .apply_remote(list)
+            .map_err(|e| PluginManagerError::Other(format!("revocation list: {e}")))?;
+        std::fs::create_dir_all(&self.plugins_dir)?;
+        rev.save(&self.revocations_path)
+            .map_err(|e| PluginManagerError::Other(e.to_string()))?;
+        Ok(outcome)
+    }
+
+    /// 该公钥是否已撤销（本地 `.trust` + `.revocations.json`）
+    pub fn is_key_revoked(&self, publisher: &str, public_key_b64: &str) -> bool {
+        let fp = super::signing::public_key_fingerprint(public_key_b64);
+        let in_revocations = self
+            .revocations
+            .read()
+            .map(|r| r.is_revoked(publisher, &fp))
+            .unwrap_or(false);
+        if in_revocations {
+            return true;
+        }
+        self.trust_store
+            .read()
+            .map(|t| t.is_revoked(publisher, public_key_b64))
+            .unwrap_or(false)
+    }
+
     /// 读取已安装插件的清单（未安装返回 `None`）
     pub async fn read_installed_manifest(
         &self,
@@ -694,6 +1020,172 @@ impl PluginManager {
         }
         let content = std::fs::read_to_string(&manifest_path)?;
         Ok(Some(parse_manifest_yaml(&content)?))
+    }
+
+    /// 离线安装规则包（`kind: rules`，E8/A4）
+    ///
+    /// 规则包是**声明式数据**（无可执行代码）：不跑 ABI/二进制校验，不动适配器；
+    /// 但**必须**通过 Rules 校验器：`rules/*.yaml` 非空且全部通过 `parse_and_validate`。
+    async fn install_rules_pack(
+        &self,
+        dir: &Path,
+        manifest: &PluginManifest,
+        req: &InstallRequest,
+    ) -> Result<InstallOutcome, PluginManagerError> {
+        let rules_dir = dir.join("rules");
+        let entries: Vec<PathBuf> = std::fs::read_dir(&rules_dir)
+            .map_err(|_| {
+                PluginManagerError::Other(format!(
+                    "rules pack '{}' missing rules/ directory",
+                    manifest.name
+                ))
+            })?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml"))
+            .collect();
+        if entries.is_empty() {
+            return Err(PluginManagerError::Other(format!(
+                "rules pack '{}' has no rules/*.yaml",
+                manifest.name
+            )));
+        }
+        for f in &entries {
+            let text = std::fs::read_to_string(f)?;
+            crate::rules::validate::parse_and_validate(&text).map_err(|e| {
+                PluginManagerError::Other(format!(
+                    "rules pack '{}' file {}: {e}",
+                    manifest.name,
+                    f.display()
+                ))
+            })?;
+        }
+
+        // 已安装 → 降级/同版本保护
+        let installed = self.read_installed_manifest(&manifest.name).await?;
+        if let Some(inst) = &installed
+            && !req.allow_downgrade
+            && is_newer_than(&inst.version, &manifest.version)
+        {
+            return Err(PluginManagerError::DowngradeNotAllowed {
+                name: manifest.name.clone(),
+                installed: inst.version.clone(),
+                available: manifest.version.clone(),
+            });
+        }
+
+        // 复制到 staging 后原子落位（与适配器插件的落位语义一致）
+        let staging = self
+            .plugins_dir
+            .join(format!(".rules-staging-{}", uuid::Uuid::new_v4()));
+        copy_dir_recursive(dir, &staging)?;
+        let dest = self.plugins_dir.join(&manifest.name);
+        if dest.exists() {
+            std::fs::remove_dir_all(&dest)?;
+        }
+        if let Err(e) = std::fs::rename(&staging, &dest) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(PluginManagerError::Io(e));
+        }
+
+        Ok(InstallOutcome {
+            name: manifest.name.clone(),
+            publisher: manifest.author.clone().unwrap_or_default(),
+            version: manifest.version.clone(),
+            needs_trust: false,
+            upgraded: installed.is_some(),
+            platform: None,
+            load_error: None,
+        })
+    }
+
+    /// 离线安装 Bundle（`.zip`，E4）：校验完整性 + 发布者信任 → 只取当前平台产物 → 复用目录安装流水线
+    async fn install_from_bundle(
+        &self,
+        path: &Path,
+        req: &InstallRequest,
+    ) -> Result<InstallOutcome, PluginManagerError> {
+        let bytes = std::fs::read(path)?;
+        let verified = super::bundle::verify_bundle_integrity(&bytes)
+            .map_err(|e| PluginManagerError::Bundle(e.to_string()))?;
+        let manifest = &verified.manifest;
+
+        if self.is_key_revoked(&manifest.publisher, &manifest.public_key) {
+            return Err(PluginManagerError::RevokedKey(manifest.publisher.clone()));
+        }
+        // 发布者信任（离线**不绕过**）：未信任且未确认 → needs_trust；确认后仅本次生效
+        let cfg = self.config.read().await.clone();
+        let composite =
+            CompositePublisherTrust::new(self.trust_store.clone(), cfg.trusted_publishers.clone());
+        let trusted = composite.is_trusted(&manifest.publisher, &manifest.public_key);
+        if !trusted && !req.trust {
+            return Ok(InstallOutcome {
+                name: manifest.name.clone(),
+                publisher: manifest.publisher.clone(),
+                version: manifest.version.clone(),
+                needs_trust: true,
+                upgraded: false,
+                platform: None,
+                load_error: None,
+            });
+        }
+        if !trusted && !cfg.allow_untrusted {
+            return Err(PluginManagerError::UntrustedPublisher(
+                manifest.publisher.clone(),
+            ));
+        }
+
+        // 只解压当前平台产物
+        let triple = current_target_triple()?;
+        let artifact = manifest
+            .select_artifact(triple)
+            .map_err(|e| PluginManagerError::Bundle(e.to_string()))?;
+        let artifact_bytes = verified
+            .artifact_bytes(triple)
+            .map_err(|e| PluginManagerError::Bundle(e.to_string()))?;
+
+        // 解到临时目录，复用目录安装流水线（ABI/requires/签名/原子落位）
+        let tmp = std::env::temp_dir().join(format!(
+            "easybot-bundle-{}-{}",
+            manifest.name,
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp)?;
+        let result = async {
+            // plugin.yaml（优先取包内原文，否则由清单合成）
+            let yaml = verified
+                .entries
+                .get("plugin.yaml")
+                .cloned()
+                .unwrap_or_else(|| {
+                    format!(
+                        "name: {}\nversion: {}\nsdk_version: 1\ncommand: {}\n",
+                        manifest.name, manifest.version, artifact.command
+                    )
+                    .into_bytes()
+                });
+            std::fs::write(tmp.join("plugin.yaml"), yaml)?;
+            std::fs::write(tmp.join(&artifact.command), artifact_bytes)?;
+            if let Some(c) = verified.entries.get("conformance.json") {
+                std::fs::write(tmp.join("conformance.json"), c)?;
+            }
+            // plugin.sig.json（与包内产物签名一致）
+            let sig = PluginSignature {
+                schema_version: SIGNATURE_SCHEMA_VERSION,
+                name: manifest.name.clone(),
+                version: manifest.version.clone(),
+                publisher: manifest.publisher.clone(),
+                artifact: artifact.command.clone(),
+                signature: artifact.signature.clone().unwrap_or_default(),
+                public_key: manifest.public_key.clone(),
+            };
+            sig.write_to(&tmp.join("plugin.sig.json"))?;
+            let _ = make_executable(&tmp.join(&artifact.command));
+            self.install_from_file(&tmp, req).await
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&tmp);
+        result
     }
 
     /// 离线安装：本地目录（`plugin.yaml` + 库 + 可选签名）走同一验签/ABI 流水线，仅跳过下载
@@ -712,6 +1204,10 @@ impl PluginManager {
         let content = std::fs::read_to_string(&manifest_path)?;
         let manifest = parse_manifest_yaml(&content)?;
         validate_name(&manifest.name)?;
+        // 规则包（kind: rules，E8/A4）：声明式数据，不走 ABI/二进制/适配器加载路径
+        if manifest.is_rules() {
+            return self.install_rules_pack(dir, &manifest, req).await;
+        }
         // 入口名只允许裸文件名（与市场安装一致；比 `command_path` 的绝对路径/`..` 检查更早、更严）
         if let Some(entry) = manifest.command.as_ref().or(manifest.library.as_ref()) {
             validate_library_name(entry)?;
@@ -747,6 +1243,9 @@ impl PluginManager {
             let sig = PluginSignature::from_file(&sig_path)?;
             sig.verify_library(&lib_path)?;
 
+            if self.is_key_revoked(&sig.publisher, &sig.public_key) {
+                return Err(PluginManagerError::RevokedKey(sig.publisher.clone()));
+            }
             let trusted = self
                 .is_publisher_trusted(&sig.publisher, &sig.public_key)
                 .await;
@@ -910,6 +1409,11 @@ impl PluginManager {
             verify_artifact(&data, sig_b64, pk_b64).map_err(PluginManagerError::Signing)?;
 
             // 信任确认（验签通过后判定；`trust=true` 仅一次性放行，**不写入** `.trust`）
+            // 已撤销的密钥直接拒绝（不再走 needs_trust 确认）
+            if self.is_key_revoked(&source.publisher, pk_b64) {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(PluginManagerError::RevokedKey(source.publisher.clone()));
+            }
             let trusted = self.is_publisher_trusted(&source.publisher, pk_b64).await;
             if !trusted && !trust {
                 let _ = std::fs::remove_dir_all(&staging);
@@ -964,6 +1468,20 @@ impl PluginManager {
         result?;
 
         self.signature_cache.write().await.clear();
+
+        // 更新信息缓存（E6）：记录该版本实际发布的平台与变更日志，列表可离线展示
+        let mut targets: Vec<String> = meta.artifacts.keys().cloned().collect();
+        targets.sort();
+        let update_cache = super::update_cache::UpdateCache {
+            schema_version: 1,
+            latest_version: meta.version.clone(),
+            channel: meta.channel,
+            targets,
+            changelog: meta.changelog.clone(),
+            checked_at: chrono::Utc::now().timestamp_millis(),
+        };
+        let _ = update_cache.save(&self.plugins_dir.join(&name));
+
         // 安装只是把文件落位；不加载的话用户在「插件」页看到的是「已启用但未加载」，
         // 必须重启网关才生效 —— 与 `plugin enable` 的「立即生效」语义不一致。
         let (platform, load_error) = self.activate_after_install(&name).await;
@@ -999,12 +1517,17 @@ impl PluginManager {
                 );
             }
         };
+        // 规则包（kind: rules）：不注册平台/不加载适配器（由 RulesEngine 读取）
+        if manifest.is_rules() {
+            return (None, None);
+        }
         if !manifest.enabled.unwrap_or(true) {
             return (None, None);
         }
 
         match self.enable_now(name, &dir).await {
             Ok(()) => {
+                self.record_runtime_evidence(name).await;
                 let platform = self.platforms.read().await.get(name).cloned();
                 (platform, None)
             }
@@ -1017,6 +1540,10 @@ impl PluginManager {
 
     /// 发布者是否受信任：配置 `trusted_publishers`（公钥精确匹配） ∪ 用户 `.trust`
     async fn is_publisher_trusted(&self, publisher: &str, public_key_b64: &str) -> bool {
+        // 撤销优先（E3）：本地撤销列表或 .trust revoked 状态命中 → 永不受信任
+        if self.is_key_revoked(publisher, public_key_b64) {
+            return false;
+        }
         let cfg = self.config.read().await;
         if cfg
             .trusted_publishers
@@ -1190,3 +1717,19 @@ pub fn scan_unverified(
 
 #[cfg(test)]
 mod tests;
+
+/// 递归复制目录（规则包落位用；E8/A4）
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}

@@ -92,7 +92,8 @@ tracing = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
 [dev-dependencies]
-# 无需额外依赖：PluginTestHost 已由 SDK testing feature 提供。
+# 共享契约测试（E7）：发布门禁 `cargo test --test conformance`
+easybot-adapter-kit = { git = "https://github.com/EasyIndie/EasyBot.git", tag = "__EASYBOT_SDK_TAG__", package = "easybot-adapter-kit" }
 
 # 本地联调：把 SDK git 依赖替换为主仓本地 checkout（改 Cargo.toml，不动上面依赖行）。
 # 取消注释并调整路径后 `cargo build` 即走本地 SDK：
@@ -536,3 +537,26 @@ SOFTWARE.
 /// 发布者 CI 模板（copy 进生成工程）。内容与主仓
 /// `.github/workflows/plugin-publish.yml` 保持一致（include_str! 保证同步）。
 pub const PLUGIN_PUBLISH_YML: &str = include_str!("../../.github/workflows/plugin-publish.yml");
+
+/// `tests/conformance.rs`：共享契约测试（E7 — 发布门禁）
+pub const TESTS_CONFORMANCE: &str = r#"//! Conformance 契约测试（E7）：`easybot-adapter-kit::conformance` 的共享断言
+//! （身份 / 能力声明 / 初始状态 / init 幂等 / disconnect 幂等 / retry_transport 安全 …）。
+//!
+//! 发布门禁：CI 里 `cargo test --test conformance` 不通过不得发布 Release。
+//! 运行：cargo test --test conformance
+
+use easybot_adapter_kit::conformance::{run_all, sample_config};
+
+#[tokio::test]
+async fn conformance_contract() {
+    run_all(
+        || Box::new(__EASYBOT_CRATE_NAME__::__EASYBOT_STRUCT_NAME__::new()),
+        sample_config(),
+    )
+    .await;
+}
+"#;
+
+/// `targets.json`：平台矩阵单一真值（E5）。插件仓库的发布 workflow 的
+/// `targets-matrix` job 直接读取它生成 CI matrix；作者可删目标来裁剪平台。
+pub const TARGETS_JSON: &str = include_str!("../../targets.json");

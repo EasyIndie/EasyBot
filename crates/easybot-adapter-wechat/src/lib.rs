@@ -1744,7 +1744,7 @@ async fn longpoll_loop(
                                     "wechat",
                                     serde_json::to_value(&inbound).unwrap_or_default(),
                                 );
-                                event_bus.publish(event);
+                                event_bus.publish_inbound(event).await;
                             }
                         }
                     }

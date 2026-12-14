@@ -62,6 +62,10 @@ pub enum GatewayError {
     /// 临时性失败（网络中断、DNS、超时、平台 5xx、限流）——重连应重试，不得永久禁用适配器。
     #[error("Transient failure: {0}")]
     Transient(String),
+
+    /// 消息被消息管线的 Guard 阻断（E10 / Epic #260）。
+    #[error("Message blocked: {0}")]
+    Blocked(String),
 }
 
 impl GatewayError {
@@ -90,6 +94,7 @@ impl GatewayError {
             GatewayError::Internal(_) => "INTERNAL_ERROR",
             GatewayError::RequestTimeout(_) => "REQUEST_TIMEOUT",
             GatewayError::Transient(_) => "TRANSIENT_ERROR",
+            GatewayError::Blocked(_) => "BLOCKED",
         }
     }
 
@@ -110,6 +115,7 @@ impl GatewayError {
             | GatewayError::StorageError(_)
             | GatewayError::Internal(_) => 500,
             GatewayError::RequestTimeout(_) => 504,
+            GatewayError::Blocked(_) => 403,
         }
     }
 
@@ -142,6 +148,7 @@ impl GatewayError {
             Self::Unauthorized(msg) => format!("Unauthorized: {msg}"),
             Self::Forbidden(msg) => format!("Forbidden: {msg}"),
             Self::RequestTimeout(msg) => format!("Request timed out: {msg}"),
+            Self::Blocked(msg) => format!("Message blocked: {msg}"),
         }
     }
 

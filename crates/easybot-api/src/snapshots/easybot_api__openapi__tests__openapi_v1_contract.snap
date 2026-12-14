@@ -1,6 +1,5 @@
 ---
 source: crates/easybot-api/src/openapi.rs
-assertion_line: 434
 expression: "ApiDoc::openapi()"
 ---
 {
@@ -3845,6 +3844,15 @@ expression: "ApiDoc::openapi()"
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "with_versions",
+            "in": "query",
+            "description": "Include versions/channel/targets metadata (slower: fetches releases)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -3854,6 +3862,77 @@ expression: "ApiDoc::openapi()"
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CatalogResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/check-update": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "刷新市场更新信息缓存（E6）",
+        "operationId": "check_update",
+        "responses": {
+          "200": {
+            "description": "Update check results (writes .update.json cache per plugin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckUpdateResponse"
                 }
               }
             }
@@ -4260,6 +4339,240 @@ expression: "ApiDoc::openapi()"
           }
         },
         "security": []
+      }
+    },
+    "/api/v1/rules": {
+      "get": {
+        "tags": [
+          "Rules"
+        ],
+        "summary": "当前规则快照",
+        "operationId": "list_rules",
+        "responses": {
+          "200": {
+            "description": "Current rules snapshot (packs, errors, generation)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules/hits": {
+      "get": {
+        "tags": [
+          "Rules"
+        ],
+        "summary": "规则命中日志",
+        "operationId": "list_rule_hits",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Max hits to return (default 50, max 500)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "pack",
+            "in": "query",
+            "description": "Filter by rules pack name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rule hit log (newest first)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleHitsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules/reload": {
+      "post": {
+        "tags": [
+          "Rules"
+        ],
+        "summary": "立即重载规则（解析 → 校验 → 原子替换快照；坏配置保留上一版本）",
+        "operationId": "reload_rules",
+        "responses": {
+          "200": {
+            "description": "Reloaded rules snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/sessions": {
@@ -6367,6 +6680,51 @@ expression: "ApiDoc::openapi()"
           }
         }
       },
+      "CapabilityEvidenceItem": {
+        "type": "object",
+        "description": "能力三轴证据（API 视图，E1）",
+        "required": [
+          "name",
+          "declared",
+          "conformance",
+          "conformance_source",
+          "runtime"
+        ],
+        "properties": {
+          "conformance": {
+            "type": "string",
+            "description": "Conformance 结论：`passed` / `failed` / `untested`",
+            "example": "passed"
+          },
+          "conformance_source": {
+            "type": "string",
+            "description": "Conformance 证据来源：`official` / `author` / `none`",
+            "example": "official"
+          },
+          "declared": {
+            "type": "boolean",
+            "description": "插件声明（握手）"
+          },
+          "name": {
+            "type": "string",
+            "description": "能力规范名（如 `message_edit`）",
+            "example": "message_edit"
+          },
+          "runtime": {
+            "type": "string",
+            "description": "Runtime 结论：`verified` / `failed` / `unknown`",
+            "example": "verified"
+          },
+          "runtime_verified_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Runtime 证据时间（epoch 毫秒；无证据为 None）"
+          }
+        }
+      },
       "CapabilityLimits": {
         "type": "object",
         "description": "能力限制",
@@ -6430,6 +6788,13 @@ expression: "ApiDoc::openapi()"
           "repo"
         ],
         "properties": {
+          "channel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "渠道（同上）"
+          },
           "description": {
             "type": [
               "string",
@@ -6460,9 +6825,23 @@ expression: "ApiDoc::openapi()"
               "type": "string"
             }
           },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "最新版本实际发布的 target 平台（同上）"
+          },
           "verified": {
             "type": "boolean",
             "description": "发布者是否通过官方验证（徽标；**只证身份，不证安全**）"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "版本列表（`?with_versions=true` 时填充；否则为空）"
           }
         }
       },
@@ -6475,6 +6854,13 @@ expression: "ApiDoc::openapi()"
               "string",
               "null"
             ]
+          },
+          "with_versions": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "是否拉取版本/渠道/targets 元数据（默认 false 以保证列表快速/离线可用）"
           }
         }
       },
@@ -6599,6 +6985,54 @@ expression: "ApiDoc::openapi()"
           "Channel",
           "Thread"
         ]
+      },
+      "CheckUpdateItem": {
+        "type": "object",
+        "description": "单个插件的更新检查结果（E6）",
+        "required": [
+          "name",
+          "has_update"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "检查失败原因（网络/目录不可达时逐插件报告）"
+          },
+          "has_update": {
+            "type": "boolean",
+            "description": "是否存在更新"
+          },
+          "latest_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "市场最新版本（缓存值）"
+          },
+          "name": {
+            "type": "string",
+            "description": "插件名",
+            "example": "hello-adapter"
+          }
+        }
+      },
+      "CheckUpdateResponse": {
+        "type": "object",
+        "description": "`POST /api/v1/plugins/check-update` 响应",
+        "required": [
+          "plugins"
+        ],
+        "properties": {
+          "plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckUpdateItem"
+            }
+          }
+        }
       },
       "CleanupBotsRequest": {
         "type": "object",
@@ -7999,6 +8433,73 @@ expression: "ApiDoc::openapi()"
           }
         }
       },
+      "NegotiationItem": {
+        "type": "object",
+        "description": "协议/能力协商结果（API 视图，E2）",
+        "required": [
+          "host_min",
+          "host_max",
+          "plugin_min",
+          "plugin_max",
+          "negotiated_protocol",
+          "required_capabilities",
+          "missing_required",
+          "degraded_optional"
+        ],
+        "properties": {
+          "degraded_optional": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "降级的可选能力"
+          },
+          "host_max": {
+            "type": "integer",
+            "format": "int32",
+            "description": "宿主协议区间上界",
+            "minimum": 0
+          },
+          "host_min": {
+            "type": "integer",
+            "format": "int32",
+            "description": "宿主协议区间下界",
+            "minimum": 0
+          },
+          "missing_required": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "缺失的必需能力（非空 → 未加载）"
+          },
+          "negotiated_protocol": {
+            "type": "integer",
+            "format": "int32",
+            "description": "最终协商版本",
+            "minimum": 0
+          },
+          "plugin_max": {
+            "type": "integer",
+            "format": "int32",
+            "description": "插件协议区间上界",
+            "minimum": 0
+          },
+          "plugin_min": {
+            "type": "integer",
+            "format": "int32",
+            "description": "插件协议区间下界",
+            "minimum": 0
+          },
+          "required_capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "必需能力"
+          }
+        }
+      },
       "OutboundMessage": {
         "type": "object",
         "description": "出站消息（发往 IM 平台的消息）",
@@ -8139,12 +8640,30 @@ expression: "ApiDoc::openapi()"
         "description": "已安装插件列表项（镜像 `InstalledPlugin`，含加载失败原因）",
         "required": [
           "name",
+          "kind",
           "version",
           "sdk_version",
           "enabled",
-          "signed"
+          "signed",
+          "capabilities",
+          "has_update",
+          "targets"
         ],
         "properties": {
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityEvidenceItem"
+            },
+            "description": "能力三轴证据（按能力维度；E1）"
+          },
+          "changelog": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "最新版本变更日志（E6）"
+          },
           "description": {
             "type": [
               "string",
@@ -8160,6 +8679,22 @@ expression: "ApiDoc::openapi()"
           "enabled": {
             "type": "boolean"
           },
+          "has_update": {
+            "type": "boolean",
+            "description": "是否存在更新（E6）"
+          },
+          "kind": {
+            "type": "string",
+            "description": "插件类型：`adapter`（缺省）| `rules`（声明式规则包）",
+            "example": "adapter"
+          },
+          "latest_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "市场最新版本（来自 `.update.json` 缓存；E6）"
+          },
           "load_error": {
             "type": [
               "string",
@@ -8170,6 +8705,17 @@ expression: "ApiDoc::openapi()"
           "name": {
             "type": "string",
             "example": "slack"
+          },
+          "negotiation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NegotiationItem",
+                "description": "协议/能力协商结果（来自握手缓存；E2）"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "platform": {
             "type": [
@@ -8200,6 +8746,13 @@ expression: "ApiDoc::openapi()"
           "signed": {
             "type": "boolean",
             "description": "是否存在 `plugin.sig.json`"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "实际发布/适用的 target 平台（E6）"
           },
           "version": {
             "type": "string",
@@ -8477,6 +9030,206 @@ expression: "ApiDoc::openapi()"
           },
           "success": {
             "type": "boolean"
+          }
+        }
+      },
+      "RuleHitItem": {
+        "type": "object",
+        "description": "命中日志条目（API 视图）",
+        "required": [
+          "timestamp",
+          "pack",
+          "rule",
+          "action",
+          "mode",
+          "direction",
+          "outcome"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "动作类型"
+          },
+          "chat_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "chat_id"
+          },
+          "direction": {
+            "type": "string",
+            "description": "方向"
+          },
+          "mode": {
+            "type": "string",
+            "description": "模式"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "结果"
+          },
+          "pack": {
+            "type": "string",
+            "description": "规则包"
+          },
+          "rule": {
+            "type": "string",
+            "description": "规则 id"
+          },
+          "timestamp": {
+            "type": "integer",
+            "format": "int64",
+            "description": "时间戳（epoch 毫秒）"
+          }
+        }
+      },
+      "RuleHitsQuery": {
+        "type": "object",
+        "description": "命中日志查询参数",
+        "properties": {
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "最多返回条数（默认 50，最大 500）",
+            "minimum": 0
+          },
+          "pack": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "按规则包过滤"
+          }
+        }
+      },
+      "RuleHitsResponse": {
+        "type": "object",
+        "description": "`GET /api/v1/rules/hits` 响应",
+        "required": [
+          "hits"
+        ],
+        "properties": {
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleHitItem"
+            },
+            "description": "命中记录（新 → 旧）"
+          }
+        }
+      },
+      "RulePackErrorItem": {
+        "type": "object",
+        "description": "规则包错误（API 视图）",
+        "required": [
+          "source",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "错误信息（含行/列或字段定位）"
+          },
+          "source": {
+            "type": "string",
+            "description": "来源路径"
+          }
+        }
+      },
+      "RulePackItem": {
+        "type": "object",
+        "description": "规则包信息（API 视图）",
+        "required": [
+          "source",
+          "name",
+          "version",
+          "mode",
+          "fail_policy",
+          "fail_closed_authorized",
+          "rules"
+        ],
+        "properties": {
+          "budget_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "预算（毫秒）",
+            "minimum": 0
+          },
+          "fail_closed_authorized": {
+            "type": "boolean",
+            "description": "fail-closed 是否已授权"
+          },
+          "fail_policy": {
+            "type": "string",
+            "description": "失败策略：open / closed",
+            "example": "open"
+          },
+          "mode": {
+            "type": "string",
+            "description": "模式：guard / transform / observe",
+            "example": "transform"
+          },
+          "name": {
+            "type": "string",
+            "description": "包名",
+            "example": "auto-reply"
+          },
+          "rules": {
+            "type": "integer",
+            "description": "规则数",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "description": "来源路径（相对 rules 目录）",
+            "example": "auto-reply/auto-reply.yaml"
+          },
+          "version": {
+            "type": "string",
+            "description": "版本",
+            "example": "1.0.0"
+          }
+        }
+      },
+      "RulesResponse": {
+        "type": "object",
+        "description": "`GET /api/v1/rules` 响应",
+        "required": [
+          "generation",
+          "packs",
+          "errors",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "是否启用（无引擎时为 false）"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RulePackErrorItem"
+            },
+            "description": "解析/校验失败的包"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "快照代次（每次成功加载递增）",
+            "minimum": 0
+          },
+          "packs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RulePackItem"
+            },
+            "description": "已加载的规则包"
           }
         }
       },
@@ -9393,6 +10146,10 @@ expression: "ApiDoc::openapi()"
     {
       "name": "Plugins",
       "description": "插件管理（安装/卸载/启停/市场目录）"
+    },
+    {
+      "name": "Rules",
+      "description": "声明式规则包（Guard/Transform/Observe）与命中日志"
     }
   ]
 }

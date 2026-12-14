@@ -573,6 +573,61 @@ fn is_uuid(s: &str) -> bool {
     len == 32 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// 渲染消息管线指标（Prometheus 文本格式；值为管线内原子计数快照）
+fn render_pipeline_metrics(metrics: &easybot_core::pipeline::PipelineMetrics) -> String {
+    use prometheus::{Encoder, Gauge, Opts, Registry, TextEncoder};
+    let reg = Registry::new();
+    let items: [(&str, u64, &str); 7] = [
+        (
+            "easybot_pipeline_guards_run",
+            metrics.guards_run.load(Ordering::Relaxed),
+            "Guards executed",
+        ),
+        (
+            "easybot_pipeline_guards_blocked",
+            metrics.guards_blocked.load(Ordering::Relaxed),
+            "Messages blocked by guards",
+        ),
+        (
+            "easybot_pipeline_guard_timeouts",
+            metrics.guard_timeouts.load(Ordering::Relaxed),
+            "Guard timeouts",
+        ),
+        (
+            "easybot_pipeline_guard_errors",
+            metrics.guard_errors.load(Ordering::Relaxed),
+            "Guard errors",
+        ),
+        (
+            "easybot_pipeline_transform_timeouts",
+            metrics.transform_timeouts.load(Ordering::Relaxed),
+            "Transform timeouts",
+        ),
+        (
+            "easybot_pipeline_transform_failures",
+            metrics.transform_failures.load(Ordering::Relaxed),
+            "Transform failures/rejections",
+        ),
+        (
+            "easybot_pipeline_budget_exhausted",
+            metrics.budget_exhausted.load(Ordering::Relaxed),
+            "Pipeline budget exhausted events",
+        ),
+    ];
+    for (name, value, help) in items {
+        if let Ok(g) = Gauge::with_opts(Opts::new(name, help)) {
+            g.set(value as f64);
+            let _ = reg.register(Box::new(g));
+        }
+    }
+    let mut buf = Vec::new();
+    let families = reg.gather();
+    if TextEncoder::new().encode(&families, &mut buf).is_err() {
+        return String::new();
+    }
+    String::from_utf8(buf).unwrap_or_default()
+}
+
 /// 指标端点处理器（挂在 `{base_path}{metrics.path}`，默认 `/api/v1/metrics`）
 ///
 /// 从 AppState 中提取 MetricsRegistry 并渲染 Prometheus 格式。
@@ -629,7 +684,12 @@ pub async fn metrics_handler(
                     tracing::error!(%error, "failed to collect outbound delivery backlog metrics");
                 }
             }
-            registry.render().into_response()
+            let mut text = registry.render();
+            // 消息管线（Guard/Transform）计数快照（A8）
+            if let Some(pipeline) = state.event_bus.pipeline() {
+                text.push_str(&render_pipeline_metrics(&pipeline.metrics));
+            }
+            text.into_response()
         }
         None => "Metrics disabled".into_response(),
     }

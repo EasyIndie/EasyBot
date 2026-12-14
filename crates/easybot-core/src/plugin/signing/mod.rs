@@ -17,10 +17,14 @@
 //! 私钥仅由发布者 CI 持有（`PUBLISHER_PRIVATE_KEY` secret），公钥随
 //! `plugin.sig.json` / `easybot-plugin.json` 发布；信任登记见 [`trust`]。
 
+pub mod revocation;
+pub mod rotation;
 pub mod trust;
+pub mod trust_policy;
 
 use base64::Engine;
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+pub use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signature, Signer, Verifier, VerifyingKey};
 use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde::{Deserialize, Serialize};
 use std::path::Path;

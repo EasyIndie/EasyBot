@@ -1026,6 +1026,7 @@ dependencies = [
  "dirs",
  "easybot-adapter-discord",
  "easybot-adapter-feishu",
+ "easybot-adapter-kit",
  "easybot-adapter-qq",
  "easybot-adapter-telegram",
  "easybot-adapter-wechat",
@@ -1077,6 +1078,7 @@ dependencies = [
  "url",
  "utoipa",
  "uuid",
+ "windows-sys 0.61.2",
  "wiremock",
 ]
 

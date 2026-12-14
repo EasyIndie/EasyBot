@@ -48,6 +48,10 @@ fn main() {
                     display_name: DISPLAY_NAME.to_string(),
                     sdk_version: 1,
                     capabilities: Vec::new(),
+                    protocol_min: None,
+                    protocol_max: None,
+                    required_capabilities: Vec::new(),
+                    optional_capabilities: Vec::new(),
                 };
                 write_msg(&mut out, &Response::ok(id, json!(hs)));
             }

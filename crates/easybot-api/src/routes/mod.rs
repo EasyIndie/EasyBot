@@ -14,6 +14,7 @@ pub mod logs;
 pub mod messages;
 #[cfg(feature = "plugin-system")]
 pub mod plugins;
+pub mod rules;
 pub mod sessions;
 pub mod system;
 pub mod update;

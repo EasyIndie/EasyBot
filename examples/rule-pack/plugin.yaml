@@ -1,0 +1,8 @@
+name: sensitive-words
+display_name: Sensitive Words Rule Pack
+description: 声明式规则包示例 — 敏感词拦截
+version: 1.0.0
+kind: rules
+sdk_version: 1
+author: EasyIndie
+enabled: true

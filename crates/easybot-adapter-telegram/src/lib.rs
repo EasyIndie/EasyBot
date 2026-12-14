@@ -563,7 +563,7 @@ impl TelegramAdapter {
                                                 "telegram",
                                                 serde_json::to_value(&inbound).unwrap_or_default(),
                                             );
-                                            eb.publish(event);
+                                            eb.publish_inbound(event).await;
                                         }
                                     });
                                 }

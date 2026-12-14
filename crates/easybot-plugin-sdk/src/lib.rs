@@ -41,8 +41,14 @@
 
 // FFI 模块需要 unsafe（no_mangle, extern "C" 等），豁免 workspace lint
 
-/// SDK ABI 版本常量（写入清单 `sdk_version`，安装时由宿主校验兼容性）。
-pub const EASYBOT_PLUGIN_ABI_VERSION: u32 = 1;
+/// SDK 兼容性版本（**SDK Compatibility Version**，写入清单 `sdk_version`）。
+///
+/// 职责：记录插件用哪个 SDK 构建、安装期兼容范围校验、问题定位；
+/// **不参与 IPC 运行时协商**（运行时只协商协议版本区间与能力）。
+pub const SDK_COMPATIBILITY_VERSION: u32 = 1;
+
+/// 旧名（v1）——保留为别名，语义等同于 [`SDK_COMPATIBILITY_VERSION`]。
+pub const EASYBOT_PLUGIN_ABI_VERSION: u32 = SDK_COMPATIBILITY_VERSION;
 
 // 进程外插件服务端运行时（`run_plugin!`）
 pub mod runner;
