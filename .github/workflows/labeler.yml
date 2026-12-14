@@ -1,14 +1,21 @@
 name: Pull Request Labeler
 
-# `pull_request` 来自 fork 时 GITHUB_TOKEN 恒为只读（fork PR 无写权限，与 permissions
-# 声明无关），labeler 打标签会以 `Resource not accessible by integration` 失败。
-# 改用 `pull_request_target`：在基仓库上下文执行、token 可写。
-# 安全前提：本 workflow 不 checkout 也不执行 PR 的代码，labeler 只按基分支的
-# `.github/labeler.yml` 规则读 PR 的文件列表 —— 因此不存在「fork 代码拿到写 token」的风险。
-# 若将来要在此 workflow 里 checkout PR 代码，必须同时设置 persist-credentials: false
-# 并审慎评估，否则请退回 `pull_request`。
+# 触发事件：pull_request（**不是** pull_request_target）
+#
+# 历史：#200 曾把这里从 `pull_request` 换成 `pull_request_target`，理由是 fork PR
+# 的 GITHUB_TOKEN 只读、打标签会 `Resource not accessible by integration`。
+# 但 2026-12-03 起本仓库的 `pull_request_target` 事件**整体起不来**：连一个只做
+# `echo` 的最小工作流（无 secrets、permissions 仅 contents: read）也是
+# `startup_failure`（0s、无 job、无日志），已用临时探针工作流验证过 —— 也就是说
+# 这不是 labeler 的配置/权限问题，而是该事件的启动被平台/组织策略挡住了。
+# 结果是 PR #249 之后的每一条 PR 都没被打上标签，且每次都要多跑一条红色 run。
+#
+# 现在退回 `pull_request`：
+#   - 同仓分支 PR（Dependabot 与维护者，本仓的绝大多数）token 可写，标签正常；
+#   - fork PR 的 token 仍只读 → 这一步会失败，故 `continue-on-error: true`：
+#     只是「没打标签」+ 一条 warning，不再把整条 workflow 搞红（它也不是必需检查）。
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions:
@@ -22,3 +29,5 @@ jobs:
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7
         with:
           configuration-path: .github/labeler.yml
+        # fork PR 的 GITHUB_TOKEN 只读，打标签必然 403；不阻断、不刷红。
+        continue-on-error: true
