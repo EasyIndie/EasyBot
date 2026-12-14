@@ -77,54 +77,46 @@ jobs:
             echo "is_plugin=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # ── 1. 交叉编译 6 target（公开 action，不引用仓库内部 action） ──
-  targets-matrix:
-    # E5 单一真值：默认 6 个 target（targets.json）；作者可用 workflow_dispatch.inputs.targets
-    # 或向模板传入 INPUT_TARGETS 裁剪（如 "x86_64-unknown-linux-musl,x86_64-pc-windows-msvc"）。
-    # 市场只展示实际发布的 target；宿主安装前检查 triple 兼容。
-    name: Targets matrix
-    needs: guard
-    if: needs.guard.outputs.is_plugin == 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.gen.outputs.matrix }}
-      native: ${{ steps.gen.outputs.native }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - id: gen
-        name: Generate matrix from targets.json
-        run: |
-          set -euo pipefail
-          filter="${{ inputs.targets }}"
-          filter=$(echo "$filter" | tr -d ' ')
-          all=$(jq -c '[.targets[] | {os, target: .triple, ext: .suffix, zigbuild, "macos-deployment-target": (.macosDeploymentTarget // ""), nativeRunner}]' targets.json)
-          if [ -n "$filter" ]; then
-            wanted=$(printf '%s' "$filter" | jq -Rc 'split(",")')
-            all=$(printf '%s' "$all" | jq -c --argjson w "$wanted" '[.[] | select(.target as $t | $w | index($t))]')
-          fi
-          echo "matrix=$all" >> "$GITHUB_OUTPUT"
-          native=$(printf '%s' "$all" | jq -c '[.[] | select(.nativeRunner != null) | {os: .nativeRunner, target}]')
-          echo "native=$native" >> "$GITHUB_OUTPUT"
-          # 无原生 runner 的目标记“未完成原生验证”（不以交叉构建冒充运行通过）
-          missing=$(printf '%s' "$all" | jq -r '.[] | select(.nativeRunner == null) | .target')
-          {
-            echo "### Native smoke 状态"
-            if [ -n "$missing" ]; then
-              echo "以下目标本次仅有 Cross Build，**原生运行验证未完成**："
-              printf '%s\n' "$missing" | sed 's/^/- /'
-            else
-              echo "所有目标均有原生 runner。"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
+  # ── 1. 交叉编译 6 target（静态矩阵；与 targets.json 对齐由主仓测试守，
+  #      作者可用 workflow_dispatch.inputs.targets 裁剪平台） ──
   build:
     name: Build ${{ matrix.target }}
-    needs: [guard, targets-matrix]
-    if: needs.guard.outputs.is_plugin == 'true'
+    needs: guard
+    if: needs.guard.outputs.is_plugin == 'true' && (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, matrix.target))
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.targets-matrix.outputs.matrix) }}
+      matrix:
+        include:
+          # Linux：musl（zig cc 交叉编译，静态；产物是独立进程，静态无副作用）
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            ext: ""
+            zigbuild: true
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            ext: ""
+            zigbuild: true
+          # macOS：部署目标 ≤ 宿主（10.15 / 11.0）
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ""
+            zigbuild: false
+            macos-deployment-target: "10.15"
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ""
+            zigbuild: false
+            macos-deployment-target: "11.0"
+          # Windows：MSVC CRT；ARM 用原生 windows-11-arm runner
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: ".exe"
+            zigbuild: false
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            ext: ".exe"
+            zigbuild: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -205,17 +197,26 @@ jobs:
           if-no-files-found: error
 
   # ── 1.5 原生运行验证（Native Smoke，E5）──
-  # Cross Build 成功 ≠ 目标平台运行成功：仅对有原生 runner 的标准（targets.json 的
-  # nativeRunner != null）跑一次真实启动；无 nativeRunner 的目标已在 targets-matrix
-  # 的 Job Summary 里标记为“未完成原生验证”，不以交叉构建冒充通过。
+  # Cross Build 成功 ≠ 目标平台运行成功：对有原生 runner 的目标跑一次真实启动；
+  # 无原生 runner 的目标（如 aarch64-linux / x86_64-darwin）仅做交叉构建，
+  # 视为“未完成原生验证”（不以交叉构建冒充运行通过）。
   native-smoke:
     name: Native smoke ${{ matrix.target }}
-    needs: [guard, targets-matrix, build]
+    needs: [guard, build]
     if: needs.guard.outputs.is_plugin == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.targets-matrix.outputs.native) }}
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4
         with:
