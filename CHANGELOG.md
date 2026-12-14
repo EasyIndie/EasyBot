@@ -1,6 +1,26 @@
 ## [Unreleased]
 
+## [0.0.52] - 2026-12-14
+
 ### Fixed
+
+- **CI 门禁三处修复**（今天排掉的三个「绿灯工程」问题）：
+  - **只改 workflow 的 PR 永远合不了** —— `build-pr` 是 ruleset 的必需检查，而
+    `docker.yml` 的 `pull_request` 触发带了 `paths` 过滤：只改 `.github/workflows/**`
+    的 PR 根本不会创建这个 check，于是既入不了 merge queue 也合不了
+    （`Required status check "build-pr" is expected.`，#250 实证），连「修 workflow 的
+    PR」自己也被卡住。去掉触发层过滤，省时仍由 `build-pr` 的 `gate` step 决定
+    （非构建管线改动约 30s 上报成功）。
+  - **`Pull Request Labeler` 静默失效 11 天** —— 2026-12-03 起 100% `startup_failure`
+    （`0s` / 无 job / 无日志），11-10~11-30 本来有 66 次 success。用最小探针工作流
+    （只 `echo`、`permissions` 仅 `contents: read`）二分确认 **`pull_request_target`
+    在本仓库整体起不来**，与 labeler 的配置/权限无关；退回 `pull_request` +
+    `continue-on-error`（fork PR 的只读 token 只留 warning，不再把整条 workflow 刷红），
+    #249 之后每条 PR 重新有标签。
+  - **Dependabot 反复开注定红的 PR** —— `larksuite-oapi-sdk-rs` 的 `ignore` 区间原为
+    `>= 0.3.13, < 0.3.14`（假设 0.3.14 会换掉 `p256`），实测 0.3.14 仍锁 `p256 ^0.13`
+    → `elliptic-curve 0.13` → `crypto-bigint 0.5.5`，而 RUSTSEC-2026-0387 只在 0.7.6+
+    修补（0.5 线无补丁）→ `audit` 必红。区间改为开放并写明解除条件。
 
 - **Docker healthcheck 不再污染 Prometheus 指标（#247）**：镜像自带的 HEALTHCHECK
   每 30s 打 `/api/v1/live`，此前全部计入 `http_requests_total` /
