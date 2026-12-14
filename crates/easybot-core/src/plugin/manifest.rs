@@ -42,6 +42,9 @@ pub struct PluginManifest {
     /// 运行时类型：`process`（默认）| `wasm`（预留）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    /// 插件类型：缺省 / `adapter`（可执行适配器）| `rules`（声明式规则包，E8/A4）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// 是否启用。缺省启用（向后兼容：旧清单无此字段默认 true）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
@@ -189,6 +192,7 @@ author: "EasyBot Contributors"
     #[test]
     fn test_default_library_path_kebab_to_underscore() {
         let manifest = PluginManifest {
+            kind: None,
             name: "my-adapter".into(),
             display_name: None,
             description: None,
@@ -236,6 +240,7 @@ author: "EasyBot Contributors"
     #[test]
     fn test_custom_library_path() {
         let manifest = PluginManifest {
+            kind: None,
             name: "my-adapter".into(),
             display_name: None,
             description: None,
@@ -257,6 +262,7 @@ author: "EasyBot Contributors"
     #[test]
     fn test_library_path_rejects_absolute() {
         let manifest = PluginManifest {
+            kind: None,
             name: "my-adapter".into(),
             display_name: None,
             description: None,
@@ -277,6 +283,7 @@ author: "EasyBot Contributors"
     #[test]
     fn test_library_path_rejects_parent_dir_traversal() {
         let manifest = PluginManifest {
+            kind: None,
             name: "my-adapter".into(),
             display_name: None,
             description: None,
@@ -378,5 +385,15 @@ author: "EasyBot Contributors"
 
         let wasm = PluginManifest::from_yaml("name: \"a\"\nsdk_version: 1\nruntime: wasm").unwrap();
         assert!(!wasm.is_process_plugin());
+    }
+}
+
+impl PluginManifest {
+    /// 是否为声明式规则包（`kind: rules`）：不是可执行适配器，不加载/不注册平台
+    pub fn is_rules(&self) -> bool {
+        self.kind
+            .as_deref()
+            .map(|k| k.eq_ignore_ascii_case("rules"))
+            .unwrap_or(false)
     }
 }

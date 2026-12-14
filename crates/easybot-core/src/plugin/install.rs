@@ -145,6 +145,7 @@ pub fn synthesize_manifest(
         author: Some(source.publisher.clone()),
         library: None,
         protocol: Some(1),
+        kind: meta.kind.clone(),
         // 进程外插件：产物即入口可执行文件，清单用 `command`
         command: artifact.library.clone(),
         runtime: Some("process".to_string()),
@@ -393,6 +394,7 @@ mod tests {
                 channel,
                 requires: None,
                 deprecated: false,
+                kind: None,
                 changelog: None,
                 artifacts: Default::default(),
             }
@@ -430,6 +432,7 @@ mod tests {
         std::fs::write(staging.join("libx.so"), b"x").unwrap();
 
         let manifest = PluginManifest {
+            kind: None,
             name: "demo".into(),
             display_name: Some("Demo".into()),
             description: None,
@@ -467,6 +470,7 @@ mod tests {
         std::fs::create_dir_all(&staging).unwrap();
 
         let manifest = PluginManifest {
+            kind: None,
             name: "demo".into(),
             display_name: None,
             description: None,
@@ -500,6 +504,7 @@ mod tests {
         std::fs::write(staging.join("new.so"), b"new").unwrap();
 
         let manifest = PluginManifest {
+            kind: None,
             name: "demo".into(),
             display_name: None,
             description: None,

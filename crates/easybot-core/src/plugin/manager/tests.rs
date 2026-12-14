@@ -105,6 +105,7 @@ fn signed_meta(
         channel: PluginChannel::Stable,
         requires: None,
         deprecated: false,
+        kind: None,
         changelog: None,
         artifacts,
     };
@@ -696,6 +697,82 @@ async fn revoke_rotate_and_revocation_list_wiring() {
         manager
             .import_revocation_list(&rollback, &official_pk)
             .is_err()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn rules_pack_installed_through_plugin_manager() {
+    let dir = temp_home("a4-rules");
+    let manager = manager_with(
+        dir.clone(),
+        TestRegistry {
+            catalog: PluginCatalog {
+                schema_version: 1,
+                plugins: vec![],
+            },
+            versions: vec![],
+            artifact_bytes: vec![],
+        },
+    )
+    .await;
+
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rule-pack");
+    let req = InstallRequest {
+        qualified: "sensitive-words".into(),
+        file: Some(src),
+        ..Default::default()
+    };
+    let outcome = manager.install(req).await.expect("install rules pack");
+    assert_eq!(outcome.name, "sensitive-words");
+    assert!(
+        outcome.platform.is_none(),
+        "rules pack must not register adapter platform"
+    );
+
+    let installed = manager.list_installed().await;
+    let pack = installed
+        .iter()
+        .find(|p| p.name == "sensitive-words")
+        .expect("listed");
+    assert_eq!(pack.kind, "rules");
+    assert!(pack.enabled);
+
+    // enabled 开关对规则包可用（无适配器启停）
+    let enabled = manager.set_enabled("sensitive-words", false).await.unwrap();
+    assert!(!enabled);
+
+    // RulesEngine 能发现 plugins/<pack>/rules/*.yaml（kind: rules）
+    let engine = crate::rules::RulesEngine::new(dir.join("rules"));
+    let info = engine.load_now();
+    assert!(
+        info.packs.iter().any(|p| p.name == "sensitive-words"),
+        "engine must discover rule pack installed via plugin manager: {:?}",
+        info
+    );
+
+    // 非法规则包（rules 校验失败）必须被拒绝
+    let bad = dir.join("bad-pack");
+    std::fs::create_dir_all(bad.join("rules")).unwrap();
+    std::fs::write(
+        bad.join("plugin.yaml"),
+        "name: bad-pack\nversion: 1.0.0\nkind: rules\nsdk_version: 1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bad.join("rules/x.yaml"),
+        "name: bad-pack\nversion: 1.0.0\nrulesSchemaVersion: 1\nmode: guard\nrules:\n  - id: r1\n    actions:\n      - type: rewrite\n        text: x\n",
+    )
+    .unwrap();
+    let req = InstallRequest {
+        qualified: "bad-pack".into(),
+        file: Some(bad),
+        ..Default::default()
+    };
+    assert!(
+        manager.install(req).await.is_err(),
+        "invalid rules pack must be rejected"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

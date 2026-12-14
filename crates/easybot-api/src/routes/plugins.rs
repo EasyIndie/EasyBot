@@ -66,6 +66,9 @@ pub struct NegotiationItem {
 pub struct PluginItem {
     #[schema(example = "slack")]
     pub name: String,
+    /// 插件类型：`adapter`（缺省）| `rules`（声明式规则包）
+    #[schema(example = "adapter")]
+    pub kind: String,
     pub display_name: Option<String>,
     pub description: Option<String>,
     #[schema(example = "1.0.0")]
@@ -155,6 +158,7 @@ impl From<easybot_core::plugin::manager::InstalledPlugin> for PluginItem {
     fn from(p: easybot_core::plugin::manager::InstalledPlugin) -> Self {
         Self {
             name: p.name,
+            kind: p.kind,
             display_name: p.display_name,
             description: p.description,
             version: p.version,

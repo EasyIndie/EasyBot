@@ -45,6 +45,8 @@ use tokio::sync::{Mutex, RwLock};
 #[derive(Debug, Clone)]
 pub struct InstalledPlugin {
     pub name: String,
+    /// 插件类型：`adapter`（缺省）| `rules`（声明式规则包）
+    pub kind: String,
     pub display_name: Option<String>,
     pub description: Option<String>,
     pub version: String,
@@ -354,6 +356,7 @@ impl PluginManager {
                 Err(e) => {
                     out.push(InstalledPlugin {
                         name,
+                        kind: "adapter".to_string(),
                         display_name: None,
                         description: None,
                         version: String::new(),
@@ -430,6 +433,11 @@ impl PluginManager {
 
             out.push(InstalledPlugin {
                 name: manifest.name.clone(),
+                kind: if manifest.is_rules() {
+                    "rules".to_string()
+                } else {
+                    "adapter".to_string()
+                },
                 display_name: manifest.display_name.clone(),
                 description: manifest.description.clone(),
                 version: manifest.version.clone(),
@@ -673,6 +681,15 @@ impl PluginManager {
         let content = std::fs::read_to_string(&manifest_path)?;
         let mut manifest = parse_manifest_yaml(&content)?;
         manifest.enabled = Some(enabled);
+
+        // 规则包只切换 enabled 开关（无适配器可启停）
+        if manifest.is_rules() {
+            let yaml = serde_yaml::to_string(&manifest)?;
+            let tmp = dir.join("plugin.yaml.tmp");
+            std::fs::write(&tmp, yaml)?;
+            std::fs::rename(&tmp, &manifest_path)?;
+            return Ok(enabled);
+        }
 
         // temp + rename 原子改写（防半写损坏清单）
         let yaml = serde_yaml::to_string(&manifest)?;
@@ -979,6 +996,83 @@ impl PluginManager {
         Ok(Some(parse_manifest_yaml(&content)?))
     }
 
+    /// 离线安装规则包（`kind: rules`，E8/A4）
+    ///
+    /// 规则包是**声明式数据**（无可执行代码）：不跑 ABI/二进制校验，不动适配器；
+    /// 但**必须**通过 Rules 校验器：`rules/*.yaml` 非空且全部通过 `parse_and_validate`。
+    async fn install_rules_pack(
+        &self,
+        dir: &Path,
+        manifest: &PluginManifest,
+        req: &InstallRequest,
+    ) -> Result<InstallOutcome, PluginManagerError> {
+        let rules_dir = dir.join("rules");
+        let entries: Vec<PathBuf> = std::fs::read_dir(&rules_dir)
+            .map_err(|_| {
+                PluginManagerError::Other(format!(
+                    "rules pack '{}' missing rules/ directory",
+                    manifest.name
+                ))
+            })?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml"))
+            .collect();
+        if entries.is_empty() {
+            return Err(PluginManagerError::Other(format!(
+                "rules pack '{}' has no rules/*.yaml",
+                manifest.name
+            )));
+        }
+        for f in &entries {
+            let text = std::fs::read_to_string(f)?;
+            crate::rules::validate::parse_and_validate(&text).map_err(|e| {
+                PluginManagerError::Other(format!(
+                    "rules pack '{}' file {}: {e}",
+                    manifest.name,
+                    f.display()
+                ))
+            })?;
+        }
+
+        // 已安装 → 降级/同版本保护
+        let installed = self.read_installed_manifest(&manifest.name).await?;
+        if let Some(inst) = &installed
+            && !req.allow_downgrade
+            && is_newer_than(&inst.version, &manifest.version)
+        {
+            return Err(PluginManagerError::DowngradeNotAllowed {
+                name: manifest.name.clone(),
+                installed: inst.version.clone(),
+                available: manifest.version.clone(),
+            });
+        }
+
+        // 复制到 staging 后原子落位（与适配器插件的落位语义一致）
+        let staging = self
+            .plugins_dir
+            .join(format!(".rules-staging-{}", uuid::Uuid::new_v4()));
+        copy_dir_recursive(dir, &staging)?;
+        let dest = self.plugins_dir.join(&manifest.name);
+        if dest.exists() {
+            std::fs::remove_dir_all(&dest)?;
+        }
+        if let Err(e) = std::fs::rename(&staging, &dest) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(PluginManagerError::Io(e));
+        }
+
+        Ok(InstallOutcome {
+            name: manifest.name.clone(),
+            publisher: manifest.author.clone().unwrap_or_default(),
+            version: manifest.version.clone(),
+            needs_trust: false,
+            upgraded: installed.is_some(),
+            platform: None,
+            load_error: None,
+        })
+    }
+
     /// 离线安装 Bundle（`.zip`，E4）：校验完整性 + 发布者信任 → 只取当前平台产物 → 复用目录安装流水线
     async fn install_from_bundle(
         &self,
@@ -1084,6 +1178,10 @@ impl PluginManager {
         let content = std::fs::read_to_string(&manifest_path)?;
         let manifest = parse_manifest_yaml(&content)?;
         validate_name(&manifest.name)?;
+        // 规则包（kind: rules，E8/A4）：声明式数据，不走 ABI/二进制/适配器加载路径
+        if manifest.is_rules() {
+            return self.install_rules_pack(dir, &manifest, req).await;
+        }
         // 入口名只允许裸文件名（与市场安装一致；比 `command_path` 的绝对路径/`..` 检查更早、更严）
         if let Some(entry) = manifest.command.as_ref().or(manifest.library.as_ref()) {
             validate_library_name(entry)?;
@@ -1393,6 +1491,10 @@ impl PluginManager {
                 );
             }
         };
+        // 规则包（kind: rules）：不注册平台/不加载适配器（由 RulesEngine 读取）
+        if manifest.is_rules() {
+            return (None, None);
+        }
         if !manifest.enabled.unwrap_or(true) {
             return (None, None);
         }
@@ -1589,3 +1691,19 @@ pub fn scan_unverified(
 
 #[cfg(test)]
 mod tests;
+
+/// 递归复制目录（规则包落位用；E8/A4）
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}

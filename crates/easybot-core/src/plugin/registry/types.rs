@@ -133,6 +133,9 @@ pub struct PluginVersionMeta {
     /// 对宿主的兼容性要求
     #[serde(default)]
     pub requires: Option<PluginRequirements>,
+    /// 插件类型（`adapter` 缺省 | `rules` 规则包，E8/A4）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// 已废弃标记（v1 预留，仅展示）
     #[serde(default)]
     pub deprecated: bool,
