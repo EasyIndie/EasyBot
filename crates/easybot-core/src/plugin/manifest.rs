@@ -57,10 +57,20 @@ fn default_version() -> String {
 
 /// 安全拼接相对路径：拒绝绝对路径与 `..` 穿越，返回 `plugin_dir.join(rel)`。
 fn safe_join(plugin_dir: &Path, rel: &str, what: &str) -> Result<std::path::PathBuf, String> {
-    if Path::new(rel).is_absolute() {
+    // 用 `components()` 而不是只靠 `is_absolute()`：Windows 上 `/usr/lib/x`
+    // 没有盘符，`is_absolute()` 返回 false，但它仍然是「带根路径」，
+    // `join` 后得到的是盘根下的路径（等于逃出插件目录）。
+    // 因此把 Prefix（`C:`、`\\server\share`）与 RootDir 一并拒掉，
+    // 使 Unix / Windows 两种写法得到同一结论。
+    let rel_path = Path::new(rel);
+    let mut components = rel_path.components();
+    if matches!(
+        components.next(),
+        Some(std::path::Component::Prefix(_) | std::path::Component::RootDir)
+    ) {
         return Err(format!("插件 {what} 路径不允许使用绝对路径: {rel}"));
     }
-    if Path::new(rel)
+    if rel_path
         .components()
         .any(|c| c == std::path::Component::ParentDir)
     {
@@ -197,11 +207,20 @@ author: "EasyBot Contributors"
         // cargo cdylib 产物用下划线 crate 名（kebab 包名 → 下划线），推导名必须一致，
         // 否则手动安装 / `--file` 落位的库文件找不到。
         let filename = path.file_name().unwrap().to_str().unwrap();
-        assert!(
-            filename.starts_with("lib"),
-            "filename should start with 'lib', got: {}",
-            filename
-        );
+        // 命名前缀按平台：Windows 的 cdylib 是 `my_adapter.dll`（无 `lib` 前缀）。
+        if cfg!(windows) {
+            assert!(
+                filename.ends_with(".dll"),
+                "windows cdylib should end with '.dll', got: {}",
+                filename
+            );
+        } else {
+            assert!(
+                filename.starts_with("lib"),
+                "filename should start with 'lib', got: {}",
+                filename
+            );
+        }
         assert!(
             filename.contains("my_adapter"),
             "filename should use underscore crate name (cargo convention), got: {}",
