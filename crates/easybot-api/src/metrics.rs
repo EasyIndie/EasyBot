@@ -26,6 +26,15 @@ pub struct MetricsRegistry {
     pub http_requests_total: CounterVec,
     /// HTTP 请求耗时（标签: method, path）
     pub http_request_duration_seconds: HistogramVec,
+    /// 探针 / 后台轮询请求总数（标签: path, status）
+    ///
+    /// 与 `http_requests_total` **分开统计**：Docker healthcheck（30s）、负载均衡
+    /// 探针与后台轮询（日志页 1s、概览页 5s/10s、指标页 10s）不携带业务语义。
+    /// 混在一起会把真实请求量压成零头，并用 ~0ms 的样本把延迟直方图的
+    /// p50/p95/p99 系统性拉低（#247）。
+    pub probe_requests_total: CounterVec,
+    /// 探针 / 后台轮询请求耗时（标签: path）
+    pub probe_request_duration_seconds: HistogramVec,
     /// 活跃 WebSocket 连接数
     pub active_websocket_connections: GaugeVec,
     /// 入站消息总数（标签: platform=transport 类型, bot=路由身份）
@@ -78,6 +87,24 @@ impl MetricsRegistry {
                 "HTTP request duration in seconds",
             ),
             &["method", "path"],
+        )
+        .unwrap();
+
+        let probe_requests_total = CounterVec::new(
+            Opts::new(
+                "probe_requests_total",
+                "Total number of probe/polling HTTP requests (excluded from http_requests_total)",
+            ),
+            &["path", "status"],
+        )
+        .unwrap();
+
+        let probe_request_duration_seconds = HistogramVec::new(
+            prometheus::HistogramOpts::new(
+                "probe_request_duration_seconds",
+                "Probe/polling HTTP request duration in seconds",
+            ),
+            &["path"],
         )
         .unwrap();
 
@@ -198,6 +225,12 @@ impl MetricsRegistry {
             .register(Box::new(http_request_duration_seconds.clone()))
             .unwrap();
         registry
+            .register(Box::new(probe_requests_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(probe_request_duration_seconds.clone()))
+            .unwrap();
+        registry
             .register(Box::new(active_websocket_connections.clone()))
             .unwrap();
         registry
@@ -248,6 +281,8 @@ impl MetricsRegistry {
             registry,
             http_requests_total,
             http_request_duration_seconds,
+            probe_requests_total,
+            probe_request_duration_seconds,
             active_websocket_connections,
             messages_inbound_total,
             messages_outbound_total,
@@ -340,6 +375,20 @@ impl MetricsRegistry {
             .observe(duration_secs);
     }
 
+    /// 记录一次探针 / 后台轮询请求（**不**计入 `http_requests_total`）。
+    ///
+    /// 单独成指标而不是直接丢弃：探针仍然可观测（`probe_requests_total` /
+    /// `probe_request_duration_seconds`），只是不再污染业务请求量与延迟分布。
+    pub fn record_probe_request(&self, path: &str, status: u16, duration_secs: f64) {
+        let status_str = status.to_string();
+        self.probe_requests_total
+            .with_label_values(&[path, &status_str])
+            .inc();
+        self.probe_request_duration_seconds
+            .with_label_values(&[path])
+            .observe(duration_secs);
+    }
+
     /// 记录一条入站消息
     pub fn record_inbound_message(&self, platform: &str, bot: &str) {
         self.messages_inbound_total
@@ -425,6 +474,11 @@ impl MetricsRegistry {
 /// 历史教训：早先只按「像不像 UUID/数字」做启发式归一化，`/api/v1/bots/flow-probe`
 /// 这类带连字符的 id 会被原样记录，`{id}` 变成一个无界 label 集合（每个 bot 一串
 /// series，还能被外部构造出任意 label）。
+///
+/// 探针 / 轮询路径（`crate::server::is_polling_path`，与日志降噪同一份名单）
+/// 记到 `probe_requests_total` / `probe_request_duration_seconds`，**不进**主指标。
+/// 否则容器空转时 `http_requests_total` 全是自己的 healthcheck（30s → 每天 +2880），
+/// 而 1s 的日志页轮询还能再翻 30 倍（#247）。
 pub async fn http_metrics_middleware(
     State(state): State<AppState>,
     req: axum::http::Request<axum::body::Body>,
@@ -448,7 +502,18 @@ pub async fn http_metrics_middleware(
     if (200..=599).contains(&status)
         && let Some(ref metrics) = state.metrics
     {
-        metrics.record_http_request(&method, &path, status, duration);
+        // 探针 / 轮询路径（healthcheck、后台轮询）走独立指标，不污染业务请求量
+        // 与延迟直方图；名单与日志降噪共用一份真值（`server::is_polling_path`），
+        // 并按 `api.base_path` / `api.metrics.path` 归一化。
+        let base_path = &state.config.api.base_path;
+        let metrics_path = &state.config.api.metrics.path;
+        let is_probe = crate::server::is_polling_path(&raw_path, base_path, metrics_path)
+            || crate::server::is_polling_path(&path, base_path, metrics_path);
+        if is_probe {
+            metrics.record_probe_request(&path, status, duration);
+        } else {
+            metrics.record_http_request(&method, &path, status, duration);
+        }
     }
 
     response
@@ -652,6 +717,29 @@ mod tests {
         );
         assert!(rendered.contains("api_auth_failures_total{reason=\"invalid_key\"} 1"));
         assert!(!rendered.contains("eb_"));
+    }
+
+    #[test]
+    fn probe_requests_do_not_pollute_business_http_metrics() {
+        let metrics = MetricsRegistry::new();
+        metrics.record_probe_request("/api/v1/live", 200, 0.0008);
+        metrics.record_http_request("GET", "/api/v1/bots", 200, 0.42);
+        let rendered = metrics.render();
+
+        // 探针命中独立指标（仍然可观测）
+        assert!(rendered.contains("probe_requests_total{path=\"/api/v1/live\",status=\"200\"} 1"));
+        assert!(rendered.contains("probe_request_duration_seconds_count{path=\"/api/v1/live\"} 1"));
+        // 但绝不能出现在业务请求量与延迟直方图里（否则 p95 被 ~0ms 样本稀释）
+        assert!(!rendered.contains("http_requests_total{method=\"GET\",path=\"/api/v1/live\""));
+        assert!(
+            !rendered.contains(
+                "http_request_duration_seconds_count{method=\"GET\",path=\"/api/v1/live\"}"
+            )
+        );
+        // 业务请求照旧记账
+        assert!(rendered.contains(
+            "http_requests_total{method=\"GET\",path=\"/api/v1/bots\",status=\"200\"} 1"
+        ));
     }
 
     #[test]

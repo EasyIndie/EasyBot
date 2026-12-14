@@ -174,6 +174,28 @@ function collectInstanceStatuses(values) {
   return items;
 }
 
+/**
+ * 采集探针 / 后台轮询请求（`probe_requests_total`）。
+ *
+ * 服务端把这些请求从 `http_requests_total` / `http_request_duration_seconds`
+ * 里**拆出去了**（#247）：Docker healthcheck 30s、日志页 1s、概览页 5–10s
+ * 之类的轮询不携带业务语义，混进主指标会让「业务 HTTP 请求」看起来像 0，
+ * 还会把延迟直方图系统性拉低。页面必须分开渲染，否则用户会以为指标丢了。
+ */
+function collectProbePaths(values) {
+  const byPath = new Map();
+  for (const v of values) {
+    if (v.name !== 'probe_requests_total') continue;
+    const path = v.labels.path || 'unknown';
+    const status = v.labels.status || '';
+    const row = byPath.get(path) || { path, total: 0, errors: 0 };
+    row.total += v.value;
+    if (!(status.startsWith('2') || status.startsWith('3'))) row.errors += v.value;
+    byPath.set(path, row);
+  }
+  return [...byPath.values()].sort((a, b) => b.total - a.total);
+}
+
 function renderMetricsVisual(parsed, fleet) {
   const values = Object.values(parsed);
   let httpTotal = 0, wsConn = 0;
@@ -227,7 +249,7 @@ function renderMetricsVisual(parsed, fleet) {
   }
 
   document.getElementById('metrics-cards').innerHTML = th`
-    <div class="stat"><div class="val">${httpTotal.toFixed(0)}</div><div class="lbl">HTTP 请求总量</div></div>
+    <div class="stat"><div class="val">${httpTotal.toFixed(0)}</div><div class="lbl">业务 HTTP 请求</div></div>
     <div class="stat"><div class="val">${wsConn.toFixed(0)}</div><div class="lbl">WebSocket 连接</div></div>
     <div class="stat"><div class="val" style="font-size:20px">${msgInbound.toFixed(0)}<span style="font-size:12px;color:var(--success)"> ↓</span> ${msgOutbound.toFixed(0)}<span style="font-size:12px;color:var(--accent)"> ↑</span></div><div class="lbl">入站 / 出站消息</div></div>
     <div class="stat"><div class="val">${adaptersConnected}/${adaptersTotal}</div><div class="lbl">bot 在线</div></div>
@@ -255,6 +277,24 @@ function renderMetricsVisual(parsed, fleet) {
         <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-primary)">${escapeHtml(h.path)}</span>
         ${mbar(w,c)}<span style="width:50px;text-align:right;font-variant-numeric:tabular-nums">${h.total.toFixed(0)}</span>
         <span style="width:96px;text-align:right;display:inline-flex;gap:4px;justify-content:flex-end">${errBadges}</span></div>`;
+    }
+    detail += '</div></div>';
+  }
+
+  // 探针 / 后台轮询（`probe_requests_total`）：单独一块，避免被误读成「业务请求丢了」。
+  // 高轮询频率的端点（日志页 1s）计数会很大，属正常。
+  const probeEntries = collectProbePaths(values);
+  if (probeEntries.length) {
+    const maxProbe = Math.max(...probeEntries.map(e => e.total), 1);
+    detail += th`<div class="card card-flat"><h3 class="card-title">${icon('activity')} 探针 / 轮询请求</h3>`
+      + th`<div style="margin-bottom:8px;color:var(--text-muted);font-size:12px">healthcheck 与后台页面轮询，不计入上面的 HTTP 请求统计</div>`
+      + th`<div class="metrics-rows">`;
+    for (const p of probeEntries) {
+      const c = p.errors > 0 ? 'red' : 'blue';
+      detail += th`<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-primary)">${escapeHtml(p.path)}</span>
+        ${mbar((p.total/maxProbe*100).toFixed(0),c)}<span style="width:50px;text-align:right;font-variant-numeric:tabular-nums">${p.total.toFixed(0)}</span>
+        <span style="width:96px;text-align:right">${p.errors > 0 ? th`<span class="http-err http-err-5xx" title="非 2xx/3xx 响应，探针可能已失败">${p.errors.toFixed(0)}×err</span>` : ''}</span></div>`;
     }
     detail += '</div></div>';
   }

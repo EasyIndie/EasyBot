@@ -158,14 +158,19 @@ async fn handle_ws(socket: WebSocket, state: AppState, _permit: OwnedSemaphorePe
                                                 )).await;
                                                 break;
                                             }
-                                            if let Err(error) = state.auth_manager.record_usage(&auth_info.id, &auth_info.subject_id, 101).await {
+                                            // 临时管理会话（管理后台）不参与计费：每次刷新页面重连 WS 都写账本同样污染 usage 导出。
+                                            if auth_info.durable
+                                                && let Err(error) = state.auth_manager.record_usage(&auth_info.id, &auth_info.subject_id, 101).await
+                                            {
                                                 tracing::error!(key_id = %auth_info.id, %error, "rejecting WebSocket because durable metering failed");
                                                 let _ = sender.send(Message::Text(
                                                     r#"{"type":"service_unavailable","message":"Usage metering unavailable"}"#.into()
                                                 )).await;
                                                 break;
                                             }
-                                            if let Some(ref metrics) = state.metrics {
+                                            if auth_info.durable
+                                                && let Some(ref metrics) = state.metrics
+                                            {
                                                 metrics.record_api_key_request(&auth_info.id, 101);
                                             }
                                             subject_id = Some(auth_info.subject_id.clone());

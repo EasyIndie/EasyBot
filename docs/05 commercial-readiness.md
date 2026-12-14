@@ -168,7 +168,7 @@ API Key 固定使用 `eb_` 加 32 位十六进制随机值。服务重启后不�
 
 - `api_key_requests_total{key_id,status_class}`：按内部 Key ID 和 HTTP 状态类别统计请求；
 - `api_auth_failures_total{reason}`：按固定原因统计认证失败；
-- `http_requests_total`、`http_request_duration_seconds`：全局请求量和延迟；
+- `http_requests_total`、`http_request_duration_seconds`：**业务**请求量和延迟（探针/后台轮询走 `probe_requests_total`、`probe_request_duration_seconds`）；
 - `messages_inbound_total`、`messages_outbound_total`：按平台统计消息；
 - `adapter_status`：适配器连接状态。
 - `outbound_delivery_backlog{state}`：`pending`、超过五分钟的 `stale_pending` 和未确认的 `unpublished_event` 持久化积压。
@@ -199,7 +199,7 @@ EASYBOT_METRICS_TOKEN_FILE=./secrets/easybot-metrics-token \
   docker compose --profile monitoring up -d
 ```
 
-`easybot-alerts.yml` 默认覆盖服务不可用、5xx 比例过高、认证失败激增、适配器断连、审计链损坏、用量/支付账本损坏、Key 轮换遗留超过五分钟、长期不确定投递和事件 outbox 堵塞。账本完整性校验为全局扫描，指标端点以五分钟缓存限制数据库开销；大型账本仍应在容量验收中测量校验耗时。Prometheus 只负责计算告警；正式上线时还必须连接 Alertmanager 或云监控通知渠道，并验证值班人员实际收到测试告警。
+`easybot-alerts.yml` 默认覆盖服务不可用、**探针/轮询失败**、5xx 比例过高、认证失败激增、适配器断连、审计链损坏、用量/支付账本损坏、Key 轮换遗留超过五分钟、长期不确定投递和事件 outbox 堵塞。账本完整性校验为全局扫描，指标端点以五分钟缓存限制数据库开销；大型账本仍应在容量验收中测量校验耗时。Prometheus 只负责计算告警；正式上线时还必须连接 Alertmanager 或云监控通知渠道，并验证值班人员实际收到测试告警。
 
 ## 调用方配额
 
@@ -254,7 +254,9 @@ Content-Type: application/json
 
 Prometheus 指标不是财务账本。EasyBot 会把每个已认证 HTTP 请求按 API Key、UTC 小时和最终 HTTP 状态类别原子累计到 `api_usage_hourly`；同一事务还会更新独立完整性镜像和累计请求总数锚点。该表位于保存 API Key 的 `auth.db`，会随其备份和恢复。配额拒绝产生的 429 也会计入账本，未通过认证的请求不会归属任何客户。
 
-每次 WebSocket 应用层认证成功也会以 HTTP 状态类别 `1` 记录一次，计量单位是“已认证连接”，不是推送帧数。套餐和合同必须明确 HTTP 请求、WebSocket 连接以及消息发送是否分别计费，不能在出账时临时改变口径。
+**只统计持久（客户）Key**：管理后台登录后由服务端签发、仅内存且短 TTL 的临时管理会话（ephemeral key）**不写入用量账本，也不计入 `api_key_requests_total`**。否则日志页（1s）/指标页（10s）/概览页（5s）的页面轮询会以“Key 清单里不存在的 key_id”身份每天写 86,400 行，既让本导出多出一批不存在的凭据，也制造无谓写事务（#247 同类问题）。自助看板与客户 `usage` 导出口径一致：看到的都是真实客户流量。
+
+每次 WebSocket 应用层认证成功也会以 HTTP 状态类别 `1` 记录一次，计量单位是“已认证连接”，不是推送帧数（临时管理会话同样不计）。套餐和合同必须明确 HTTP 请求、WebSocket 连接以及消息发送是否分别计费，不能在出账时临时改变口径。
 
 使用仅含 `billingread` 权限的 Key 导出最长 366 天的对账区间。按稳定主体 ID 筛选可一次覆盖轮换前后的所有凭据：
 
@@ -265,7 +267,7 @@ Authorization: Bearer <billingread-only-key>
 
 `from` 为包含边界、`to` 为排除边界，均为 UTC Unix 毫秒。`subject_id` 与 `key_id` 互斥；前者用于客户账单汇总，后者用于调查某一代凭据。明细必须分页读取，`limit` 范围 1–1,000（默认 500）；当 `truncated=true` 时使用 `next_offset` 继续，直到 false。`page_requests` 仅为当前页合计，`total_requests` 始终由数据库对完整筛选范围单独聚合，不能把各页重复返回的 `total_requests` 相加。每条记录同时返回稳定 `subject_id` 和实际 `key_id`，并按小时与状态类别提供 `request_count`。主体 ID 在写入用量时直接固化到记录中，即使旧 Key 后续被清理也不会丢失轮换归属。每次导出都会先比较完整聚合表、完整性镜像和累计请求锚点；任一行被删除、字段或计数被修改时以 5xx 失败关闭，并写入 `billing.usage.integrity_failed` 审计事件。校验通过后每页导出都会写入 `billing.usage.exported`。账单系统应保存导出区间、所有分页响应、主体 ID、纳入的 Key ID、定价版本、税费、抵扣、生成时间和不可变发票编号；EasyBot 只提供可复核用量，不负责支付、退款或税务计算。
 
-账本写入失败会产生 `failed to persist authenticated API usage` 错误日志，并把 metering readiness 标记为不可用。后续已认证 HTTP 请求会在进入业务处理器前失败，WebSocket 不会返回 `auth_ok`，`/api/v1/ready` 返回 503；readiness 通过一次真实的事务性账本写入/删除探针确认恢复，而不是只执行 `SELECT 1`。正式环境必须对该状态建立最高优先级告警，并在故障期间暂停自动出账，使用访问日志与客户侧记录人工对账。同一客户多副本部署时，各实例账本必须汇总到外部计费系统后再出账。
+账本写入失败会产生 `failed to persist authenticated API usage` 错误日志，并把 metering readiness 标记为不可用。后续**持久（客户）Key** 的已认证 HTTP 请求会在进入业务处理器前失败，WebSocket 不会返回 `auth_ok`，`/api/v1/ready` 返回 503（临时管理会话不受此门禁影响：计量库出故障时仍能打开管理后台排查）；readiness 通过一次真实的事务性账本写入/删除探针确认恢复，而不是只执行 `SELECT 1`。正式环境必须对该状态建立最高优先级告警，并在故障期间暂停自动出账，使用访问日志与客户侧记录人工对账。同一客户多副本部署时，各实例账本必须汇总到外部计费系统后再出账。
 
 ## 管理审计账本
 

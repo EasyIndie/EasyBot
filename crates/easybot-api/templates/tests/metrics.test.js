@@ -53,3 +53,24 @@ describe('collectInstanceStatuses', () => {
     expect(items).toEqual([]);
   });
 });
+
+describe('collectProbePaths', () => {
+  it('探针 / 轮询请求单独归集（不计入业务请求明细）', () => {
+    const items = window.collectProbePaths([
+      { name: 'probe_requests_total', labels: { path: '/api/v1/live', status: '200' }, value: 11808 },
+      { name: 'probe_requests_total', labels: { path: '/api/v1/logs', status: '200' }, value: 342 },
+      { name: 'probe_requests_total', labels: { path: '/api/v1/logs', status: '401' }, value: 3 },
+    ]);
+    expect(items.map(i => i.path)).toEqual(['/api/v1/live', '/api/v1/logs']);
+    expect(items[0].total).toBe(11808);
+    // 2xx = 正常，401 记入 errors（探针/轮询失败要看得见）
+    expect(items[1].total).toBe(345);
+    expect(items[1].errors).toBe(3);
+  });
+
+  it('业务指标不会被当成探针', () => {
+    expect(window.collectProbePaths([
+      { name: 'http_requests_total', labels: { path: '/api/v1/bots', status: '200' }, value: 12 },
+    ])).toEqual([]);
+  });
+});

@@ -14,6 +14,8 @@ async fn test_create_and_authenticate() {
     let auth = mgr.authenticate(&key).await.unwrap();
     assert_eq!(auth.name, "test");
     assert_eq!(auth.permissions, vec!["message:send"]);
+    // 持久（可管理）客户凭据：参与用量账本与 per-key 指标
+    assert!(auth.durable);
     let keys = mgr.list_keys().await;
     assert!(keys[0].last_used_at.is_some());
 }
@@ -35,6 +37,23 @@ async fn ephemeral_sessions_are_authenticatable_hidden_and_bounded() {
 
     assert!(manager.list_keys().await.is_empty());
     assert!(manager.authenticate(sessions.last().unwrap()).await.is_ok());
+    // 临时管理会话不是客户凭据：调用方（认证中间件）据此跳过用量账本与
+    // per-key 指标，避免日志页 1s 轮询以不存在的 key_id 写满 `api_usage_*`。
+    let session_auth = manager
+        .authenticate(sessions.last().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        !session_auth.durable,
+        "ephemeral session must not be durable"
+    );
+    assert!(
+        !manager
+            .list_keys()
+            .await
+            .iter()
+            .any(|key| key.id == session_auth.id)
+    );
     let valid_count =
         futures::future::join_all(sessions.iter().map(|session| manager.authenticate(session)))
             .await
