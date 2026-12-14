@@ -27,6 +27,10 @@ const DEFAULT_CHANNEL_CAPACITY: usize = 1024;
 pub struct EventBus {
     channels: DashMap<String, broadcast::Sender<GatewayEvent>>,
     capacity: usize,
+    /// 消息管线（入站 Guard/Transform）。`None` = 纯透传（测试/未接线）。
+    ///
+    /// 见 `crates/easybot-core/src/pipeline/mod.rs` 与 `docs/other/plugin-pipeline-adr.md`。
+    pipeline: std::sync::RwLock<Option<std::sync::Arc<crate::pipeline::MessagePipeline>>>,
 }
 
 impl EventBus {
@@ -43,6 +47,27 @@ impl EventBus {
         Self {
             channels: DashMap::new(),
             capacity,
+            pipeline: std::sync::RwLock::new(None),
+        }
+    }
+
+    /// 接线消息管线（入站 `publish_inbound` 会经它处理）
+    pub fn set_pipeline(&self, pipeline: std::sync::Arc<crate::pipeline::MessagePipeline>) {
+        *self.pipeline.write().unwrap() = Some(pipeline);
+    }
+
+    /// 当前接线的消息管线（未接线为 `None`）
+    pub fn pipeline(&self) -> Option<std::sync::Arc<crate::pipeline::MessagePipeline>> {
+        self.pipeline.read().unwrap().clone()
+    }
+
+    /// 入站消息发布（**统一入口**：所有入站消息必须经此进入总线，不允许绕过 Guard）
+    ///
+    /// 未接线管线时退化为 `publish`（向后兼容，测试友好）。
+    pub async fn publish_inbound(&self, event: GatewayEvent) -> usize {
+        match self.pipeline() {
+            Some(pipeline) => pipeline.process_inbound(self, event).await,
+            None => self.publish(event),
         }
     }
 

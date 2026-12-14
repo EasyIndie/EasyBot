@@ -11,6 +11,7 @@ pub mod auth;
 pub mod bus;
 pub mod config;
 pub mod http;
+pub mod pipeline;
 #[cfg(feature = "plugin-system")]
 pub mod plugin;
 pub mod session;

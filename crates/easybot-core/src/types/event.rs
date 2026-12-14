@@ -58,6 +58,10 @@ impl GatewayEvent {
 pub mod event_types {
     /// 收到 IM 平台消息
     pub const MESSAGE_INBOUND: &str = "message.inbound";
+    /// 出站消息（经 `AdapterManager::send_message` 发送前流经管线）
+    pub const MESSAGE_OUTBOUND: &str = "message.outbound";
+    /// 消息被 Guard 阻断（独立事件，不当正常放行消息处理）
+    pub const MESSAGE_BLOCKED: &str = "message.blocked";
     /// 消息发送成功
     pub const MESSAGE_SENT: &str = "message.sent";
     /// 消息发送失败
@@ -87,6 +91,8 @@ pub mod event_types {
     pub fn all() -> &'static [&'static str] {
         &[
             MESSAGE_INBOUND,
+            MESSAGE_OUTBOUND,
+            MESSAGE_BLOCKED,
             MESSAGE_SENT,
             MESSAGE_FAILED,
             ADAPTER_CONNECTED,

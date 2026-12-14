@@ -236,7 +236,7 @@ pub async fn handle_message_receive(
         serde_json::to_value(&inbound).unwrap_or_default(),
     );
 
-    event_bus.publish(event);
+    event_bus.publish_inbound(event).await;
     tracing::info!(
         "飞书消息已处理: chat={}, type={}",
         inbound.chat_id,

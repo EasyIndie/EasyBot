@@ -467,7 +467,12 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // 创建核心组件
+    // 消息管线（入站/出站 Guard/Transform，E10）：所有入站消息经 `publish_inbound` 进入总线，
+    // 出站在 `AdapterManager::send_message` 内处理。规则引擎会在后续热替换 hook 集合。
+    let message_pipeline = Arc::new(easybot_core::pipeline::MessagePipeline::new());
     let event_bus = Arc::new(easybot_core::bus::EventBus::new());
+    event_bus.set_pipeline(message_pipeline.clone());
+    let _ = &message_pipeline;
 
     // 初始化持久化存储
     let db_path = if !config.storage.path.is_empty() {

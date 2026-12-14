@@ -452,7 +452,13 @@ fn spawn_reader(
                                 );
                             }
 
-                            bus.publish(GatewayEvent::new(event_type, platform.clone(), data));
+                            let event = GatewayEvent::new(event_type, platform.clone(), data);
+                            // 入站消息必须经统一管线（E10：不允许插件 IPC 绕过 Guard）
+                            if event_type == crate::types::event::event_types::MESSAGE_INBOUND {
+                                bus.publish_inbound(event).await;
+                            } else {
+                                bus.publish(event);
+                            }
                         }
                     }
                     methods::NOTIFY_HEARTBEAT => {

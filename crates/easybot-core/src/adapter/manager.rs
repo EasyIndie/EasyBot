@@ -638,11 +638,19 @@ impl AdapterManager {
     }
 
     /// 发送消息（通过适配器读锁）
+    ///
+    /// **出站 Guard/Transform（E10）**：在调用适配器之前先经消息管线处理；
+    /// 被 Guard 阻断 → 返回 [`GatewayError::Blocked`]，不发往平台。
     pub async fn send_message(
         &self,
         platform: &str,
-        params: crate::types::message::SendTextParams,
+        mut params: crate::types::message::SendTextParams,
     ) -> Result<crate::types::message::SendResult, GatewayError> {
+        if let Some(bus) = &self.event_bus
+            && let Some(pipeline) = bus.pipeline()
+        {
+            pipeline.process_outbound(platform, &mut params).await?;
+        }
         let adapters = self.adapters.read().await;
         let adapter = adapters
             .get(platform)
