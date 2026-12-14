@@ -31,32 +31,26 @@ permissions:
   contents: read
 
 jobs:
+  # E5 单一真值：6 个 target 从仓库根 targets.json 生成 matrix（不在 workflow 硬编码）
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: gen
+        name: Generate matrix from targets.json
+        run: |
+          set -euo pipefail
+          matrix=$(jq -c '[.targets[] | {os, target: .triple, suffix, "macos-deployment-target": (.macosDeploymentTarget // "")}]' targets.json)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   targets:
+    needs: [matrix]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            suffix: ""
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-musl
-            suffix: ""
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            suffix: ""
-            macos-deployment-target: "10.15"
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            suffix: ""
-            macos-deployment-target: "11.0"
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            suffix: ".exe"
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            suffix: ".exe"
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
       fail-fast: false
 
     steps:
