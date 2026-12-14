@@ -19,6 +19,48 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::ToSchema;
 
+/// 能力三轴证据（API 视图，E1）
+#[derive(Serialize, ToSchema)]
+pub struct CapabilityEvidenceItem {
+    /// 能力规范名（如 `message_edit`）
+    #[schema(example = "message_edit")]
+    pub name: String,
+    /// 插件声明（握手）
+    pub declared: bool,
+    /// Conformance 结论：`passed` / `failed` / `untested`
+    #[schema(example = "passed")]
+    pub conformance: String,
+    /// Conformance 证据来源：`official` / `author` / `none`
+    #[schema(example = "official")]
+    pub conformance_source: String,
+    /// Runtime 结论：`verified` / `failed` / `unknown`
+    #[schema(example = "verified")]
+    pub runtime: String,
+    /// Runtime 证据时间（epoch 毫秒；无证据为 None）
+    pub runtime_verified_at: Option<i64>,
+}
+
+/// 协议/能力协商结果（API 视图，E2）
+#[derive(Serialize, ToSchema)]
+pub struct NegotiationItem {
+    /// 宿主协议区间下界
+    pub host_min: u32,
+    /// 宿主协议区间上界
+    pub host_max: u32,
+    /// 插件协议区间下界
+    pub plugin_min: u32,
+    /// 插件协议区间上界
+    pub plugin_max: u32,
+    /// 最终协商版本
+    pub negotiated_protocol: u32,
+    /// 必需能力
+    pub required_capabilities: Vec<String>,
+    /// 缺失的必需能力（非空 → 未加载）
+    pub missing_required: Vec<String>,
+    /// 降级的可选能力
+    pub degraded_optional: Vec<String>,
+}
+
 /// 已安装插件列表项（镜像 `InstalledPlugin`，含加载失败原因）
 #[derive(Serialize, ToSchema)]
 pub struct PluginItem {
@@ -40,6 +82,73 @@ pub struct PluginItem {
     pub platform: Option<String>,
     /// 加载失败原因（未加载且非禁用时）
     pub load_error: Option<String>,
+    /// 能力三轴证据（按能力维度；E1）
+    pub capabilities: Vec<CapabilityEvidenceItem>,
+    /// 协议/能力协商结果（来自握手缓存；E2）
+    pub negotiation: Option<NegotiationItem>,
+    /// 市场最新版本（来自 `.update.json` 缓存；E6）
+    pub latest_version: Option<String>,
+    /// 是否存在更新（E6）
+    pub has_update: bool,
+    /// 最新版本变更日志（E6）
+    pub changelog: Option<String>,
+    /// 实际发布/适用的 target 平台（E6）
+    pub targets: Vec<String>,
+}
+
+fn conformance_str(c: easybot_core::plugin::capability::ConformanceStatus) -> &'static str {
+    use easybot_core::plugin::capability::ConformanceStatus as S;
+    match c {
+        S::Passed => "passed",
+        S::Failed => "failed",
+        S::Untested => "untested",
+    }
+}
+
+fn conformance_source_str(s: easybot_core::plugin::capability::ConformanceSource) -> &'static str {
+    use easybot_core::plugin::capability::ConformanceSource as S;
+    match s {
+        S::Official => "official",
+        S::Author => "author",
+        S::None => "none",
+    }
+}
+
+fn runtime_str(r: easybot_core::plugin::capability::RuntimeStatus) -> &'static str {
+    use easybot_core::plugin::capability::RuntimeStatus as R;
+    match r {
+        R::Verified => "verified",
+        R::Failed => "failed",
+        R::Unknown => "unknown",
+    }
+}
+
+impl From<easybot_core::plugin::capability::CapabilityEvidence> for CapabilityEvidenceItem {
+    fn from(e: easybot_core::plugin::capability::CapabilityEvidence) -> Self {
+        Self {
+            name: e.name,
+            declared: e.declared,
+            conformance: conformance_str(e.conformance).to_string(),
+            conformance_source: conformance_source_str(e.conformance_source).to_string(),
+            runtime: runtime_str(e.runtime).to_string(),
+            runtime_verified_at: e.runtime_verified_at,
+        }
+    }
+}
+
+impl From<easybot_core::plugin::capability::NegotiationOutcome> for NegotiationItem {
+    fn from(n: easybot_core::plugin::capability::NegotiationOutcome) -> Self {
+        Self {
+            host_min: n.host_min,
+            host_max: n.host_max,
+            plugin_min: n.plugin_min,
+            plugin_max: n.plugin_max,
+            negotiated_protocol: n.negotiated_protocol,
+            required_capabilities: n.required_capabilities,
+            missing_required: n.missing_required,
+            degraded_optional: n.degraded_optional,
+        }
+    }
 }
 
 impl From<easybot_core::plugin::manager::InstalledPlugin> for PluginItem {
@@ -56,6 +165,12 @@ impl From<easybot_core::plugin::manager::InstalledPlugin> for PluginItem {
             publisher: p.publisher,
             platform: p.platform,
             load_error: p.load_error,
+            capabilities: p.capabilities.into_iter().map(Into::into).collect(),
+            negotiation: p.negotiation.map(Into::into),
+            latest_version: p.latest_version,
+            has_update: p.has_update,
+            changelog: p.changelog,
+            targets: p.targets,
         }
     }
 }
@@ -431,4 +546,66 @@ fn plugin_error(e: easybot_core::plugin::error::PluginManagerError) -> ApiError 
         _ => GatewayError::InvalidRequest(e.to_string()),
     };
     ApiError(gateway_error)
+}
+
+/// 单个插件的更新检查结果（E6）
+#[derive(Serialize, ToSchema)]
+pub struct CheckUpdateItem {
+    /// 插件名
+    #[schema(example = "hello-adapter")]
+    pub name: String,
+    /// 市场最新版本（缓存值）
+    pub latest_version: Option<String>,
+    /// 是否存在更新
+    pub has_update: bool,
+    /// 检查失败原因（网络/目录不可达时逐插件报告）
+    pub error: Option<String>,
+}
+
+/// `POST /api/v1/plugins/check-update` 响应
+#[derive(Serialize, ToSchema)]
+pub struct CheckUpdateResponse {
+    pub plugins: Vec<CheckUpdateItem>,
+}
+
+/// 刷新市场更新信息缓存（E6）
+#[utoipa::path(
+    post,
+    path = "/api/v1/plugins/check-update",
+    tag = "Plugins",
+    responses(
+        (status = 200, description = "Update check results (writes .update.json cache per plugin)", body = CheckUpdateResponse)
+    )
+)]
+pub async fn check_update(
+    State(state): State<AppState>,
+) -> Result<Json<CheckUpdateResponse>, ApiError> {
+    let manager = plugin_manager(&state)?;
+    let results = manager.refresh_update_cache(None).await;
+    let installed = manager.list_installed().await;
+    let map: std::collections::HashMap<String, (Option<String>, bool)> = installed
+        .into_iter()
+        .map(|p| (p.name, (p.latest_version, p.has_update)))
+        .collect();
+    let plugins = results
+        .into_iter()
+        .map(|(name, res)| {
+            let (latest, has_update) = map.get(&name).cloned().unwrap_or((None, false));
+            match res {
+                Ok(cache) => CheckUpdateItem {
+                    name,
+                    latest_version: Some(cache.latest_version),
+                    has_update,
+                    error: None,
+                },
+                Err(e) => CheckUpdateItem {
+                    name,
+                    latest_version: latest,
+                    has_update,
+                    error: Some(e),
+                },
+            }
+        })
+        .collect();
+    Ok(Json(CheckUpdateResponse { plugins }))
 }

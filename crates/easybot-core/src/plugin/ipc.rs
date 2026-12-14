@@ -18,9 +18,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use easybot_plugin_protocol::{
-    ConnectOutcome, ErrorKind, HandshakeResult, InitParams, InstanceInfo, Notification,
-    PROTOCOL_VERSION, Request, Response, RetryTransportOutcome,
-    SendMediaParams as WireSendMediaParams, SendOutcome, SendParams, methods,
+    ConnectOutcome, ErrorKind, HandshakeResult, InitParams, InstanceInfo, Notification, Request,
+    Response, RetryTransportOutcome, SendMediaParams as WireSendMediaParams, SendOutcome,
+    SendParams, methods,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -173,6 +173,10 @@ pub struct IpcPluginAdapter {
     platform: String,
     display: String,
     capabilities: Vec<Capability>,
+    /// 插件自述的声明能力（原始字符串，落盘到握手缓存用）
+    declared_capabilities: Vec<String>,
+    /// 协议/能力协商结果（E2：可查询运行记录）
+    negotiation: Mutex<Option<easybot_plugin_protocol::NegotiationOutcome>>,
     state: Mutex<AdapterState>,
     child: tokio::sync::Mutex<Option<Child>>,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
@@ -220,6 +224,8 @@ impl IpcPluginAdapter {
             platform: platform.into(),
             display: display.into(),
             capabilities: Vec::new(),
+            declared_capabilities: Vec::new(),
+            negotiation: Mutex::new(None),
             state: Mutex::new(AdapterState::Created),
             child: tokio::sync::Mutex::new(None),
             stdin: tokio::sync::Mutex::new(None),
@@ -250,6 +256,16 @@ impl IpcPluginAdapter {
     /// 子进程是否已退出。
     pub fn child_exited(&self) -> bool {
         self.child_exited.load(Ordering::SeqCst)
+    }
+
+    /// 协议/能力协商结果（握手后可用；E2 可查询运行记录）。
+    pub fn negotiation(&self) -> Option<easybot_plugin_protocol::NegotiationOutcome> {
+        self.negotiation.lock().unwrap().clone()
+    }
+
+    /// 插件自述的声明能力（原始字符串）。
+    pub fn declared_capabilities(&self) -> &[String] {
+        &self.declared_capabilities
     }
 
     /// 发起一次请求并等待响应（带超时）。
@@ -491,6 +507,107 @@ fn spawn_reader(
     });
 }
 
+/// 握手评估结果（纯函数，便于单元测试 7 项迁移矩阵）
+#[derive(Debug)]
+pub(crate) struct HandshakeEvaluation {
+    pub negotiation: easybot_plugin_protocol::NegotiationOutcome,
+    pub known_capabilities: Vec<crate::types::adapter::CapabilityName>,
+    pub unknown_capabilities: Vec<String>,
+    pub platform_mismatch: bool,
+}
+
+/// 评估握手：协议区间协商 + 能力映射 + 必需/可选能力协商 + 平台名一致性
+///
+/// 建议见 `docs/other/plugin-ecosystem-plan-v4.2.md` §3：
+/// - 协议区间：宿主 [PROTOCOL_MIN, PROTOCOL_MAX] ∩ 插件区间 → 取最大共同版本；无交集 → 拒绝；
+/// - SDK 兼容性版本不参与运行时协商；
+/// - 必需能力：插件声明了能力（非空）或显式声明 required 时才强制校验（旧版插件空声明不强制）；
+/// - 可选能力：缺失 → 降级运行并记入协商结果；
+/// - 平台名不一致 → 告警并按 manifest（不改变平台身份）。
+pub(crate) fn evaluate_handshake(
+    manifest_platform: &str,
+    hs: &HandshakeResult,
+) -> Result<HandshakeEvaluation, GatewayError> {
+    let (plugin_min, plugin_max) = hs.protocol_range();
+    let Some(negotiated_protocol) = easybot_plugin_protocol::negotiate_protocol(
+        easybot_plugin_protocol::PROTOCOL_MIN,
+        easybot_plugin_protocol::PROTOCOL_MAX,
+        plugin_min,
+        plugin_max,
+    ) else {
+        return Err(GatewayError::Internal(format!(
+            "plugin protocol range [{plugin_min}, {plugin_max}] has no overlap with host [{}, {}]",
+            easybot_plugin_protocol::PROTOCOL_MIN,
+            easybot_plugin_protocol::PROTOCOL_MAX
+        )));
+    };
+
+    let (known, unknown) = super::capability::parse_capabilities(&hs.capabilities);
+    let declared_keys: Vec<String> = known
+        .iter()
+        .map(|c| super::capability::capability_key(c).to_string())
+        .collect();
+
+    let enforce_required = !declared_keys.is_empty() || !hs.required_capabilities.is_empty();
+    let required: Vec<String> = if hs.required_capabilities.is_empty() {
+        easybot_plugin_protocol::HOST_REQUIRED_CAPABILITIES
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    } else {
+        hs.required_capabilities.clone()
+    };
+    let missing_required: Vec<String> = if enforce_required {
+        required
+            .iter()
+            .filter(|cap| {
+                super::capability::parse_capability(cap)
+                    .map(|c| {
+                        !declared_keys.contains(&super::capability::capability_key(&c).to_string())
+                    })
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let degraded_optional: Vec<String> = hs
+        .optional_capabilities
+        .iter()
+        .filter(|cap| {
+            super::capability::parse_capability(cap)
+                .map(|c| {
+                    !declared_keys.contains(&super::capability::capability_key(&c).to_string())
+                })
+                .unwrap_or(true)
+        })
+        .cloned()
+        .collect();
+    let negotiation = easybot_plugin_protocol::NegotiationOutcome {
+        host_min: easybot_plugin_protocol::PROTOCOL_MIN,
+        host_max: easybot_plugin_protocol::PROTOCOL_MAX,
+        plugin_min,
+        plugin_max,
+        negotiated_protocol,
+        required_capabilities: required,
+        missing_required,
+        degraded_optional,
+    };
+    if !negotiation.is_ok() {
+        return Err(GatewayError::Internal(format!(
+            "plugin missing required capabilities: {:?}",
+            negotiation.missing_required
+        )));
+    }
+    Ok(HandshakeEvaluation {
+        negotiation,
+        known_capabilities: known,
+        unknown_capabilities: unknown,
+        platform_mismatch: !hs.platform.is_empty() && hs.platform != manifest_platform,
+    })
+}
+
 #[async_trait::async_trait]
 impl PlatformAdapter for IpcPluginAdapter {
     fn platform_name(&self) -> &str {
@@ -531,23 +648,55 @@ impl PlatformAdapter for IpcPluginAdapter {
         }
         self.spawn_process().await?;
 
-        // 1) 握手 + 协议版本校验
+        // 1) 握手 + 协议区间协商（E2）+ 能力协商
         let handshake = self
             .call(methods::HANDSHAKE, Value::Null)
             .await
             .map_err(|e| GatewayError::Internal(format!("plugin handshake failed: {e}")))?;
         let hs: HandshakeResult = serde_json::from_value(handshake)
             .map_err(|e| GatewayError::Internal(format!("invalid handshake result: {e}")))?;
-        if hs.protocol != PROTOCOL_VERSION {
-            return Err(GatewayError::Internal(format!(
-                "plugin protocol version {} != host {PROTOCOL_VERSION}",
-                hs.protocol
-            )));
+
+        // 自报平台名与注册键（manifest name）不一致 → 告警并按 manifest（会话 key 不得漂移）
+        let eval = evaluate_handshake(&self.platform, &hs)?;
+        if eval.platform_mismatch {
+            tracing::warn!(
+                host_platform = %self.platform,
+                plugin_platform = %hs.platform,
+                "plugin handshake platform differs from manifest; keeping manifest value"
+            );
+        }
+        for raw in &eval.unknown_capabilities {
+            tracing::warn!(
+                plugin = %self.platform,
+                capability = %raw,
+                "unrecognized capability name; ignored"
+            );
         }
         if !hs.display_name.is_empty() {
-            self.display = hs.display_name;
+            self.display = hs.display_name.clone();
         }
-        // TODO(后续): 把 hs.capabilities 字符串映射为 CapabilityName。
+        let negotiation = eval.negotiation;
+        self.capabilities = super::capability::to_capability_list(&eval.known_capabilities);
+        self.declared_capabilities = hs.capabilities.clone();
+        *self.negotiation.lock().unwrap() = Some(negotiation.clone());
+
+        // 握手缓存：列表/UI 无需 spawn 即可展示能力与协商结果（E1/E2）
+        if let Some(dir) = &self.plugin_dir {
+            let cache = super::capability::HandshakeCache {
+                schema_version: 1,
+                plugin: self.platform.clone(),
+                platform: self.platform.clone(),
+                display_name: self.display.clone(),
+                capabilities: hs.capabilities.clone(),
+                required_capabilities: negotiation.required_capabilities.clone(),
+                optional_capabilities: hs.optional_capabilities.clone(),
+                negotiation: Some(negotiation),
+                cached_at: chrono::Utc::now().timestamp_millis(),
+            };
+            if let Err(e) = cache.save(dir) {
+                tracing::debug!(error = %e, "failed to write plugin handshake cache");
+            }
+        }
 
         // 2) init（携带适配器配置与插件数据目录）
         let init_params = InitParams {
@@ -899,6 +1048,98 @@ mod tests {
         assert!(path.exists());
         assert_eq!(tokio::fs::read(&path).await.unwrap(), b"hello");
         let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    // ── E2 迁移测试矩阵（7 项）──
+    fn hs_v1(protocol: u32) -> HandshakeResult {
+        HandshakeResult {
+            protocol,
+            platform: "p".into(),
+            display_name: "P".into(),
+            sdk_version: 1,
+            capabilities: vec![],
+            protocol_min: None,
+            protocol_max: None,
+            required_capabilities: vec![],
+            optional_capabilities: vec![],
+        }
+    }
+
+    #[test]
+    fn migration_new_host_old_plugin_negotiates_v1() {
+        // 旧插件只发 protocol:1（无区间字段、无能力）→ 协商到 1，不做必需能力强制
+        let eval = evaluate_handshake("p", &hs_v1(1)).expect("compatible");
+        assert_eq!(eval.negotiation.negotiated_protocol, 1);
+        assert!(eval.negotiation.is_ok());
+        assert!(eval.known_capabilities.is_empty());
+    }
+
+    #[test]
+    fn migration_new_host_new_plugin_negotiates_v2() {
+        let mut hs = hs_v1(2);
+        hs.protocol_min = Some(1);
+        hs.protocol_max = Some(2);
+        hs.capabilities = vec!["messages.send".into(), "message_edit".into()];
+        let eval = evaluate_handshake("p", &hs).expect("compatible");
+        assert_eq!(eval.negotiation.negotiated_protocol, 2);
+        assert_eq!(eval.known_capabilities.len(), 2);
+    }
+
+    #[test]
+    fn migration_incompatible_plugin_is_rejected() {
+        let mut hs = hs_v1(3);
+        hs.protocol_min = Some(3);
+        hs.protocol_max = Some(3);
+        let err = evaluate_handshake("p", &hs).expect_err("must reject");
+        assert!(err.to_string().contains("no overlap"), "{err}");
+    }
+
+    #[test]
+    fn migration_missing_required_capability_is_rejected() {
+        let mut hs = hs_v1(2);
+        hs.protocol_min = Some(1);
+        hs.protocol_max = Some(2);
+        // 声明了能力但不包含宿主必需能力（messages.send → Text）
+        hs.capabilities = vec!["image".into()];
+        let err = evaluate_handshake("p", &hs).expect_err("must reject");
+        assert!(err.to_string().contains("required capabilities"), "{err}");
+    }
+
+    #[test]
+    fn migration_optional_capability_degraded() {
+        let mut hs = hs_v1(2);
+        hs.protocol_min = Some(1);
+        hs.protocol_max = Some(2);
+        hs.capabilities = vec!["Text".into()];
+        hs.optional_capabilities = vec!["message_edit".into()];
+        let eval = evaluate_handshake("p", &hs).expect("compatible");
+        assert_eq!(
+            eval.negotiation.degraded_optional,
+            vec!["message_edit".to_string()]
+        );
+    }
+
+    #[test]
+    fn migration_unknown_fields_are_ignored_when_optional() {
+        let value = serde_json::json!({
+            "protocol": 2,
+            "platform": "p",
+            "display_name": "P",
+            "sdk_version": 1,
+            "capabilities": ["Text"],
+            "future_optional_field": {"x": 1}
+        });
+        let hs: HandshakeResult =
+            serde_json::from_value(value).expect("unknown optional field tolerated");
+        assert!(evaluate_handshake("p", &hs).is_ok());
+    }
+
+    #[test]
+    fn migration_platform_mismatch_warns_but_keeps_manifest() {
+        let mut hs = hs_v1(1);
+        hs.platform = "other".into();
+        let eval = evaluate_handshake("p", &hs).expect("compatible");
+        assert!(eval.platform_mismatch);
     }
 }
 

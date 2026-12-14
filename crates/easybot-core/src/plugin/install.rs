@@ -377,6 +377,7 @@ mod tests {
                 channel,
                 requires: None,
                 deprecated: false,
+                changelog: None,
                 artifacts: Default::default(),
             }
         }
@@ -506,4 +507,20 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// 入口文件 SHA256（十六进制小写）
+///
+/// 用于 Runtime 证据绑定：**同版本号不同二进制不得复用**旧的验证记录（E1）。
+pub fn entry_digest(plugin_dir: &Path, manifest: &PluginManifest) -> Option<String> {
+    use sha2::Digest;
+    let path = manifest
+        .command_path(plugin_dir)
+        .or_else(|_| manifest.library_path(plugin_dir))
+        .ok()?;
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(&bytes);
+    let out = hasher.finalize();
+    Some(out.iter().map(|b| format!("{b:02x}")).collect())
 }

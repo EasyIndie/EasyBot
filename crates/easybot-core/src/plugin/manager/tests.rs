@@ -105,6 +105,7 @@ fn signed_meta(
         channel: PluginChannel::Stable,
         requires: None,
         deprecated: false,
+        changelog: None,
         artifacts,
     };
     let catalog = PluginCatalog {

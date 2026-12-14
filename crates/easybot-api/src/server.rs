@@ -714,6 +714,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/plugins/{name}/disable",
             post(routes::plugins::disable_plugin).layer(RequestBodyLimitLayer::new(4 * 1024)),
+        )
+        .route(
+            "/plugins/check-update",
+            post(routes::plugins::check_update).layer(RequestBodyLimitLayer::new(4 * 1024)),
         );
 
     // ── 指标端点（需认证：Prometheus 抓取可能不支持 Bearer token，

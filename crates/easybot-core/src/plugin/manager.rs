@@ -58,6 +58,18 @@ pub struct InstalledPlugin {
     pub platform: Option<String>,
     /// 加载失败原因（未加载且非禁用时）
     pub load_error: Option<String>,
+    /// 能力三轴证据（按能力维度；E1）
+    pub capabilities: Vec<super::capability::CapabilityEvidence>,
+    /// 协议/能力协商结果（来自握手缓存；E2）
+    pub negotiation: Option<easybot_plugin_protocol::NegotiationOutcome>,
+    /// 市场最新版本（来自 `.update.json` 缓存；E6）
+    pub latest_version: Option<String>,
+    /// 是否存在更新（本地版本 vs 缓存；E6）
+    pub has_update: bool,
+    /// 最新版本变更日志（`.update.json`；E6）
+    pub changelog: Option<String>,
+    /// 该插件实际发布/适用的 target 平台（`.update.json` 或当前宿主 triple）
+    pub targets: Vec<String>,
 }
 
 /// 安装请求
@@ -333,6 +345,12 @@ impl PluginManager {
                         publisher: None,
                         platform: None,
                         load_error: Some(format!("manifest parse error: {e}")),
+                        capabilities: Vec::new(),
+                        negotiation: None,
+                        latest_version: None,
+                        has_update: false,
+                        changelog: None,
+                        targets: Vec::new(),
                     });
                     continue;
                 }
@@ -349,6 +367,48 @@ impl PluginManager {
             let platform = lookup.iter().find_map(|n| platforms.get(*n)).cloned();
             let load_error = lookup.iter().find_map(|n| failures.get(*n)).cloned();
 
+            // 能力三轴证据（E1）：握手缓存 + conformance.json（独立证据）+ runtime 记录
+            let handshake = super::capability::HandshakeCache::load(&path);
+            let declared = handshake
+                .as_ref()
+                .map(|h| h.capabilities.clone())
+                .unwrap_or_default();
+            let conformance = super::capability::load_conformance_evidence(&path);
+            let evidence_doc = super::capability::load_runtime_evidence(&self.plugins_dir);
+            let env = super::capability::RuntimeEnv::current(Vec::new());
+            let digest = crate::plugin::install::entry_digest(&path, &manifest).unwrap_or_default();
+            let runtime = super::capability::find_runtime_record(
+                &evidence_doc,
+                &manifest.name,
+                &manifest.version,
+                &digest,
+                &env,
+            );
+            let capabilities = super::capability::merge_capability_evidence(
+                &declared,
+                conformance.as_ref(),
+                runtime,
+            );
+            let negotiation = handshake.as_ref().and_then(|h| h.negotiation.clone());
+
+            // 市场更新信息（E6）：只读本地缓存（离线可用）
+            let update = super::update_cache::UpdateCache::load(&path);
+            let latest_version = update.as_ref().map(|u| u.latest_version.clone());
+            let has_update = update
+                .as_ref()
+                .map(|u| u.has_update_over(&manifest.version))
+                .unwrap_or(false);
+            let changelog = update.as_ref().and_then(|u| u.changelog.clone());
+            let targets = update
+                .as_ref()
+                .map(|u| u.targets.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| {
+                    current_target_triple()
+                        .map(|t| vec![t.to_string()])
+                        .unwrap_or_default()
+                });
+
             out.push(InstalledPlugin {
                 name: manifest.name.clone(),
                 display_name: manifest.display_name.clone(),
@@ -361,7 +421,61 @@ impl PluginManager {
                 publisher: publisher.or_else(|| manifest.author.clone()),
                 platform,
                 load_error,
+                capabilities,
+                negotiation,
+                latest_version,
+                has_update,
+                changelog,
+                targets,
             });
+        }
+        out
+    }
+
+    /// 刷新市场更新信息缓存（E6）
+    ///
+    /// 逐个已安装插件查询市场最新版本，写 `{plugin_dir}/.update.json`（含支持平台与
+    /// 变更日志）。**离线可用**：列表只读缓存；本方法才打网络，失败逐插件报告。
+    pub async fn refresh_update_cache(
+        &self,
+        only: Option<&str>,
+    ) -> Vec<(String, Result<super::update_cache::UpdateCache, String>)> {
+        let mut out = Vec::new();
+        let installed = self.list_installed().await;
+        let regs = self.registries.read().await.clone();
+        for p in installed {
+            if let Some(filter) = only
+                && p.name != filter
+            {
+                continue;
+            }
+            let res: Result<super::update_cache::UpdateCache, String> = async {
+                let (registry, source) = resolve_source(&regs, None, &p.name)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let versions = registry
+                    .versions_for(&source, 50)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let meta = pick_version(&versions, PluginChannel::Stable)
+                    .ok_or_else(|| "no stable version available".to_string())?;
+                let mut targets: Vec<String> = meta.artifacts.keys().cloned().collect();
+                targets.sort();
+                let cache = super::update_cache::UpdateCache {
+                    schema_version: 1,
+                    latest_version: meta.version.clone(),
+                    channel: meta.channel,
+                    targets,
+                    changelog: meta.changelog.clone(),
+                    checked_at: chrono::Utc::now().timestamp_millis(),
+                };
+                cache
+                    .save(&self.plugins_dir.join(&p.name))
+                    .map_err(|e| e.to_string())?;
+                Ok(cache)
+            }
+            .await;
+            out.push((p.name, res));
         }
         out
     }
@@ -964,6 +1078,20 @@ impl PluginManager {
         result?;
 
         self.signature_cache.write().await.clear();
+
+        // 更新信息缓存（E6）：记录该版本实际发布的平台与变更日志，列表可离线展示
+        let mut targets: Vec<String> = meta.artifacts.keys().cloned().collect();
+        targets.sort();
+        let update_cache = super::update_cache::UpdateCache {
+            schema_version: 1,
+            latest_version: meta.version.clone(),
+            channel: meta.channel,
+            targets,
+            changelog: meta.changelog.clone(),
+            checked_at: chrono::Utc::now().timestamp_millis(),
+        };
+        let _ = update_cache.save(&self.plugins_dir.join(&name));
+
         // 安装只是把文件落位；不加载的话用户在「插件」页看到的是「已启用但未加载」，
         // 必须重启网关才生效 —— 与 `plugin enable` 的「立即生效」语义不一致。
         let (platform, load_error) = self.activate_after_install(&name).await;

@@ -350,7 +350,8 @@ openapi_attrs! {
         routes::plugins::install_plugin,
         routes::plugins::uninstall_plugin,
         routes::plugins::enable_plugin,
-        routes::plugins::disable_plugin
+        routes::plugins::disable_plugin,
+        routes::plugins::check_update
     )
     schemas(
         routes::plugins::PluginsListResponse,
@@ -359,7 +360,11 @@ openapi_attrs! {
         routes::plugins::CatalogItem,
         routes::plugins::CatalogQuery,
         routes::plugins::PluginInstallRequest,
-        routes::plugins::PluginInstallResponse
+        routes::plugins::PluginInstallResponse,
+        routes::plugins::CapabilityEvidenceItem,
+        routes::plugins::NegotiationItem,
+        routes::plugins::CheckUpdateItem,
+        routes::plugins::CheckUpdateResponse
     )
 }
 
