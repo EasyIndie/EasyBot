@@ -14,6 +14,8 @@ ENV CARGO_NET_RETRY=5 \
     CARGO_HTTP_TIMEOUT=120 \
     CARGO_HTTP_MULTIPLEXING=false
 COPY Cargo.toml Cargo.lock ./
+# E5 单一真值 targets.json：被 easybot-core（include_str!）与 bin 脚手架内嵌引用
+COPY targets.json ./
 COPY crates/ ./crates/
 COPY bin/ ./bin/
 # 进程外插件测试宿主（workspace 成员）：仅需源码进入上下文以便解析成员
