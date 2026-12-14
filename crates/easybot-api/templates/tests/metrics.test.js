@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const overview = readFileSync(
   fileURLToPath(new URL('../js/21-overview.js', import.meta.url)), 'utf8');
@@ -20,6 +21,7 @@ beforeAll(() => {
     url: 'http://localhost/admin',
   });
   window = dom.window;
+  window.eval(i18nRuntime);
   window.eval('var apiKey = ""; function icon(){return "";} function platformHtml(){return "";}');
   window.eval(overview);
 });

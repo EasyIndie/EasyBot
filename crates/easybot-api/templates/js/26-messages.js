@@ -55,18 +55,18 @@ document.getElementById('msg-send-btn').addEventListener('click', async () => {
   const text = document.getElementById('msg-text').value.trim();
   const parseMode = document.getElementById('msg-parse-mode').value;
   const result = document.getElementById('msg-send-result');
-  if (!target || !text) { result.innerHTML = '<span class="error-msg">请输入 Target 和 Text</span>'; return; }
-  if (!beginAction('message-send', btn, '发送中...')) return;
-  result.innerHTML = '<span style="color:var(--text-muted)">' + icon('clock') + ' 正在发送...</span>';
+  if (!target || !text) { result.innerHTML = thc('<span class="error-msg">请输入 Target 和 Text</span>'); return; }
+  if (!beginAction('message-send', btn, t('发送中...'))) return;
+  result.innerHTML = '<span style="color:var(--text-muted)">' + icon('clock') + thc(' 正在发送...</span>');
   try {
     const data = await api('/api/v1/messages/send', { method: 'POST', body: { target, text, parseMode: parseMode || null } });
-    result.innerHTML = '<span class="success-msg">' + icon('checkCircle') + ' 已发送 (id: ' + escapeHtml(String(data.messageId || '')) + ', status: ' + escapeHtml(String(data.status || '')) + ')</span>';
-    showToast('消息已发送', 'success');
+    result.innerHTML = '<span class="success-msg">' + icon('checkCircle') + ' ' + tf`已发送 (id: ${escapeHtml(String(data.messageId || ''))}, status: ${escapeHtml(String(data.status || ''))})` + '</span>';
+    showToast(t('消息已发送'), 'success');
     document.getElementById('msg-text').value = '';
     prependNewMessages();
   } catch (e) {
-    result.innerHTML = '<span class="error-msg">' + icon('xCircle') + ' 发送失败: ' + escapeHtml(e.message) + '</span>';
-    showToast('发送失败: ' + e.message, 'error');
+    result.innerHTML = '<span class="error-msg">' + icon('xCircle') + ' ' + t('发送失败:') + escapeHtml(e.message) + '</span>';
+    showToast(t('发送失败:') + e.message, 'error');
   } finally {
     endAction('message-send', btn);
   }
@@ -94,12 +94,12 @@ async function refreshMessageFilters() {
     ]);
     fillPlatformSelect(document.getElementById('msg-platform-filter'), {
       types,
-      allLabel: '所有平台',
+      allLabel: t('所有平台'),
     });
     const botSelect = document.getElementById('msg-bot-filter');
     if (botSelect) {
       const previous = botSelect.value;
-      botSelect.innerHTML = '<option value="">所有 bot 实例</option>';
+      botSelect.innerHTML = thc('<option value="">所有 bot 实例</option>');
       const bots = (botsData.bots || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
       for (const bot of bots) {
         const option = document.createElement('option');
@@ -171,7 +171,7 @@ async function loadMessages(append = false) {
   } catch (e) {
     // 忽略 AbortError（标签页切换导致的取消），避免显示错误信息
     if (e.name === 'AbortError') return;
-    if (!append) loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
+    if (!append) loading.innerHTML = t('加载失败: ') + escapeHtml(e.message);
   }
 }
 

@@ -27,8 +27,8 @@ function getDisplayName(s) {
   if (s.custom_name) return s.custom_name;
   if (s.source?.chat_name) return s.source.chat_name;
   if (s.source?.user_name) return s.source.user_name;
-  const labels = { 'Dm': '用户', 'Group': '群组', 'Channel': '频道', 'Thread': '话题' };
-  const label = labels[s.source?.chat_type] || '聊天';
+  const labels = { 'Dm': t('用户'), 'Group': t('群组'), 'Channel': t('频道'), 'Thread': t('话题') };
+  const label = labels[s.source?.chat_type] || t('聊天');
   return label + ' (' + s.chat_id + ')';
 }
 
@@ -83,11 +83,11 @@ function renderSessionRow(s) {
   const key = escapeHtml(String(s.key || ''));
   const botId = sessionBotIdOf(s);
   const selectCell = sessionsSelectMode
-    ? `<td class="col-select"><input type="checkbox" class="session-select" ${
+    ? th`<td class="col-select"><input type="checkbox" class="session-select" ${
       selectedSessions.has(s.key) ? 'checked' : ''
     } aria-label="选择会话"></td>`
     : '';
-  tr.innerHTML = `${selectCell}<td>
+  tr.innerHTML = th`${selectCell}<td>
     <div style="font-weight:600;color:var(--text-primary)">${escapeHtml(String(getDisplayName(s) || ''))}</div>
     <div class="session-key-copy" style="margin-top:5px;font-size:11px;color:var(--text-faint);font-family:var(--font-mono);cursor:pointer" title="点击复制">${key}</div>
   </td>
@@ -127,13 +127,13 @@ function syncSessionsSelection() {
   const count = selectedSessions.size;
   const label = document.getElementById('sessions-selection-count');
   if (label) {
-    label.textContent = count ? `已选 ${count} 个会话` : '';
+    label.textContent = count ? tf`已选 ${count} 个会话` : '';
     label.style.display = count ? 'inline' : 'none';
   }
   const batchBtn = document.getElementById('sessions-batch-delete');
   if (batchBtn) {
     batchBtn.disabled = count === 0;
-    batchBtn.innerHTML = icon('trash', { size: 12 }) + (count ? `删除所选 (${count})` : '删除所选');
+    batchBtn.innerHTML = icon('trash', { size: 12 }) + (count ? tf`删除所选 (${count})` : t('删除所选'));
   }
   const all = document.getElementById('sessions-select-all');
   if (all) {
@@ -149,13 +149,13 @@ function renderSessionsToolbar() {
   const bar = document.getElementById('sessions-toolbar');
   if (!bar) return;
   const sortOptions = [
-    ['recent', '最近活跃'],
-    ['oldest', '最早活跃'],
-    ['name', '名称'],
-    ['platform', '平台'],
-    ['bot', 'Bot 实例'],
+    ['recent', t('最近活跃')],
+    ['oldest', t('最早活跃')],
+    ['name', t('名称')],
+    ['platform', t('平台')],
+    ['bot', t('Bot 实例')],
   ];
-  bar.innerHTML = `
+  bar.innerHTML = th`
     <div class="toolbar-row">
       <input type="search" id="sessions-search" class="toolbar-input search-input"
              placeholder="搜索名称 / 会话 key / chat id" value="${escapeHtml(sessionsView.search)}"
@@ -175,11 +175,11 @@ function renderSessionsToolbar() {
         ${sortOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}
       </select>
       <span class="toolbar-spacer"></span>
-      ${sessionsSelectMode ? `
+      ${sessionsSelectMode ? th`
         <span id="sessions-selection-count" class="toolbar-selection"></span>
         <button class="btn btn-sm btn-danger" id="sessions-batch-delete" disabled>${icon('trash', { size: 12 })}删除所选</button>
         <button class="btn btn-sm" id="sessions-select-exit">退出批量</button>
-      ` : `
+      ` : th`
         <button class="btn btn-sm" id="sessions-select-enter">${icon('check', { size: 12 })}批量操作</button>
       `}
     </div>`;
@@ -229,7 +229,7 @@ async function refreshSessionFilters() {
     const types = await fetchPlatformTypes();
     fillPlatformSelect(document.getElementById('sessions-platform-filter'), {
       types,
-      allLabel: '所有平台',
+      allLabel: t('所有平台'),
     });
     const platformSelect = document.getElementById('sessions-platform-filter');
     if (platformSelect) platformSelect.value = sessionsView.platform;
@@ -240,7 +240,7 @@ async function refreshSessionFilters() {
       const ids = new Set(sessionsCache.map(sessionBotIdOf).filter(Boolean));
       const botsData = await api('/api/v1/bots?limit=500&offset=0').catch(() => ({ bots: [] }));
       for (const bot of botsData.bots || []) ids.add(bot.id);
-      botSelect.innerHTML = '<option value="">所有 bot 实例</option>';
+      botSelect.innerHTML = thc('<option value="">所有 bot 实例</option>');
       for (const id of [...ids].sort((a, b) => String(a).localeCompare(String(b)))) {
         const option = document.createElement('option');
         option.value = id;
@@ -259,8 +259,8 @@ function renderSessionsTable(sessions) {
   if (!sessions.length) {
     content.innerHTML = uiEmptyState({
       iconName: 'chat',
-      title: '暂无活跃会话',
-      description: '有用户给 bot 发消息后，会话会出现在这里。',
+      title: t('暂无活跃会话'),
+      description: t('有用户给 bot 发消息后，会话会出现在这里。'),
     });
     syncSessionsSelection();
     return;
@@ -270,9 +270,9 @@ function renderSessionsTable(sessions) {
   wrapper.className = 'table-wrapper';
   const table = document.createElement('table');
   const selectHeader = sessionsSelectMode
-    ? '<th class="col-select"><input type="checkbox" id="sessions-select-all" aria-label="全选"></th>'
+    ? thc('<th class="col-select"><input type="checkbox" id="sessions-select-all" aria-label="全选"></th>')
     : '';
-  table.innerHTML = `<thead><tr>
+  table.innerHTML = th`<thead><tr>
       ${selectHeader}
       <th>名称</th><th>平台 / Bot</th><th>类型</th><th>最近消息</th><th>创建时间</th><th>操作</th>
     </tr></thead>`;
@@ -282,7 +282,7 @@ function renderSessionsTable(sessions) {
     if (group.title) {
       const header = document.createElement('tr');
       header.className = 'group-row';
-      header.innerHTML = `<td colspan="${sessionsSelectMode ? 7 : 6}">${escapeHtml(group.title)} · ${group.rows.length} 个会话</td>`;
+      header.innerHTML = th`<td colspan="${sessionsSelectMode ? 7 : 6}">${escapeHtml(group.title)} · ${group.rows.length} 个会话</td>`;
       tbody.appendChild(header);
     }
     for (const session of group.rows) {
@@ -292,7 +292,7 @@ function renderSessionsTable(sessions) {
   }
   if (!visible) {
     const row = document.createElement('tr');
-    row.innerHTML = `<td colspan="${sessionsSelectMode ? 7 : 6}" class="table-empty">没有符合筛选条件的会话</td>`;
+    row.innerHTML = th`<td colspan="${sessionsSelectMode ? 7 : 6}" class="table-empty">没有符合筛选条件的会话</td>`;
     tbody.appendChild(row);
   }
   table.appendChild(tbody);
@@ -339,15 +339,15 @@ async function loadSessions(isRefresh = false) {
     refreshSessionFilters();
   } catch (e) {
     if (!isRefresh) {
-      loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
+      loading.innerHTML = t('加载失败: ') + escapeHtml(e.message);
     }
   }
 }
 
 async function deleteSession(key, button) {
   const actionKey = `session-delete:${key}`;
-  if (!beginAction(actionKey, button, '删除中...')) return;
-  if (!(await confirmDialog('确定删除会话 ' + key + ' ？该会话的消息也会一并删除。'))) {
+  if (!beginAction(actionKey, button, t('删除中...'))) return;
+  if (!(await confirmDialog(tf`确定删除会话 ${key}？该会话的消息也会一并删除。`))) {
     endAction(actionKey, button);
     return;
   }
@@ -356,10 +356,10 @@ async function deleteSession(key, button) {
     selectedSessions.delete(key);
     sessionsCache = sessionsCache.filter(session => session.key !== key);
     renderSessionsTable(sessionsCache);
-    const removed = data?.deleted_messages ? `（同时删除 ${data.deleted_messages} 条消息）` : '';
-    showToast('已删除会话' + removed, 'success');
+    const removed = data?.deleted_messages ? tf`（同时删除 ${data.deleted_messages} 条消息）` : '';
+    showToast(t('已删除会话') + removed, 'success');
   } catch (e) {
-    showToast('删除失败: ' + e.message, 'error');
+    showToast(t('删除失败: ') + e.message, 'error');
   } finally {
     endAction(actionKey, button);
   }
@@ -370,8 +370,8 @@ async function batchDeleteSessions(button) {
   const keys = [...selectedSessions];
   if (!keys.length) return;
   const actionKey = 'session-batch-delete';
-  if (!beginAction(actionKey, button, '删除中...')) return;
-  if (!(await confirmDialog(`确定删除选中的 ${keys.length} 个会话？这些会话的消息也会一并删除。`))) {
+  if (!beginAction(actionKey, button, t('删除中...'))) return;
+  if (!(await confirmDialog(tf`确定删除选中的 ${keys.length} 个会话？这些会话的消息也会一并删除。`))) {
     endAction(actionKey, button);
     return;
   }
@@ -386,13 +386,13 @@ async function batchDeleteSessions(button) {
     }
     sessionsCache = sessionsCache.filter(session => !(keys.includes(session.key) && !skipped.has(session.key)));
     renderSessionsTable(sessionsCache);
-    const detail = data.deleted_messages ? `，删除 ${data.deleted_messages} 条消息` : '';
-    showToast(`已删除 ${data.deleted} 个会话${detail}`, skipped.size ? 'warning' : 'success');
+    const detail = data.deleted_messages ? tf`，删除 ${data.deleted_messages} 条消息` : '';
+    showToast(tf`已删除 ${data.deleted} 个会话${detail}`, skipped.size ? 'warning' : 'success');
     if (skipped.size) {
-      showToast(`${skipped.size} 个会话未删除（授权不足或已不存在）`, 'warning');
+      showToast(tf`${skipped.size} 个会话未删除（授权不足或已不存在）`, 'warning');
     }
   } catch (e) {
-    showToast('批量删除失败: ' + e.message, 'error');
+    showToast(t('批量删除失败: ') + e.message, 'error');
   } finally {
     endAction(actionKey, button);
     syncSessionsSelection();
@@ -403,8 +403,8 @@ async function batchDeleteSessions(button) {
 async function renameSession(session, button) {
   const key = session.key;
   const actionKey = `session-rename:${key}`;
-  if (!beginAction(actionKey, button, '保存中...')) return;
-  const input = await promptDialog('会话改名', session.custom_name || '', { message: '留空并确定 = 恢复自动名称' });
+  if (!beginAction(actionKey, button, t('保存中...'))) return;
+  const input = await promptDialog(t('会话改名'), session.custom_name || '', { message: t('留空并确定 = 恢复自动名称') });
   if (input === null) { endAction(actionKey, button); return; }
   const trimmed = input.trim();
   try {
@@ -416,9 +416,9 @@ async function renameSession(session, button) {
       sessionsCache = sessionsCache.map(item => (item.key === key ? data.session : item));
       renderSessionsTable(sessionsCache);
     }
-    showToast(trimmed ? '已更新会话名称' : '已恢复自动名称', 'success');
+    showToast(trimmed ? t('已更新会话名称') : t('已恢复自动名称'), 'success');
   } catch (e) {
-    showToast('改名失败: ' + e.message, 'error');
+    showToast(t('改名失败: ') + e.message, 'error');
   } finally {
     endAction(actionKey, button);
   }
@@ -427,7 +427,7 @@ async function renameSession(session, button) {
 // 页头「刷新」：保留当前排序/分组/过滤（loadSessions(true) 不重排）
 document.getElementById('sessions-refresh')?.addEventListener('click', async event => {
   const button = event.currentTarget;
-  if (!beginAction('sessions-refresh', button, '刷新中...')) return;
+  if (!beginAction('sessions-refresh', button, t('刷新中...'))) return;
   try {
     await loadSessions(true);
   } finally {

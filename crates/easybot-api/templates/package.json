@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "lint": "eslint js tests"
+    "lint": "eslint js tests",
+    "i18n": "node i18n/codemod.mjs",
+    "i18n:write": "node i18n/codemod.mjs --write"
   },
   "devDependencies": {
     "eslint": "^10.16.0",

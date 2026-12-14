@@ -24,7 +24,7 @@ const opKey = op => `${op.method} ${op.path}`;
 
 document.getElementById('apidocs-refresh')?.addEventListener('click', async event => {
   const button = event.currentTarget;
-  if (!beginAction('apidocs-refresh', button, '刷新中...')) return;
+  if (!beginAction('apidocs-refresh', button, t('刷新中...'))) return;
   try {
     await loadApiDocs();
   } finally {
@@ -37,7 +37,7 @@ async function loadApiDocs() {
   const content = document.getElementById('apidocs-content');
   if (!loading || !content) return;
   loading.style.display = 'block';
-  loading.innerHTML = '加载中...';
+  loading.innerHTML = t('加载中...');
   content.style.display = 'none';
   try {
     const res = await fetch('/openapi.json', { headers: { 'Authorization': `Bearer ${apiKey}` } });
@@ -50,11 +50,11 @@ async function loadApiDocs() {
     loading.style.display = 'none';
     content.style.display = 'block';
   } catch (error) {
-    loading.innerHTML = `加载失败: ${escapeHtml(error.message)}`;
+    loading.innerHTML = tf`加载失败: ${escapeHtml(error.message)}`;
     const retry = document.createElement('button');
     retry.className = 'btn btn-sm';
     retry.dataset.action = 'reload-api-docs';
-    retry.textContent = '重试';
+    retry.textContent = t('重试');
     loading.appendChild(document.createTextNode(' '));
     loading.appendChild(retry);
   }
@@ -202,7 +202,7 @@ function renderExamplePanel(op, schema, kind) {
   const resolved = resolveSchema(schema);
 
   const schemaTable = resolved?.properties?.length
-    ? `<table class="swagger-table">
+    ? th`<table class="swagger-table">
         <thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead>
         <tbody>${resolved.properties.map(prop => `<tr>
           <td class="swagger-param-name"><code>${escapeHtml(prop.name)}</code>${prop.required ? '<span class="swagger-required">required</span>' : ''}</td>
@@ -210,9 +210,9 @@ function renderExamplePanel(op, schema, kind) {
           <td class="swagger-param-desc">${escapeHtml(String(prop.description || ''))}</td>
         </tr>`).join('')}</tbody>
       </table>`
-    : `<p class="swagger-hint">${resolved?.name ? `<code>${escapeHtml(resolved.name)}</code>` : '无字段说明'}</p>`;
+    : `<p class="swagger-hint">${resolved?.name ? `<code>${escapeHtml(resolved.name)}</code>` : t('无字段说明')}</p>`;
 
-  return `<div class="swagger-example">
+  return th`<div class="swagger-example">
     <div class="swagger-example-tabs" role="tablist">
       <button class="swagger-tab${mode === 'example' ? ' active' : ''}" data-action="example-mode"
               data-mode="example" data-op-key="${escapeHtml(key)}">示例</button>
@@ -259,18 +259,18 @@ function renderTryOutForm(op) {
     </label>`;
   };
 
-  return `<div class="swagger-tryout">
+  return th`<div class="swagger-tryout">
     <div class="swagger-tryout-title">
       ${icon('play', { size: 12 })}调试
       ${MUTATING_METHODS.has(op.method)
-        ? '<span class="swagger-tryout-warn">该请求会真实修改服务端数据</span>'
-        : '<span class="swagger-tryout-hint">以当前管理会话的 API Key 发起真实请求</span>'}
+        ? thc('<span class="swagger-tryout-warn">该请求会真实修改服务端数据</span>')
+        : thc('<span class="swagger-tryout-hint">以当前管理会话的 API Key 发起真实请求</span>')}
     </div>
-    ${pathParams.length ? `<div class="swagger-tryout-group"><div class="swagger-tryout-group-title">路径参数</div>
+    ${pathParams.length ? th`<div class="swagger-tryout-group"><div class="swagger-tryout-group-title">路径参数</div>
       ${pathParams.map(param => field('path', param)).join('')}</div>` : ''}
-    ${queryParams.length ? `<div class="swagger-tryout-group"><div class="swagger-tryout-group-title">查询参数</div>
+    ${queryParams.length ? th`<div class="swagger-tryout-group"><div class="swagger-tryout-group-title">查询参数</div>
       ${queryParams.map(param => field('query', param)).join('')}</div>` : ''}
-    ${bodyEnabled ? `<div class="swagger-tryout-group">
+    ${bodyEnabled ? th`<div class="swagger-tryout-group">
       <div class="swagger-tryout-group-title">请求体 <span class="swagger-tryout-in">application/json</span></div>
       <textarea class="swagger-tryout-body" rows="8" spellcheck="false"
                 data-tryout-key="body" data-op-key="${escapeHtml(key)}">${escapeHtml(bodyValue)}</textarea>
@@ -302,14 +302,14 @@ function renderTryOutResult(op) {
     pretty = JSON.stringify(JSON.parse(result.text), null, 2);
   } catch (_) { /* 非 JSON 原样显示 */ }
   const ok = result.status >= 200 && result.status < 300;
-  return `<div class="swagger-result ${ok ? 'ok' : 'bad'}">
+  return th`<div class="swagger-result ${ok ? 'ok' : 'bad'}">
     <div class="swagger-result-head">
       <span class="swagger-status${ok ? ' ok' : ''}">${result.status}</span>
       <code>${escapeHtml(result.method)} ${escapeHtml(result.url)}</code>
       <span class="swagger-result-ms">${result.ms} ms</span>
     </div>
     <div class="swagger-result-label">响应内容</div>
-    <pre class="swagger-code">${escapeHtml(pretty || '(空)')}</pre>
+    <pre class="swagger-code">${escapeHtml(pretty || t('(空)'))}</pre>
     <div class="swagger-result-label">cURL</div>
     <pre class="swagger-code swagger-code-inline">${escapeHtml(result.curl)}</pre>
   </div>`;
@@ -325,7 +325,7 @@ function renderOperation(op) {
   const responses = Object.entries(op.responses || {});
   const tryOut = apiDocsTryOut.has(key);
 
-  return `<div class="swagger-op${collapsed ? ' collapsed' : ''}">
+  return th`<div class="swagger-op${collapsed ? ' collapsed' : ''}">
     <button class="swagger-op-head" data-action="toggle-op" data-op-key="${escapeHtml(key)}"
             aria-expanded="${!collapsed}">
       <span class="swagger-method swagger-method-${METHOD_TONE[op.method] || 'other'}">${op.method.toUpperCase()}</span>
@@ -337,7 +337,7 @@ function renderOperation(op) {
       ${op.description ? `<div class="swagger-op-desc">${escapeHtml(op.description)}</div>` : ''}
       <div class="swagger-op-meta">Authorization: Bearer &lt;API_KEY&gt;</div>
 
-      ${allParams.length ? `<div class="swagger-section">
+      ${allParams.length ? th`<div class="swagger-section">
         <div class="swagger-section-title">参数 <span class="swagger-muted">Parameters</span></div>
         <table class="swagger-table">
           <thead><tr><th>名称</th><th>位置 / 类型</th><th>说明</th></tr></thead>
@@ -345,12 +345,12 @@ function renderOperation(op) {
         </table>
       </div>` : ''}
 
-      ${requestSchema ? `<div class="swagger-section">
+      ${requestSchema ? th`<div class="swagger-section">
         <div class="swagger-section-title">请求体 <span class="swagger-muted">Request body</span> <span class="swagger-required">必填</span></div>
         ${renderExamplePanel(op, requestSchema, 'request')}
       </div>` : ''}
 
-      ${responses.length ? `<div class="swagger-section">
+      ${responses.length ? th`<div class="swagger-section">
         <div class="swagger-section-title">响应 <span class="swagger-muted">Responses</span></div>
         <table class="swagger-table swagger-responses">
           <thead><tr><th>状态码</th><th>说明</th><th>示例</th></tr></thead>
@@ -371,7 +371,7 @@ function renderOperation(op) {
       <div class="swagger-section">
         <div class="swagger-section-actions">
           <button class="btn btn-sm" data-action="toggle-tryout" data-op-key="${escapeHtml(key)}">
-            ${icon('play', { size: 12 })}${tryOut ? '收起调试' : '调试（Try it out）'}
+            ${icon('play', { size: 12 })}${tryOut ? t('收起调试') : t('调试（Try it out）')}
           </button>
           <button class="btn btn-sm" data-action="copy-curl" data-path="${escapeHtml(op.path)}"
                   data-method="${op.method}">${icon('copy', { size: 12 })}复制 cURL</button>
@@ -381,7 +381,7 @@ function renderOperation(op) {
         ${tryOut ? '' : `<pre class="swagger-code">${escapeHtml(curlFor(op))}</pre>`}
       </div>
 
-      ${params.length ? `<div class="swagger-section">
+      ${params.length ? th`<div class="swagger-section">
         <div class="swagger-section-title">其它参数</div>
         <table class="swagger-table">
           <thead><tr><th>名称</th><th>位置 / 类型</th><th>说明</th></tr></thead>
@@ -406,7 +406,7 @@ async function executeOperation(op, button) {
   const key = opKey(op);
   const saved = apiDocsInputs.get(key) || {};
   const actionKey = `execute-op:${key}`;
-  if (!beginAction(actionKey, button, '执行中...')) return;
+  if (!beginAction(actionKey, button, t('执行中...'))) return;
   try {
     let path = op.path.replace(/\{([^}]+)\}/g, (_, name) => {
       const value = saved[tryOutKey(op, 'path', name)] ?? '';
@@ -455,7 +455,7 @@ async function executeOperation(op, button) {
       method: op.method.toUpperCase(),
     });
     renderApiDocs();
-    showToast('请求失败: ' + (error.message || error), 'error');
+    showToast(t('请求失败: ') + (error.message || error), 'error');
   } finally {
     endAction(actionKey, button);
   }
@@ -479,7 +479,7 @@ function renderApiDocs() {
 
   const shown = visible.reduce((sum, group) => sum + group.ops.length, 0);
 
-  content.innerHTML = `
+  content.innerHTML = th`
     <div class="swagger-page">
       <div class="swagger-toolbar">
         <input type="search" id="apidocs-search" class="swagger-filter search-input"
@@ -497,8 +497,8 @@ function renderApiDocs() {
         </section>`).join('')
         : uiEmptyState({
           iconName: 'search',
-          title: '没有匹配的接口',
-          description: '换一个关键词试试，例如 bots / messages / sessions。',
+          title: t('没有匹配的接口'),
+          description: t('换一个关键词试试，例如 bots / messages / sessions。'),
         })}
       ${renderSpecPanel()}
     </div>`;
@@ -548,7 +548,7 @@ function renderSpecPanel() {
   const info = apiDocsSpec?.info || {};
   const version = info.version || 'unknown';
   const count = flattenOperations(apiDocsSpec).length;
-  return `
+  return th`
     <details class="swagger-spec" id="apidocs-spec-panel">
       <summary>OpenAPI 规格 · <code>openapi.json</code>（v${escapeHtml(String(version))}，${count} 个操作）</summary>
       <div class="swagger-spec-hint">
@@ -587,21 +587,21 @@ function downloadApiDocsSpec() {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  showToast('已下载 openapi.json（可直接用于生成 SDK）', 'success');
+  showToast(t('已下载 openapi.json（可直接用于生成 SDK）'), 'success');
 }
 
 const APIDOCS_ACTIONS = {
   'reload-api-docs': () => loadApiDocs(),
   'copy-spec': el => {
     if (!apiDocsSpec) {
-      showToast('规格还没加载完成', 'error');
+      showToast(t('规格还没加载完成'), 'error');
       return;
     }
-    copyWithFeedback(el, apiDocsSpecText(), '已复制');
+    copyWithFeedback(el, apiDocsSpecText(), t('已复制'));
   },
   'download-spec': () => {
     if (!apiDocsSpec) {
-      showToast('规格还没加载完成', 'error');
+      showToast(t('规格还没加载完成'), 'error');
       return;
     }
     downloadApiDocsSpec();
@@ -650,8 +650,8 @@ const APIDOCS_ACTIONS = {
       .find(item => item.path === el.dataset.path && item.method === el.dataset.method);
     if (!op) return;
     copyTextToClipboard(curlFor(op))
-      .then(() => showToast('curl 已复制（把 $BASE / $API_KEY 换成实际值）', 'success'))
-      .catch(() => showToast('复制失败，请手动选择文本', 'error'));
+      .then(() => showToast(t('curl 已复制（把 $BASE / $API_KEY 换成实际值）'), 'success'))
+      .catch(() => showToast(t('复制失败，请手动选择文本'), 'error'));
   },
 };
 

@@ -403,6 +403,8 @@ mod tests {
         assert!(result.is_err());
     }
 
+    // 断言写的是 Unix 分支的行为（Windows 走带  的暂存名，另有专属用例）
+    #[cfg(unix)]
     #[test]
     fn test_stage_path_unix_keeps_tmp_new() {
         let target = Path::new("/opt/easybot/easybot");

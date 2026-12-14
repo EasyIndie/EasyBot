@@ -59,7 +59,7 @@ async function loadOverview() {
     content.style.display = 'block';
     loadMetrics();
   } catch (e) {
-    loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
+    loading.innerHTML = t('加载失败: ') + escapeHtml(e.message);
   }
 }
 
@@ -83,7 +83,7 @@ async function refreshOverviewStats() {
     if (typeof uptimeSeconds === 'number') updateUptimeBase(uptimeSeconds);
     const versionText = version || '—';
     const uptime = typeof uptimeSeconds === 'number' ? formatUptime(uptimeSeconds) : '—';
-    document.getElementById('ov-stats').innerHTML = `
+    document.getElementById('ov-stats').innerHTML = th`
       <div class="stat"><div class="val">${escapeHtml(String(versionText))}</div><div class="lbl">版本</div></div>
       <div class="stat"><div class="val" id="ov-uptime">${escapeHtml(uptime)}</div><div class="lbl">运行时间</div></div>
       <div class="stat"><div class="val">${fleet.connected}/${fleet.total}</div><div class="lbl">bot 在线</div></div>
@@ -99,7 +99,7 @@ async function refreshSystemInfo() {
     const sys = await api('/api/v1/system').catch(() => null);
     if (!sys) return null;
     const pct = v => renderProgressBar(v);
-    document.getElementById('ov-system').innerHTML = `
+    document.getElementById('ov-system').innerHTML = th`
       <div class="card card-flat">
         <h3 class="card-title">${icon('monitor')} OS</h3>
         <p class="system-value">${escapeHtml(String(sys.os.name))} ${escapeHtml(String(sys.os.version))}</p>
@@ -110,8 +110,8 @@ async function refreshSystemInfo() {
         <p class="system-value">${escapeHtml(String(sys.cpu.brand))} · ${sys.cpu.cores} 核</p>
         <p class="system-sub">使用率 ${pct(sys.cpu.usage)}</p>
         ${sys.cpu.load_avg_1
-          ? `<p class="system-sub">负载 ${sys.cpu.load_avg_1.toFixed(2)} / ${sys.cpu.load_avg_5.toFixed(2)} / ${sys.cpu.load_avg_15.toFixed(2)}</p>`
-          : '<p class="system-sub muted-faint">负载 N/A（Windows 无 load average）</p>'}
+          ? th`<p class="system-sub">负载 ${sys.cpu.load_avg_1.toFixed(2)} / ${sys.cpu.load_avg_5.toFixed(2)} / ${sys.cpu.load_avg_15.toFixed(2)}</p>`
+          : thc('<p class="system-sub muted-faint">负载 N/A（Windows 无 load average）</p>')}
       </div>
       <div class="card card-flat">
         <h3 class="card-title">${icon('memory')} 内存</h3>
@@ -132,7 +132,7 @@ setInterval(() => { if (apiKey && document.getElementById('tab-overview').classL
 /// 页头「刷新」：统计 + 系统信息 + 指标一起重取
 document.getElementById('overview-refresh')?.addEventListener('click', async event => {
   const button = event.currentTarget;
-  if (!beginAction('overview-refresh', button, '刷新中...')) return;
+  if (!beginAction('overview-refresh', button, t('刷新中...'))) return;
   try {
     await refreshOverviewStats();
     await refreshSystemInfo();
@@ -248,7 +248,7 @@ function renderMetricsVisual(parsed, fleet) {
     adaptersTotal = instanceStatuses.length;
   }
 
-  document.getElementById('metrics-cards').innerHTML = `
+  document.getElementById('metrics-cards').innerHTML = th`
     <div class="stat"><div class="val">${httpTotal.toFixed(0)}</div><div class="lbl">业务 HTTP 请求</div></div>
     <div class="stat"><div class="val">${wsConn.toFixed(0)}</div><div class="lbl">WebSocket 连接</div></div>
     <div class="stat"><div class="val" style="font-size:20px">${msgInbound.toFixed(0)}<span style="font-size:12px;color:var(--success)"> ↓</span> ${msgOutbound.toFixed(0)}<span style="font-size:12px;color:var(--accent)"> ↑</span></div><div class="lbl">入站 / 出站消息</div></div>
@@ -261,7 +261,7 @@ function renderMetricsVisual(parsed, fleet) {
   const httpEntries = Object.entries(httpByPath).sort((a,b) => b[1].total - a[1].total);
   if (httpEntries.length) {
     const maxHttp = Math.max(...httpEntries.map(e => e[1].total), 1);
-    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('globe') + ' HTTP 请求明细</h3><div class="metrics-rows">';
+    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('globe') + thc(' HTTP 请求明细</h3><div class="metrics-rows">');
     for (const [, h] of httpEntries) {
       const w = (h.total/maxHttp*100).toFixed(0);
       const errs = h.clientErr + h.serverErr;
@@ -269,8 +269,8 @@ function renderMetricsVisual(parsed, fleet) {
       // 4xx 多为客户端/探测行为（如对 POST-only 端点发 GET → 405），
       // 与 5xx（服务端故障）分开显示，避免混成一个「err」看不出严重性。
       const errBadges = [
-        h.serverErr > 0 ? `<span class="http-err http-err-5xx" title="服务端错误（5xx）">${h.serverErr.toFixed(0)}×5xx</span>` : '',
-        h.clientErr > 0 ? `<span class="http-err http-err-4xx" title="客户端错误（4xx，例如方法不对/未授权/不存在）">${h.clientErr.toFixed(0)}×4xx</span>` : '',
+        h.serverErr > 0 ? th`<span class="http-err http-err-5xx" title="服务端错误（5xx）">${h.serverErr.toFixed(0)}×5xx</span>` : '',
+        h.clientErr > 0 ? th`<span class="http-err http-err-4xx" title="客户端错误（4xx，例如方法不对/未授权/不存在）">${h.clientErr.toFixed(0)}×4xx</span>` : '',
       ].join('');
       detail += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
         <span style="width:60px;flex-shrink:0;color:var(--text-muted)">${escapeHtml(h.method)}</span>
@@ -286,15 +286,15 @@ function renderMetricsVisual(parsed, fleet) {
   const probeEntries = collectProbePaths(values);
   if (probeEntries.length) {
     const maxProbe = Math.max(...probeEntries.map(e => e.total), 1);
-    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('activity') + ' 探针 / 轮询请求</h3>'
-      + '<div style="margin-bottom:8px;color:var(--text-muted);font-size:12px">healthcheck 与后台页面轮询，不计入上面的 HTTP 请求统计</div>'
-      + '<div class="metrics-rows">';
+    detail += th`<div class="card card-flat"><h3 class="card-title">${icon('activity')} 探针 / 轮询请求</h3>`
+      + th`<div style="margin-bottom:8px;color:var(--text-muted);font-size:12px">healthcheck 与后台页面轮询，不计入上面的 HTTP 请求统计</div>`
+      + th`<div class="metrics-rows">`;
     for (const p of probeEntries) {
       const c = p.errors > 0 ? 'red' : 'blue';
-      detail += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+      detail += th`<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
         <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-primary)">${escapeHtml(p.path)}</span>
         ${mbar((p.total/maxProbe*100).toFixed(0),c)}<span style="width:50px;text-align:right;font-variant-numeric:tabular-nums">${p.total.toFixed(0)}</span>
-        <span style="width:96px;text-align:right">${p.errors > 0 ? `<span class="http-err http-err-5xx" title="非 2xx/3xx 响应，探针可能已失败">${p.errors.toFixed(0)}×err</span>` : ''}</span></div>`;
+        <span style="width:96px;text-align:right">${p.errors > 0 ? th`<span class="http-err http-err-5xx" title="非 2xx/3xx 响应，探针可能已失败">${p.errors.toFixed(0)}×err</span>` : ''}</span></div>`;
     }
     detail += '</div></div>';
   }
@@ -303,13 +303,13 @@ function renderMetricsVisual(parsed, fleet) {
   const msgEntries = Object.entries(msgByPlatform).sort((a,b) => (b[1].inbound+b[1].outbound)-(a[1].inbound+a[1].outbound));
   if (msgEntries.length) {
     const maxMsg = Math.max(...msgEntries.map(e => e[1].inbound+e[1].outbound), 1);
-    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('chat') + ' 消息按平台统计</h3><div class="metrics-rows">';
+    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('chat') + thc(' 消息按平台统计</h3><div class="metrics-rows">');
     for (const [plat, m] of msgEntries) {
-      const t = m.inbound + m.outbound;
+      const total = m.inbound + m.outbound;
       detail += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
         <span style="width:70px;flex-shrink:0;color:var(--text-primary)">${escapeHtml(plat)}</span>
-        ${mbar((t/maxMsg*100).toFixed(0),'green')}
-        <span style="width:70px;text-align:right">${t.toFixed(0)}</span>
+        ${mbar((total/maxMsg*100).toFixed(0),'green')}
+        <span style="width:70px;text-align:right">${total.toFixed(0)}</span>
         <span style="color:var(--success);font-size:11px">↓${m.inbound.toFixed(0)}</span>
         <span style="color:var(--accent);font-size:11px">↑${m.outbound.toFixed(0)}</span></div>`;
     }
@@ -318,13 +318,13 @@ function renderMetricsVisual(parsed, fleet) {
 
   // 实例状态（指标名仍是 adapter_status，属对外契约，不改）
   if (instanceStatuses.length) {
-    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('zap') + ' 实例状态</h3><div class="metrics-chips">';
+    detail += '<div class="card card-flat"><h3 class="card-title">' + icon('zap') + thc(' 实例状态</h3><div class="metrics-chips">');
     for (const a of instanceStatuses) {
-      detail += `<span class="instance-chip" title="${escapeHtml(String(a.platform))} · ${a.connected ? '在线' : '离线'}">
+      detail += `<span class="instance-chip" title="${escapeHtml(String(a.platform))} · ${a.connected ? t('在线') : t('离线')}">
         <span style="color:${a.connected?'var(--success)':'var(--danger)'}">${icon('dot', { size: 9 })}</span>
         ${platformHtml(a.platform, { size: 13 })}
         <strong>${escapeHtml(String(a.bot))}</strong>
-        <span style="color:var(--text-muted);font-size:11px">${a.connected?'在线':'离线'}</span>
+        <span style="color:var(--text-muted);font-size:11px">${a.connected?t('在线'):t('离线')}</span>
       </span>`;
     }
     detail += '</div></div>';
@@ -340,7 +340,7 @@ function renderMetricsVisual(parsed, fleet) {
     const durEntries = Object.entries(durByPath).filter(e=>e[1].count>0).sort((a,b)=>b[1].sum/b[1].count - a[1].sum/a[1].count);
     if (durEntries.length) {
       const maxAvg = Math.max(...durEntries.map(e=>e[1].sum/e[1].count), 0.001);
-      detail += '<div class="card card-flat"><h3 class="card-title">' + icon('clock') + ' 请求平均耗时</h3><div class="metrics-rows">';
+      detail += '<div class="card card-flat"><h3 class="card-title">' + icon('clock') + thc(' 请求平均耗时</h3><div class="metrics-rows">');
       for (const [key, d] of durEntries) {
         const avg = d.sum/d.count, p = key.split(' ');
         const c = avg<0.1?'green':avg<0.5?'yellow':'red';
@@ -370,7 +370,7 @@ async function loadMetrics(isRefresh) {
       contentArea.style.display = 'none';
     }
     err.style.display = 'none';
-    status.textContent = isRefresh ? '' : '加载中...';
+    status.textContent = isRefresh ? '' : t('加载中...');
     const res = await fetch('/api/v1/metrics', { headers: { 'Authorization': `Bearer ${apiKey}` } });
     if (!res.ok) throw new Error(await res.text());
     const text = await res.text();
@@ -386,14 +386,14 @@ async function loadMetrics(isRefresh) {
     }
     visual.style.display = metricsView === 'visual' ? 'block' : 'none';
     pre.style.display = metricsView === 'visual' ? 'none' : 'block';
-    status.textContent = `共 ${Object.keys(parsed).length} 条指标数据`;
+    status.textContent = tf`共 ${Object.keys(parsed).length} 条指标数据`;
   } catch (e) {
     if (!isRefresh) {
-      loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
+      loading.innerHTML = t('加载失败: ') + escapeHtml(e.message);
       visual.style.display = 'none';
       pre.style.display = 'none';
     }
-    err.textContent = '加载失败: ' + escapeHtml(e.message);
+    err.textContent = t('加载失败: ') + escapeHtml(e.message);
     err.style.display = 'block';
     status.textContent = '';
   }
@@ -406,12 +406,12 @@ document.getElementById('metrics-toggle-view').addEventListener('click', () => {
   const pre = document.getElementById('metrics-content');
   if (metricsView === 'visual') {
     metricsView = 'raw';
-    btn.innerHTML = icon('chart') + '可视化';
+    btn.innerHTML = icon('chart') + t('可视化');
     visual.style.display = 'none';
     pre.style.display = 'block';
   } else {
     metricsView = 'visual';
-    btn.innerHTML = icon('code') + '原始数据';
+    btn.innerHTML = icon('code') + t('原始数据');
     visual.style.display = 'block';
     pre.style.display = 'none';
   }

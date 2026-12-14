@@ -82,7 +82,7 @@ function wsStatus(color, label) {
   if (!el) {
     el = document.createElement('span');
     el.id = 'ws-status';
-    el.title = 'WebSocket 状态';
+    el.title = t('WebSocket 状态');
     document.querySelector('.header .right')?.prepend(el);
   }
   el.style.cssText = `display:inline-flex;align-items:center;gap:4px;font-size:11px;color:${color};margin-right:8px`;
@@ -163,29 +163,29 @@ function disconnectWebSocket() {
 }
 
 function handleGatewayEvent(msg) {
-  const t = msg.event || '';
-  console.log('[EVENT]', logSafe(t), { currentTab });
+  const evt = msg.event || '';
+  console.log('[EVENT]', logSafe(evt), { currentTab });
   // Adapter 事件 → 刷新 Overview + 重新拉取列表。
   // 事件 payload 本身只携带 platform/health，不携带永久/瞬时分类与重试进度；
   // 重新拉取列表可让卡片正确区分"自动重连中"与"已永久停用"并显示重试信息。
-  if (t.startsWith('adapter.')) {
+  if (evt.startsWith('adapter.')) {
     if (currentTab === 'overview') refreshOverviewStats();
   }
   // 入站消息事件 → 直接渲染（避免与 MessagePersister 缓冲写入竞争）
-  if (t === 'message.inbound') {
+  if (evt === 'message.inbound') {
     if (currentTab === 'overview') refreshOverviewStats();
     if (currentTab === 'sessions') tabRegistry.sessions.refresh();
     if (currentTab === 'messages') prependNewMessagesFromEvent(msg);
   }
   // 出站/失败/回调事件 → 通过 API 获取（已同步持久化，无竞争条件）
-  if (t === 'message.sent' || t === 'message.failed' || t === 'callback.received') {
+  if (evt === 'message.sent' || evt === 'message.failed' || evt === 'callback.received') {
     if (currentTab === 'overview') refreshOverviewStats();
     if (currentTab === 'sessions') tabRegistry.sessions.refresh();
     if (currentTab === 'messages') prependNewMessages();
   }
   // 配置变更 / Gateway 事件 → 刷新对应标签页
-  if (t === 'config.changed' && currentTab === 'config') tabRegistry.config.refresh();
-  if ((t === 'gateway.started' || t === 'gateway.stopping') && currentTab === 'overview') refreshOverviewStats();
+  if (evt === 'config.changed' && currentTab === 'config') tabRegistry.config.refresh();
+  if ((evt === 'gateway.started' || evt === 'gateway.stopping') && currentTab === 'overview') refreshOverviewStats();
 }
 
 
@@ -250,7 +250,7 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
   err.style.display = 'none';
   err.className = 'login-error-msg';
   btn.disabled = true;
-  btn.textContent = '登录中...';
+  btn.textContent = t('登录中...');
   try {
     const res = await fetch('/admin/login', {
       method: 'POST',
@@ -258,19 +258,19 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
       body: JSON.stringify({ password }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || data.message || '登录失败');
+    if (!res.ok) throw new Error(data.error?.message || data.message || t('登录失败'));
     setKey(data.key);
     // 成功登录后立即复位按钮，避免下次回到登录页时停在「登录中…」
     resetLoginForm();
     enterAdmin();
   } catch (e) {
     clearKey();
-    err.textContent = '登录失败：' + e.message;
+    err.textContent = t('登录失败：') + e.message;
     err.style.display = 'block';
     err.classList.add('shake');
     setTimeout(() => err.classList.remove('shake'), 400);
     btn.disabled = false;
-    btn.textContent = '登录';
+    btn.textContent = t('登录');
   }
 });
 
@@ -310,27 +310,27 @@ async function submitAdminPassword(button) {
   const errorEl = document.getElementById('admin-password-error');
   const fail = msg => { if (errorEl) errorEl.textContent = msg; };
 
-  if (!current) return fail('请输入当前密码');
-  if (next.length < 8) return fail('新密码至少 8 个字符');
-  if (next !== confirm) return fail('两次输入的新密码不一致');
-  if (next === current) return fail('新密码不能与当前密码相同');
+  if (!current) return fail(t('请输入当前密码'));
+  if (next.length < 8) return fail(t('新密码至少 8 个字符'));
+  if (next !== confirm) return fail(t('两次输入的新密码不一致'));
+  if (next === current) return fail(t('新密码不能与当前密码相同'));
 
   const key = 'admin:password';
-  if (!beginAction(key, button, '保存中…')) return;
+  if (!beginAction(key, button, t('保存中…'))) return;
   try {
     await api('/api/v1/admin/password', {
       method: 'POST',
       body: { current_password: current, new_password: next },
     });
     closeAdminPasswordModal();
-    showToast('密码已更新，请用新密码重新登录', 'success');
+    showToast(t('密码已更新，请用新密码重新登录'), 'success');
     // 后端已注销所有管理会话：前端回到登录页（登录按钮必须可点，否则要刷新页面）
     clearKey();
     resetLoginForm();
     document.querySelectorAll('#ov-stats, #bots-content, #sessions-content').forEach(e => { e.innerHTML = ''; });
     setTimeout(showLogin, 600);
   } catch (e) {
-    fail(e.message || '修改失败');
+    fail(e.message || t('修改失败'));
   } finally {
     endAction(key, button);
   }
@@ -355,6 +355,10 @@ window.addEventListener('unhandledrejection', e => {
 });
 
 // ─── Initialize ────────────────────────────────
+// 静态标记先本地化（布局里的 data-i18n*），再挂语言下拉，最后进入登录流程：
+// 这样「已登录」页面上第一帧就是正确语言，不会有中英混排的闪烁。
+applyStaticI18n();
+initLocaleSwitcher();
 document.getElementById('metrics-refresh').addEventListener('click', () => loadMetrics(true));
 initAuth();
 

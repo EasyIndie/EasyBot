@@ -156,11 +156,18 @@ fn main() {
         acc
     });
 
+    // ── 国际化目录（templates/i18n/*.json → 内联到页面） ──
+    let i18n_dir = manifest_dir.join("templates/i18n");
+    println!("cargo::rerun-if-changed={}", i18n_dir.display());
+    let i18n_bundle = build_i18n_bundle(&i18n_dir);
+    let i18n_runtime = std::fs::read_to_string(js_dir.join("00-i18n.js")).unwrap_or_default();
+
     if admin_layout_path.exists() {
         let layout = std::fs::read_to_string(&admin_layout_path).unwrap();
         let layout = process_includes(&layout, manifest_dir);
         let admin_html = layout
             .replace("__ADMIN_CSS__", &admin_css)
+            .replace("__I18N_DATA__", &i18n_bundle)
             .replace("__ADMIN_JS__", &admin_js)
             .replace("__FAVICON__", &favicon_data)
             .replace("__LOGO_SMALL__", &logo_small_data)
@@ -174,6 +181,9 @@ fn main() {
     if output_path.exists() {
         let docs_html = std::fs::read_to_string(&output_path).unwrap();
         let docs_html = docs_html
+            .replace("__I18N_DATA__", &i18n_bundle)
+            // 文档页只带 i18n 运行时（不含管理后台的整套 JS）
+            .replace("__I18N_JS__", &i18n_runtime)
             .replace("__FAVICON__", &favicon_data)
             .replace("__TOKENS_CSS__", &tokens_css)
             .replace("__HLJS_CSS__", &hljs_css)
@@ -182,6 +192,59 @@ fn main() {
     }
 
     // 构建完成，不输出额外消息避免 cargo:warning 干扰
+}
+
+/// 组装语言目录的 `<script>` 内容（`window.EASYBOT_I18N = {...}`）
+///
+/// 不解 JSON 是有意的：目录文件原样内联（只做 `</` → `<\/` 与
+/// U+2028/U+2029 转义，防止脚本被字符串截断）。语法错误由
+/// `templates/tests/i18n.test.js` 在 CI 里 `JSON.parse` 拦住，
+/// 从而不给 build.rs 增加 `serde_json` 构建依赖。
+///
+/// 排序：默认语言（源码语言，`zh-CN`）在前，其余按文件名，保证下拉顺序稳定。
+/// 新增语言只需往 `templates/i18n/` 放一个 `<BCP-47>.json`。
+fn build_i18n_bundle(i18n_dir: &Path) -> String {
+    const DEFAULT_LOCALE: &str = "zh-CN";
+
+    let mut locales: Vec<String> = std::fs::read_dir(i18n_dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+                .filter_map(|e| {
+                    e.path()
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    locales.sort();
+    locales.sort_by_key(|l| (*l != DEFAULT_LOCALE, l.clone()));
+
+    if !locales.iter().any(|l| l == DEFAULT_LOCALE) {
+        locales.insert(0, DEFAULT_LOCALE.to_string());
+    }
+
+    let mut entries = String::new();
+    for locale in &locales {
+        let raw = std::fs::read_to_string(i18n_dir.join(format!("{locale}.json")))
+            .unwrap_or_else(|_| "{}".to_string());
+        let safe = raw
+            .replace("</", "<\\/")
+            .replace('\u{2028}', "\\u2028")
+            .replace('\u{2029}', "\\u2029");
+        entries.push_str(&format!("    {locale:?}: {safe},\n"));
+    }
+
+    let list = locales
+        .iter()
+        .map(|l| format!("{l:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    format!(
+        "window.EASYBOT_I18N = {{\n  defaultLocale: {DEFAULT_LOCALE:?},\n  locales: [{list}],\n  messages: {{\n{entries}  }}\n}};"
+    )
 }
 
 /// 读取 PNG 文件并返回 base64 data URI

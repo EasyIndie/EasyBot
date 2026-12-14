@@ -31,10 +31,10 @@ async function pollLogs() {
     const frag = document.createDocumentFragment();
     for (const e of data.entries) {
       if (e.timestamp > logSince) logSince = e.timestamp;
-      const t = new Date(e.timestamp).toLocaleTimeString();
+      const timeText = new Date(e.timestamp).toLocaleTimeString();
       const div = document.createElement('div');
       div.className = 'log-entry log-' + e.level;
-      div.innerHTML = `<span style="color:var(--text-faint)">${t}</span> [<strong>${escapeHtml(e.level)}</strong>] <span style="color:var(--text-muted)">${escapeHtml(e.target)}</span> ${escapeHtml(e.message)}`;
+      div.innerHTML = `<span style="color:var(--text-faint)">${timeText}</span> [<strong>${escapeHtml(e.level)}</strong>] <span style="color:var(--text-muted)">${escapeHtml(e.target)}</span> ${escapeHtml(e.message)}`;
       frag.appendChild(div);
     }
     list.appendChild(frag);
@@ -63,8 +63,8 @@ document.getElementById('log-search').addEventListener('input', e => {
 document.getElementById('log-pause-btn').addEventListener('click', () => {
   logPaused = !logPaused;
   document.getElementById('log-pause-btn').innerHTML = logPaused
-    ? icon('play') + ' 继续'
-    : icon('pause') + ' 暂停';
+    ? icon('play') + ' ' + t('继续')
+    : icon('pause') + ' ' + t('暂停');
 });
 document.getElementById('log-clear-btn').addEventListener('click', () => {
   document.getElementById('log-list').innerHTML = '';

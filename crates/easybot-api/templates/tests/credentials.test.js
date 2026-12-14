@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const load = name => readFileSync(fileURLToPath(new URL(`../js/${name}`, import.meta.url)), 'utf8');
 
@@ -14,6 +15,7 @@ beforeAll(() => {
     runScripts: 'outside-only', url: 'http://localhost/admin',
   });
   window = dom.window;
+  window.eval(i18nRuntime);
   window.eval('var apiKey = "k";');
   window.eval('function disconnectWebSocket() {} function stopLogPolling() {}');
   for (const file of ['00-utils.js', '01-icons.js', '02-ui.js', '04-targets.js', '10-core.js', '23-bots.js']) {

@@ -19,7 +19,7 @@ function resetLoginForm() {
   const btn = document.getElementById('login-btn');
   if (btn) {
     btn.disabled = false;
-    btn.textContent = '登录';
+    btn.textContent = t('登录');
   }
   const input = document.getElementById('login-password');
   if (input) input.value = '';
@@ -87,7 +87,7 @@ function legacyCopyText(text) {
  * 复制值里可能带冒号（`bot_id:chat_id` 形式的 Target），所以不做任何改写：
  * 用户拿到的就是可以直接填进 `target` 字段的那一串。
  */
-function copyWithFeedback(el, text, label = '已复制') {
+function copyWithFeedback(el, text, label = t('已复制')) {
   if (!el || text === undefined || text === null) return;
   const done = () => {
     const original = el.innerHTML;
@@ -99,7 +99,7 @@ function copyWithFeedback(el, text, label = '已复制') {
     }, 1200);
   };
   copyTextToClipboard(text).then(done).catch(() => {
-    showToast('复制失败，请手动选择文本', 'error');
+    showToast(t('复制失败，请手动选择文本'), 'error');
   });
 }
 
@@ -189,14 +189,18 @@ async function api(path, opts = {}) {
   const res = await fetch(path, { method, headers, body: payload, signal });
   if (res.status === 401 && !path.includes('/admin/login')) {
     showLogin();
-    throw new Error('未授权，请重新登录');
+    throw new Error(t('未授权，请重新登录'));
   }
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch (_) { data = { message: text }; }
   if (!res.ok) {
-    const err = new Error(data?.error?.message || data?.message || res.statusText);
+    const raw = data?.error?.message || data?.message || res.statusText;
+    // 服务端文案暂为单语言（后端 i18n 是独立议题，见 docs/21）：
+    // 能整句命中目录就按当前语言显示，否则原样展示（不会吞掉服务端的信息）。
+    const err = new Error(tServer(raw));
     err.status = res.status;
+    err.code = data?.error?.code;
     throw err;
   }
   return data;
@@ -260,7 +264,7 @@ function renderMessageRow(m) {
   const role = m.role || 'User';
   const typeLabel = msgTypeLabel(m.raw_data);
   const botId = messageBotId(m);
-  tr.innerHTML = `<td style="font-size:11px;color:var(--text-muted);white-space:nowrap">${new Date(m.timestamp).toLocaleTimeString()}</td>
+  tr.innerHTML = th`<td style="font-size:11px;color:var(--text-muted);white-space:nowrap">${new Date(m.timestamp).toLocaleTimeString()}</td>
     <td style="font-size:12px;font-family:var(--font-mono)" title="bot 实例（路由身份）">${escapeHtml(botId)}</td>
     <td><span class="badge ${platformBadgeClass(m.platform)}">${escapeHtml(String(m.platform || ''))}</span></td>
     <td style="font-size:12px">${escapeHtml(String(m.chat_id || ''))}</td>
@@ -277,9 +281,9 @@ function renderMessageRow(m) {
     const textarea = document.getElementById('msg-text');
     textarea.focus();
     textarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    showToast('已填充回复目标: ' + target, 'info');
+    showToast(t('已填充回复目标: ') + target, 'info');
   });
-  tr.addEventListener('click', () => showDetailModal('消息详情', m));
+  tr.addEventListener('click', () => showDetailModal(t('消息详情'), m));
   return tr;
 }
 
@@ -317,7 +321,7 @@ function closeModal() {
 
 // ─── 通用确认 / 输入对话框（替代原生 confirm/prompt，可样式化可测试）───
 // 返回值：confirm 模式 → Promise<boolean>；prompt 模式 → Promise<string|null>（取消为 null）
-function openDialog({ title, message, inputValue, confirmText = '确定', danger = false }) {
+function openDialog({ title, message, inputValue, confirmText = t('确定'), danger = false }) {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
@@ -327,7 +331,7 @@ function openDialog({ title, message, inputValue, confirmText = '确定', danger
     const inputHtml = isPrompt
       ? `<input type="text" id="dialog-input" value="${escapeHtml(inputValue)}" style="width:100%;margin-top:12px">`
       : '';
-    overlay.innerHTML = `
+    overlay.innerHTML = th`
       <div class="modal-card" style="max-width:440px">
         <div class="modal-header"><h3>${escapeHtml(title)}</h3></div>
         <div style="padding:16px 20px">
@@ -363,7 +367,7 @@ function openDialog({ title, message, inputValue, confirmText = '确定', danger
 }
 
 function confirmDialog(message, opts = {}) {
-  return openDialog({ title: opts.title || '确认操作', message, confirmText: opts.confirmText, danger: opts.danger });
+  return openDialog({ title: opts.title || t('确认操作'), message, confirmText: opts.confirmText, danger: opts.danger });
 }
 
 function promptDialog(title, initialValue = '', opts = {}) {

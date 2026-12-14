@@ -16,7 +16,7 @@ async function loadConfig() {
     loading.style.display = 'none';
     view.style.display = 'block';
   } catch (e) {
-    loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
+    loading.innerHTML = t('加载失败: ') + escapeHtml(e.message);
   }
 }
 
@@ -24,7 +24,7 @@ document.getElementById('config-refresh').addEventListener('click', () => loadCo
 
 document.getElementById('config-copy').addEventListener('click', event => {
   if (configData === null) {
-    showToast('配置还没加载完成', 'error');
+    showToast(t('配置还没加载完成'), 'error');
     return;
   }
   copyWithFeedback(event.currentTarget, JSON.stringify(configData, null, 2));
@@ -32,7 +32,7 @@ document.getElementById('config-copy').addEventListener('click', event => {
 
 document.getElementById('config-download').addEventListener('click', () => {
   if (configData === null) {
-    showToast('配置还没加载完成', 'error');
+    showToast(t('配置还没加载完成'), 'error');
     return;
   }
   const blob = new Blob([JSON.stringify(configData, null, 2)], { type: 'application/json' });
@@ -45,5 +45,5 @@ document.getElementById('config-download').addEventListener('click', () => {
   link.remove();
   // 立刻 revoke 在部分浏览器会取消下载，延后释放
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  showToast('已下载当前生效配置（不含凭据）', 'success');
+  showToast(t('已下载当前生效配置（不含凭据）'), 'success');
 });

@@ -13,6 +13,18 @@ html { touch-action: manipulation; }
 
 .header .right .btn-logout { color: var(--danger); cursor: pointer; background: none; border: 1px solid var(--danger); padding: 4px 12px; border-radius: 6px; font-size: 13px; white-space: nowrap; }
 .header .right .btn-logout:hover { background: #f851491a; }
+/* 国际化：文案从「裸文本」变成 <span data-i18n> 后就是一个 flex item，
+   空间紧张时 flex 会把中文压到 min-content（= 1 个字）→ 逐字竖排。
+   顶栏控件一律不换行、不吃 shirnk；需要让位的时候让语言下拉（select）缩。 */
+.header .right { flex: 0 0 auto; }
+.header-link, .btn-header { white-space: nowrap; flex: 0 0 auto; }
+/* 标题是唯一的「可让步」元素：空间不够时省略号，而不是把中文压成竖排 */
+.header-title { min-width: 0; }
+.header-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 界面语言下拉：与其他 header 控件同高、低调（不抢「登出」的视觉优先级） */
+.header .right .locale-select { padding: 4px 6px; font-size: 12px; color: var(--text-muted); background: transparent; border: 1px solid var(--border-default); border-radius: 6px; cursor: pointer; }
+.header .right .locale-select:hover { color: var(--text-primary); border-color: var(--border-muted); }
+.header .right .locale-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tabs { display: flex; background: var(--bg-secondary); border-bottom: 1px solid var(--border-default); padding: 0 24px; position: sticky; top: 52px; z-index: 99; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tab-btn { padding: 12px 20px; cursor: pointer; color: var(--text-muted); border: none; background: none; font-size: 14px; border-bottom: 2px solid transparent; transition: all 0.15s; white-space: nowrap; }
@@ -931,3 +943,25 @@ select.toolbar-select { width: auto; min-width: 132px; max-width: 280px; flex: 0
   letter-spacing: 0.05em; color: var(--text-faint);
 }
 .swagger-result .swagger-code { border-radius: 0; }
+
+/* ── 移动端顶栏（≤640px）：语言下拉进来之后一行放不下 ──────────────
+   取舍：WS 连接状态文字让位（Overview 页有更完整的实例状态），
+   标题用省略号收尾，保证「文档 / 改密码 / 登出」都还在屏幕内。 */
+@media (max-width: 640px) {
+  .header { gap: 8px; padding: 10px 12px; }
+  .header-title { font-size: 15px; gap: 7px; }
+  .header-title > span { max-width: 7em; }
+  .header .right { gap: 8px; }
+  #ws-status { display: none !important; }
+  .header-link { margin-right: 0; }
+  .btn-header, .header .right .btn-logout { padding: 4px 8px; margin-right: 0; }
+  .header .right .locale-select { padding: 4px; }
+}
+
+/* 超窄屏（≤420px，如 iPhone SE/13 mini）：顶栏只留图标，避免把「登出」挤出去。
+   title / data-i18n-title 仍在，鼠标悬停与读屏不受影响。 */
+@media (max-width: 420px) {
+  .header-title > span { max-width: 4.5em; }
+  .header-label { display: none; }
+  .header .right { gap: 6px; }
+}

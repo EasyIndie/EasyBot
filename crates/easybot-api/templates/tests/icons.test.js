@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const dir = fileURLToPath(new URL('../js/', import.meta.url));
 const layoutPath = fileURLToPath(new URL('../admin_layout.html', import.meta.url));
@@ -24,6 +25,7 @@ let window;
 beforeAll(() => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only' });
   window = dom.window;
+  window.eval(i18nRuntime);
   window.eval(read(fileURLToPath(new URL('../js/00-utils.js', import.meta.url))));
   window.eval(read(fileURLToPath(new URL('../js/01-icons.js', import.meta.url))));
 });
@@ -69,9 +71,10 @@ describe('布局契约', () => {
   });
 
   it('翻页按钮不带箭头字符，统计与页码分列两侧', () => {
-    expect(layout).toContain('id="bots-prev">上一页<');
-    expect(layout).toContain('id="bots-next">下一页<');
-    expect(layout).not.toMatch(/id="bots-(prev|next)">\s*[←→]/);
+    // 文案可能带 data-i18n 属性（国际化），只断言「按钮 → 文字」的对应关系
+    expect(layout).toMatch( /id="bots-prev"[^>]*>上一页</);
+    expect(layout).toMatch(/id="bots-next"[^>]*>下一页</);
+    expect(layout).not.toMatch(/id="bots-(prev|next)"[^>]*>\s*[←→]/);
     expect(layout).toContain('class="table-footer"');
     expect(layout).toContain('class="pager"');
   });

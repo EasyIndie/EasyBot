@@ -3,24 +3,24 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>EasyBot 管理后台</title>
+<title data-i18n="EasyBot 管理后台">EasyBot 管理后台</title>
 <link rel="icon" type="image/png" sizes="64x64" href="__FAVICON__">
 <link rel="apple-touch-icon" href="__FAVICON__">
 <style>__ADMIN_CSS__</style>
 </head>
 <body>
 <!-- Login Overlay -->
-<div class="login-overlay" id="login-overlay" role="dialog" aria-modal="true" aria-label="管理员登录">
+<div class="login-overlay" id="login-overlay" role="dialog" aria-modal="true" aria-label="管理员登录" data-i18n-aria-label="管理员登录">
   <div class="login-box">
     <div class="login-hero">
       <img class="login-logo" src="__LOGO__" alt="EasyBot" width="96" height="96">
       <h1>EasyBot</h1>
-      <p class="login-tagline">IM Gateway — 统一多平台即时通讯网关</p>
+      <p class="login-tagline" data-i18n="IM Gateway — 统一多平台即时通讯网关">IM Gateway — 统一多平台即时通讯网关</p>
     </div>
     <form id="login-form" class="login-form">
-      <label for="login-password" class="sr-only">管理员密码</label>
-      <input type="password" id="login-password" placeholder="输入管理员密码" autocomplete="current-password">
-      <button type="submit" class="btn btn-primary login-submit" id="login-btn">登录</button>
+      <label for="login-password" class="sr-only" data-i18n="管理员密码">管理员密码</label>
+      <input type="password" id="login-password" placeholder="输入管理员密码" data-i18n-placeholder="输入管理员密码" autocomplete="current-password">
+      <button type="submit" class="btn btn-primary login-submit" id="login-btn" data-i18n="登录">登录</button>
       <p id="login-error" class="login-error-msg"></p>
     </form>
     <p class="login-foot">EasyBot __VERSION__ &middot; <a href="https://github.com/EasyIndie/EasyBot" target="_blank" rel="noopener">GitHub</a> &middot; GPL-3.0</p>
@@ -29,45 +29,47 @@
 
 <!-- Header -->
 <header class="header">
-  <h1 class="header-title"><img class="header-logo" src="__LOGO_SMALL__" alt="" width="28" height="28"> EasyBot 管理后台</h1>
+  <h1 class="header-title"><img class="header-logo" src="__LOGO_SMALL__" alt="" width="28" height="28"> <span data-i18n="EasyBot 管理后台">EasyBot 管理后台</span></h1>
   <div class="right">
+    <!-- 界面语言：选项由 templates/i18n/*.json 自动生成（新增语言不用改代码） -->
+    <select id="locale-select" class="locale-select"></select>
     <!-- 同标签页打开：管理后台只应保持一条 WebSocket 连接，
          若新开标签页会与原标签页同时在线（多一条连接、事件双份） -->
-    <a href="/docs" class="header-link"><span data-icon="book" data-icon-size="14"></span>文档</a>
-    <button class="btn-header" id="admin-password-btn" style="display:none" title="修改管理后台密码"><span data-icon="key" data-icon-size="13"></span>改密码</button>
-    <button class="btn-logout" id="logout-btn" style="display:none">登出</button>
+    <a href="/docs" class="header-link"><span data-icon="book" data-icon-size="14"></span><span class="header-label" data-i18n="文档">文档</span></a>
+    <button class="btn-header" id="admin-password-btn" style="display:none" title="修改管理后台密码" data-i18n-title="修改管理后台密码"><span data-icon="key" data-icon-size="13"></span><span class="header-label" data-i18n="改密码">改密码</span></button>
+    <button class="btn-logout" id="logout-btn" style="display:none" data-i18n="登出">登出</button>
   </div>
 </header>
 
 <!-- Tabs -->
-<nav class="tabs" id="tabs-bar" aria-label="管理功能" role="tablist">
-  <button class="tab-btn active" id="tabbtn-overview" data-tab="overview" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Overview</button>
-  <button class="tab-btn" id="tabbtn-metrics" data-tab="metrics" role="tab" aria-selected="false" aria-controls="tab-metrics" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>Metrics</button>
-  <button class="tab-btn" id="tabbtn-logs" data-tab="logs" role="tab" aria-selected="false" aria-controls="tab-logs" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Logs</button>
+<nav class="tabs" id="tabs-bar" aria-label="管理功能" data-i18n-aria-label="管理功能" role="tablist">
+  <button class="tab-btn active" id="tabbtn-overview" data-tab="overview" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span data-i18n="概览">概览</span></button>
+  <button class="tab-btn" id="tabbtn-metrics" data-tab="metrics" role="tab" aria-selected="false" aria-controls="tab-metrics" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg><span data-i18n="监控指标">监控指标</span></button>
+  <button class="tab-btn" id="tabbtn-logs" data-tab="logs" role="tab" aria-selected="false" aria-controls="tab-logs" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg><span data-i18n="日志">日志</span></button>
   <button class="tab-btn" id="tabbtn-bots" data-tab="bots" role="tab" aria-selected="false" aria-controls="tab-bots" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>Bots</button>
-  <button class="tab-btn" id="tabbtn-config" data-tab="config" role="tab" aria-selected="false" aria-controls="tab-config" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>Config</button>
-  <button class="tab-btn" id="tabbtn-sessions" data-tab="sessions" role="tab" aria-selected="false" aria-controls="tab-sessions" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Sessions</button>
-  <button class="tab-btn" id="tabbtn-messages" data-tab="messages" role="tab" aria-selected="false" aria-controls="tab-messages" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>Messages</button>
-  <button class="tab-btn" id="tabbtn-plugins" data-tab="plugins" role="tab" aria-selected="false" aria-controls="tab-plugins" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>Plugins</button>
+  <button class="tab-btn" id="tabbtn-config" data-tab="config" role="tab" aria-selected="false" aria-controls="tab-config" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span data-i18n="配置">配置</span></button>
+  <button class="tab-btn" id="tabbtn-sessions" data-tab="sessions" role="tab" aria-selected="false" aria-controls="tab-sessions" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span data-i18n="会话">会话</span></button>
+  <button class="tab-btn" id="tabbtn-messages" data-tab="messages" role="tab" aria-selected="false" aria-controls="tab-messages" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg><span data-i18n="消息">消息</span></button>
+  <button class="tab-btn" id="tabbtn-plugins" data-tab="plugins" role="tab" aria-selected="false" aria-controls="tab-plugins" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg><span data-i18n="插件">插件</span></button>
   <button class="tab-btn" id="tabbtn-apikeys" data-tab="apikeys" role="tab" aria-selected="false" aria-controls="tab-apikeys" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>API Key</button>
-  <button class="tab-btn" id="tabbtn-apidocs" data-tab="apidocs" role="tab" aria-selected="false" aria-controls="tab-apidocs" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>API 文档</button>
+  <button class="tab-btn" id="tabbtn-apidocs" data-tab="apidocs" role="tab" aria-selected="false" aria-controls="tab-apidocs" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span data-i18n="API 文档">API 文档</span></button>
 </nav>
 
 <!-- Tab: Overview -->
 <section class="tab-content active" id="tab-overview" role="tabpanel" aria-labelledby="tabbtn-overview" tabindex="0">
   <header class="page-header">
     <div>
-      <h2 class="page-title">概览</h2>
-      <p class="page-desc">网关版本、运行时长、bot 在线数与宿主资源使用情况。</p>
+      <h2 class="page-title" data-i18n="概览">概览</h2>
+      <p class="page-desc" data-i18n="网关版本、运行时长、bot 在线数与宿主资源使用情况。">网关版本、运行时长、bot 在线数与宿主资源使用情况。</p>
     </div>
     <div class="page-actions">
-      <button class="btn" id="overview-refresh"><span data-icon="refresh"></span>刷新</button>
+      <button class="btn" id="overview-refresh"><span data-icon="refresh"></span><span data-i18n="刷新">刷新</span></button>
     </div>
   </header>
-  <div id="overview-loading" class="loading">加载中...</div>
+  <div id="overview-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <div id="overview-content" style="display:none">
     <div class="grid-4" id="ov-stats"></div>
-    <h3 class="section-title">系统信息</h3>
+    <h3 class="section-title" data-i18n="系统信息">系统信息</h3>
     <div class="grid-2" id="ov-system"></div>
   </div>
 </section>
@@ -76,15 +78,15 @@
 <section class="tab-content" id="tab-metrics" role="tabpanel" aria-labelledby="tabbtn-metrics" tabindex="0">
   <header class="page-header">
     <div>
-      <h2 class="page-title">监控指标</h2>
-      <p class="page-desc">Prometheus 指标的可视化视图：HTTP 请求、消息吞吐、实例状态与耗时分布。</p>
+      <h2 class="page-title" data-i18n="监控指标">监控指标</h2>
+      <p class="page-desc" data-i18n="Prometheus 指标的可视化视图：HTTP 请求、消息吞吐、实例状态与耗时分布。">Prometheus 指标的可视化视图：HTTP 请求、消息吞吐、实例状态与耗时分布。</p>
     </div>
     <div class="page-actions">
-      <button class="btn" id="metrics-toggle-view"><span data-icon="code"></span>原始数据</button>
-      <button class="btn" id="metrics-refresh"><span data-icon="refresh"></span>刷新</button>
+      <button class="btn" id="metrics-toggle-view"><span data-icon="code"></span><span data-i18n="原始数据">原始数据</span></button>
+      <button class="btn" id="metrics-refresh"><span data-icon="refresh"></span><span data-i18n="刷新">刷新</span></button>
     </div>
   </header>
-  <div id="metrics-loading" class="loading">加载中...</div>
+  <div id="metrics-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <div id="metrics-content-area" style="display:none">
     <div class="card card-flat">
       <!-- 可视化视图（默认） -->
@@ -94,7 +96,7 @@
       </div>
       <!-- 原始数据视图 -->
       <pre id="metrics-content" style="background:var(--bg-tertiary);border:1px solid var(--border-muted);border-radius:6px;padding:12px;overflow-x:auto;font-size:11px;line-height:1.5;max-height:400px;white-space:pre-wrap;word-break:break-all;margin:0;display:none"></pre>
-      <p id="metrics-status" style="color:var(--text-muted);margin:0">点击刷新加载指标</p>
+      <p id="metrics-status" style="color:var(--text-muted);margin:0" data-i18n="点击刷新加载指标">点击刷新加载指标</p>
       <div id="metrics-error" class="error-msg" style="margin-top:8px;display:none"></div>
     </div>
   </div>
@@ -104,12 +106,12 @@
 <section class="tab-content" id="tab-logs" role="tabpanel" aria-labelledby="tabbtn-logs" tabindex="0">
   <header class="page-header">
     <div>
-      <h2 class="page-title">日志</h2>
-      <p class="page-desc">网关运行日志（服务端环形缓冲，最近 5000 条）。安全审计类事件保留 WARN 及以上。</p>
+      <h2 class="page-title" data-i18n="日志">日志</h2>
+      <p class="page-desc" data-i18n="网关运行日志（服务端环形缓冲，最近 5000 条）。安全审计类事件保留 WARN 及以上。">网关运行日志（服务端环形缓冲，最近 5000 条）。安全审计类事件保留 WARN 及以上。</p>
     </div>
     <div class="page-actions">
-      <button class="btn" id="log-pause-btn"><span data-icon="pause"></span>暂停</button>
-      <button class="btn" id="log-clear-btn"><span data-icon="trash"></span>清空</button>
+      <button class="btn" id="log-pause-btn"><span data-icon="pause"></span><span data-i18n="暂停">暂停</span></button>
+      <button class="btn" id="log-clear-btn"><span data-icon="trash"></span><span data-i18n="清空">清空</span></button>
     </div>
   </header>
   <div class="chips" id="log-level-chips">
@@ -121,7 +123,7 @@
     <button class="chip" data-level="TRACE">TRACE</button>
   </div>
   <div class="toolbar-row" style="margin-bottom:12px">
-    <input type="search" id="log-search" class="toolbar-input search-input" placeholder="搜索日志内容..." autocomplete="off" aria-label="搜索日志">
+    <input type="search" id="log-search" class="toolbar-input search-input" placeholder="搜索日志内容..." data-i18n-placeholder="搜索日志内容..." autocomplete="off" aria-label="搜索日志" data-i18n-aria-label="搜索日志">
   </div>
   <div class="card card-flat log-card" id="log-container">
     <div class="log-list" id="log-list"></div>
@@ -135,30 +137,30 @@
   <header class="page-header">
     <div>
       <h2 class="page-title">Bots</h2>
-      <p class="page-desc">bot 实例的唯一真值是 <code>bots.yaml</code>：增删改与启停都即时生效，不需要重启网关。</p>
+      <p class="page-desc" data-i18n-html='bot 实例的唯一真值是 <code>bots.yaml</code>：增删改与启停都即时生效，不需要重启网关。'>bot 实例的唯一真值是 <code>bots.yaml</code>：增删改与启停都即时生效，不需要重启网关。</p>
     </div>
     <div class="page-actions">
-      <button class="btn btn-primary" id="bots-new-btn"><span data-icon="plus"></span>新建 bot</button>
-      <button class="btn" id="bots-import-btn"><span data-icon="upload"></span>批量导入</button>
-      <button class="btn" id="bots-refresh"><span data-icon="refresh"></span>刷新</button>
-      <button class="btn" id="bots-cleanup-btn" title="删除已停用 / 缺凭据的实例"><span data-icon="trash"></span>清理</button>
+      <button class="btn btn-primary" id="bots-new-btn"><span data-icon="plus"></span><span data-i18n="新建 bot">新建 bot</span></button>
+      <button class="btn" id="bots-import-btn"><span data-icon="upload"></span><span data-i18n="批量导入">批量导入</span></button>
+      <button class="btn" id="bots-refresh"><span data-icon="refresh"></span><span data-i18n="刷新">刷新</span></button>
+      <button class="btn" id="bots-cleanup-btn" title="删除已停用 / 缺凭据的实例" data-i18n-title="删除已停用 / 缺凭据的实例"><span data-icon="trash"></span><span data-i18n="清理">清理</span></button>
     </div>
   </header>
   <div class="toolbar-row" style="margin-bottom:12px">
     <select id="bots-platform-filter" class="toolbar-select">
-      <option value="">所有平台</option>
+      <option value="" data-i18n="所有平台">所有平台</option>
     </select>
   </div>
   <div id="bots-hint" style="display:none"></div>
-  <div id="bots-loading" class="loading">加载中...</div>
+  <div id="bots-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <div id="bots-content" style="display:none"></div>
   <!-- 翻页区与表格同宽：左侧统计、右侧页码，页码用等宽数字避免跳动 -->
   <div class="table-footer" id="bots-footer">
     <span class="table-footer-info" id="bots-summary"></span>
-    <div class="pager" role="group" aria-label="分页">
-      <button class="pager-btn" type="button" id="bots-prev">上一页</button>
+    <div class="pager" role="group" aria-label="分页" data-i18n-aria-label="分页">
+      <button class="pager-btn" type="button" id="bots-prev" data-i18n="上一页">上一页</button>
       <span class="pager-page" id="bots-page" aria-live="polite">0 / 0</span>
-      <button class="pager-btn" type="button" id="bots-next">下一页</button>
+      <button class="pager-btn" type="button" id="bots-next" data-i18n="下一页">下一页</button>
     </div>
   </div>
   <div id="bots-msg" style="margin-top:8px"></div>
@@ -168,23 +170,20 @@
 <section class="tab-content" id="tab-config" role="tabpanel" aria-labelledby="tabbtn-config" tabindex="0">
   <header class="page-header">
     <div>
-      <h2 class="page-title">配置</h2>
-      <p class="page-desc">当前生效的网关配置（只读优先）。变更需写入 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 后重启，避免线上被一次误点改坏。</p>
+      <h2 class="page-title" data-i18n="配置">配置</h2>
+      <p class="page-desc" data-i18n-html='当前生效的网关配置（只读优先）。变更需写入 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 后重启，避免线上被一次误点改坏。'>当前生效的网关配置（只读优先）。变更需写入 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 后重启，避免线上被一次误点改坏。</p>
     </div>
     <div class="page-actions">
-      <button class="btn" id="config-refresh"><span data-icon="refresh"></span>刷新</button>
-      <button class="btn" id="config-copy"><span data-icon="copy"></span>复制</button>
-      <button class="btn" id="config-download"><span data-icon="download"></span>下载</button>
+      <button class="btn" id="config-refresh"><span data-icon="refresh"></span><span data-i18n="刷新">刷新</span></button>
+      <button class="btn" id="config-copy"><span data-icon="copy"></span><span data-i18n="复制">复制</span></button>
+      <button class="btn" id="config-download"><span data-icon="download"></span><span data-i18n="下载">下载</span></button>
     </div>
   </header>
   <div class="ui-note ui-note-info" style="margin-bottom:12px">
     <span class="ui-note-icon" data-icon="info" data-icon-size="14"></span>
-    <div class="ui-note-body"><strong>本页只读</strong>（配置不支持运行时热更新，<code>PUT /api/v1/config</code> 会返回 409）。
-      要修改请编辑 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 后重启 EasyBot；
-      密钥与 bot 凭据不在本页，走「Bots」页或 <code>bots.yaml</code>。
-      需要对照或提工单时，用「复制 / 下载」带走当前生效配置。</div>
+    <div class="ui-note-body" data-i18n-html='<strong>本页只读</strong>（配置不支持运行时热更新，<code>PUT /api/v1/config</code> 会返回 409）。要修改请编辑 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 后重启 EasyBot；密钥与 bot 凭据不在本页，走「Bots」页或 <code>bots.yaml</code>。需要对照或提工单时，用「复制 / 下载」带走当前生效配置。'><strong>本页只读</strong>（配置不支持运行时热更新，<code>PUT /api/v1/config</code> 会返回 409）。要修改请编辑 <code>gateway.yaml</code> / <code>gateway.local.yaml</code> 后重启 EasyBot；密钥与 bot 凭据不在本页，走「Bots」页或 <code>bots.yaml</code>。需要对照或提工单时，用「复制 / 下载」带走当前生效配置。</div>
   </div>
-  <div id="config-loading" class="loading">加载中...</div>
+  <div id="config-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <pre id="config-view" style="display:none;background:var(--bg-tertiary);border:1px solid var(--border-default);border-radius:8px;padding:16px;overflow-x:auto;font-size:13px;font-family:monospace;white-space:pre-wrap"></pre>
   <div id="config-msg" style="margin-top:8px"></div>
 </section>
@@ -193,15 +192,15 @@
 <section class="tab-content" id="tab-sessions" role="tabpanel" aria-labelledby="tabbtn-sessions" tabindex="0">
   <header class="page-header">
     <div>
-      <h2 class="page-title">会话</h2>
-      <p class="page-desc">按 <code>botId:chatId</code> 归一的活跃会话；支持搜索、分组、排序与批量删除。</p>
+      <h2 class="page-title" data-i18n="会话">会话</h2>
+      <p class="page-desc" data-i18n-html='按 <code>botId:chatId</code> 归一的活跃会话；支持搜索、分组、排序与批量删除。'>按 <code>botId:chatId</code> 归一的活跃会话；支持搜索、分组、排序与批量删除。</p>
     </div>
     <div class="page-actions">
-      <button class="btn" id="sessions-refresh"><span data-icon="refresh"></span>刷新</button>
+      <button class="btn" id="sessions-refresh"><span data-icon="refresh"></span><span data-i18n="刷新">刷新</span></button>
     </div>
   </header>
   <div id="sessions-toolbar" class="toolbar-card"></div>
-  <div id="sessions-loading" class="loading">加载中...</div>
+  <div id="sessions-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <div id="sessions-content" style="display:none"></div>
 </section>
 
@@ -209,25 +208,24 @@
 <section class="tab-content" id="tab-messages" role="tabpanel" aria-labelledby="tabbtn-messages" tabindex="0">
   <header class="page-header">
     <div>
-      <h2 class="page-title">消息</h2>
-      <p class="page-desc">收发记录与调试：可按平台 / bot 过滤历史，也可直接发一条测试消息。</p>
+      <h2 class="page-title" data-i18n="消息">消息</h2>
+      <p class="page-desc" data-i18n="收发记录与调试：可按平台 / bot 过滤历史，也可直接发一条测试消息。">收发记录与调试：可按平台 / bot 过滤历史，也可直接发一条测试消息。</p>
     </div>
     <div class="page-actions">
-      <button class="btn" id="msg-refresh"><span data-icon="refresh"></span>刷新</button>
+      <button class="btn" id="msg-refresh"><span data-icon="refresh"></span><span data-i18n="刷新">刷新</span></button>
     </div>
   </header>
   <div class="card card-flat" style="margin-bottom:16px">
-    <h3 class="card-title"><span data-icon="send"></span>发送测试消息</h3>
+    <h3 class="card-title"><span data-icon="send"></span><span data-i18n="发送测试消息">发送测试消息</span></h3>
     <div class="form-group">
       <label>Target (<code>botId:chatId</code>)</label>
-      <input type="text" id="msg-target" list="msg-target-options" placeholder="例如: telegram:123456 或 feishu_orzmc:oc_xxx" autocomplete="off">
+      <input type="text" id="msg-target" list="msg-target-options" placeholder="例如: telegram:123456 或 feishu_orzmc:oc_xxx" data-i18n-placeholder="例如: telegram:123456 或 feishu_orzmc:oc_xxx" autocomplete="off">
       <datalist id="msg-target-options"></datalist>
-      <div class="field-note">首段是 <b>bot 实例 id</b>（Bots 页「Bot ID」列），不是平台名。
-        该平台只有一个实例时可以只写平台名；多个实例时必须写实例 id。</div>
+      <div class="field-note" data-i18n-html='首段是 <b>bot 实例 id</b>（Bots 页「Bot ID」列），不是平台名。该平台只有一个实例时可以只写平台名；多个实例时必须写实例 id。'>首段是 <b>bot 实例 id</b>（Bots 页「Bot ID」列），不是平台名。该平台只有一个实例时可以只写平台名；多个实例时必须写实例 id。</div>
     </div>
     <div class="form-group">
       <label>Text</label>
-      <textarea id="msg-text" placeholder="消息内容" rows="3"></textarea>
+      <textarea id="msg-text" placeholder="消息内容" data-i18n-placeholder="消息内容" rows="3"></textarea>
     </div>
     <div class="form-group">
       <label>Parse Mode</label>
@@ -237,22 +235,22 @@
         <option value="html">html</option>
       </select>
     </div>
-    <button class="btn btn-primary" id="msg-send-btn"><span data-icon="send"></span>发送</button>
+    <button class="btn btn-primary" id="msg-send-btn"><span data-icon="send"></span><span data-i18n="发送">发送</span></button>
     <div id="msg-send-result" style="margin-top:8px"></div>
   </div>
   <div class="toolbar-row" style="margin-bottom:12px">
     <select id="msg-platform-filter" class="toolbar-select">
-      <option value="">所有平台</option>
+      <option value="" data-i18n="所有平台">所有平台</option>
     </select>
     <select id="msg-bot-filter" class="toolbar-select">
-      <option value="">所有 bot 实例</option>
+      <option value="" data-i18n="所有 bot 实例">所有 bot 实例</option>
     </select>
   </div>
-  <div id="messages-loading" class="loading">加载中...</div>
+  <div id="messages-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <div id="messages-content" style="display:none">
-    <div class="table-wrapper"><table><thead><tr><th>时间</th><th>Bot</th><th>平台</th><th>Chat</th><th>角色</th><th>类型</th><th>消息</th><th style="width:70px">操作</th></tr></thead><tbody id="msg-list"></tbody></table></div>
+    <div class="table-wrapper"><table><thead><tr><th data-i18n="时间">时间</th><th>Bot</th><th data-i18n="平台">平台</th><th>Chat</th><th data-i18n="角色">角色</th><th data-i18n="类型">类型</th><th data-i18n="消息">消息</th><th style="width:70px" data-i18n="操作">操作</th></tr></thead><tbody id="msg-list"></tbody></table></div>
     <div class="table-footer"><span class="table-footer-info"></span>
-      <button class="btn btn-sm" id="msg-load-more" style="display:none"><span data-icon="download"></span>加载更多</button>
+      <button class="btn btn-sm" id="msg-load-more" style="display:none"><span data-icon="download"></span><span data-i18n="加载更多">加载更多</span></button>
     </div>
   </div>
 </section>
@@ -261,14 +259,14 @@
 <section class="tab-content" id="tab-plugins" role="tabpanel" aria-labelledby="tabbtn-plugins" tabindex="0">
   <header class="page-header">
     <div>
-      <h2 class="page-title">插件</h2>
-      <p class="page-desc">插件以独立进程运行（签名只证明作者与完整性，不证明代码无害）：安装/启停即时生效。</p>
+      <h2 class="page-title" data-i18n="插件">插件</h2>
+      <p class="page-desc" data-i18n="插件以独立进程运行（签名只证明作者与完整性，不证明代码无害）：安装/启停即时生效。">插件以独立进程运行（签名只证明作者与完整性，不证明代码无害）：安装/启停即时生效。</p>
     </div>
     <div class="page-actions">
-      <button class="btn" id="plugins-refresh"><span data-icon="refresh"></span>刷新</button>
+      <button class="btn" id="plugins-refresh"><span data-icon="refresh"></span><span data-i18n="刷新">刷新</span></button>
     </div>
   </header>
-  <div id="plugins-loading" class="loading">加载中...</div>
+  <div id="plugins-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <div id="plugins-content" style="display:none"></div>
 </section>
 
@@ -277,11 +275,11 @@
   <header class="page-header">
     <div>
       <h2 class="page-title">API Key</h2>
-      <p class="page-desc">调用方的凭据与授权：接口权限、每分钟配额、Target 授权，以及按 Key 的调试。</p>
+      <p class="page-desc" data-i18n="调用方的凭据与授权：接口权限、每分钟配额、Target 授权，以及按 Key 的调试。">调用方的凭据与授权：接口权限、每分钟配额、Target 授权，以及按 Key 的调试。</p>
     </div>
     <div class="page-actions" id="apikeys-page-actions"></div>
   </header>
-  <div id="apikeys-loading" class="loading">加载中...</div>
+  <div id="apikeys-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <div id="apikeys-content" style="display:none"></div>
 </section>
 
@@ -289,16 +287,16 @@
 <section class="tab-content" id="tab-apidocs" role="tabpanel" aria-labelledby="tabbtn-apidocs" tabindex="0">
   <header class="page-header">
     <div>
-      <h2 class="page-title">API 文档</h2>
-      <p class="page-desc">接口清单与参数来自网关自身的 OpenAPI 规格，仅对已认证的管理会话可见。点击任一行展开参数与 curl；页面底部的 OpenAPI 规格可直接用于生成 SDK。</p>
+      <h2 class="page-title" data-i18n="API 文档">API 文档</h2>
+      <p class="page-desc" data-i18n="接口清单与参数来自网关自身的 OpenAPI 规格，仅对已认证的管理会话可见。点击任一行展开参数与 curl；页面底部的 OpenAPI 规格可直接用于生成 SDK。">接口清单与参数来自网关自身的 OpenAPI 规格，仅对已认证的管理会话可见。点击任一行展开参数与 curl；页面底部的 OpenAPI 规格可直接用于生成 SDK。</p>
     </div>
     <div class="page-actions">
-      <button class="btn" id="apidocs-copy-spec" data-action="copy-spec"><span data-icon="copy"></span>复制 Spec</button>
-      <button class="btn" id="apidocs-download-spec" data-action="download-spec"><span data-icon="download"></span>下载 openapi.json</button>
-      <button class="btn" id="apidocs-refresh"><span data-icon="refresh"></span>刷新</button>
+      <button class="btn" id="apidocs-copy-spec" data-action="copy-spec"><span data-icon="copy"></span><span data-i18n="复制 Spec">复制 Spec</span></button>
+      <button class="btn" id="apidocs-download-spec" data-action="download-spec"><span data-icon="download"></span><span data-i18n="下载 openapi.json">下载 openapi.json</span></button>
+      <button class="btn" id="apidocs-refresh"><span data-icon="refresh"></span><span data-i18n="刷新">刷新</span></button>
     </div>
   </header>
-  <div id="apidocs-loading" class="loading">加载中...</div>
+  <div id="apidocs-loading" class="loading" data-i18n="加载中...">加载中...</div>
   <div id="apidocs-content" style="display:none"></div>
 </section>
 
@@ -313,29 +311,29 @@
       <div class="modal-head-line">
         <span class="modal-icon"><span data-icon="bot" data-icon-size="16"></span></span>
         <div>
-          <h3 id="bot-modal-title">新建 bot</h3>
-          <p class="modal-subtitle" id="bot-modal-subtitle">一个独立实例，保存后立即生效</p>
+          <h3 id="bot-modal-title" data-i18n="新建 bot">新建 bot</h3>
+          <p class="modal-subtitle" id="bot-modal-subtitle" data-i18n="一个独立实例，保存后立即生效">一个独立实例，保存后立即生效</p>
         </div>
       </div>
-      <button class="modal-close" type="button" id="bot-modal-close" aria-label="关闭">&times;</button>
+      <button class="modal-close" type="button" id="bot-modal-close" aria-label="关闭" data-i18n-aria-label="关闭">&times;</button>
     </div>
     <div class="modal-body">
       <div class="form-row">
         <div class="form-group">
-          <label for="bot-form-platform">平台</label>
+          <label for="bot-form-platform" data-i18n="平台">平台</label>
           <select id="bot-form-platform"></select>
         </div>
         <div class="form-group">
-          <label for="bot-form-id">Bot ID <span class="label-tag">不可修改</span></label>
+          <label for="bot-form-id">Bot ID <span class="label-tag" data-i18n="不可修改">不可修改</span></label>
           <div class="input-with-action">
             <input type="text" id="bot-form-id" placeholder="telegram" autocomplete="off" spellcheck="false">
-            <button type="button" class="btn btn-sm btn-ghost" id="bot-form-id-suggest" title="按平台生成一个未占用的 id"><span data-icon="wand"></span>建议</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="bot-form-id-suggest" title="按平台生成一个未占用的 id" data-i18n-title="按平台生成一个未占用的 id"><span data-icon="wand"></span><span data-i18n="建议">建议</span></button>
           </div>
         </div>
       </div>
-      <p class="field-hint">小写字母、数字、<code>-</code>、<code>_</code>，最长 32 位；会话 key 与发送目标前缀都由它派生。</p>
+      <p class="field-hint" data-i18n-html='小写字母、数字、<code>-</code>、<code>_</code>，最长 32 位；会话 key 与发送目标前缀都由它派生。'>小写字母、数字、<code>-</code>、<code>_</code>，最长 32 位；会话 key 与发送目标前缀都由它派生。</p>
 
-      <div class="section-label" id="bot-form-credential-title">凭据</div>
+      <div class="section-label" id="bot-form-credential-title" data-i18n="凭据">凭据</div>
       <div class="form-group" id="bot-form-app-id-group">
         <label for="bot-form-app-id" id="bot-form-app-id-label">App ID</label>
         <input type="text" id="bot-form-app-id" placeholder="" autocomplete="off" spellcheck="false">
@@ -345,7 +343,7 @@
         <input type="password" id="bot-form-token" placeholder="" autocomplete="new-password" spellcheck="false">
         <div class="checkbox-row" id="bot-form-clear-token-row" style="margin-top:8px">
           <input type="checkbox" id="bot-form-clear-token">
-          <label for="bot-form-clear-token">清除已保存的凭据</label>
+          <label for="bot-form-clear-token" data-i18n="清除已保存的凭据">清除已保存的凭据</label>
         </div>
       </div>
       <p class="field-hint" id="bot-form-credential-hint"></p>
@@ -353,14 +351,14 @@
 
       <label class="switch-row" for="bot-form-enabled">
         <input type="checkbox" id="bot-form-enabled" checked>
-        <span>保存后立即启用并连接</span>
+        <span data-i18n="保存后立即启用并连接">保存后立即启用并连接</span>
       </label>
 
       <div id="bot-form-error" class="form-error"></div>
     </div>
     <div class="modal-footer">
-      <button class="btn" type="button" id="bot-form-cancel">取消</button>
-      <button class="btn btn-primary" type="button" id="bot-form-save"><span data-icon="check"></span>保存</button>
+      <button class="btn" type="button" id="bot-form-cancel" data-i18n="取消">取消</button>
+      <button class="btn btn-primary" type="button" id="bot-form-save"><span data-icon="check"></span><span data-i18n="保存">保存</span></button>
     </div>
   </div>
 </div>
@@ -372,19 +370,19 @@
       <div class="modal-head-line">
         <span class="modal-icon"><span data-icon="upload" data-icon-size="16"></span></span>
         <div>
-          <h3>批量导入 bot</h3>
-          <p class="modal-subtitle">粘贴 YAML；逐条创建，同 ID 默认跳过（可勾选覆盖）</p>
+          <h3 data-i18n="批量导入 bot">批量导入 bot</h3>
+          <p class="modal-subtitle" data-i18n="粘贴 YAML；逐条创建，同 ID 默认跳过（可勾选覆盖）">粘贴 YAML；逐条创建，同 ID 默认跳过（可勾选覆盖）</p>
         </div>
       </div>
-      <button class="modal-close" type="button" id="bots-import-close" aria-label="关闭">&times;</button>
+      <button class="modal-close" type="button" id="bots-import-close" aria-label="关闭" data-i18n-aria-label="关闭">&times;</button>
     </div>
     <div class="modal-body import-body">
       <div class="import-editor">
         <div class="import-editor-head">
           <span class="import-editor-title">YAML</span>
           <div style="display:flex;gap:6px">
-            <button class="btn btn-sm btn-ghost" type="button" id="bots-import-sample">填充五个平台示例</button>
-            <button class="btn btn-sm btn-ghost" type="button" id="bots-import-clear">清空</button>
+            <button class="btn btn-sm btn-ghost" type="button" id="bots-import-sample" data-i18n="填充五个平台示例">填充五个平台示例</button>
+            <button class="btn btn-sm btn-ghost" type="button" id="bots-import-clear" data-i18n="清空">清空</button>
           </div>
         </div>
         <textarea id="bots-import-text" rows="16" spellcheck="false" placeholder="bots:
@@ -393,23 +391,23 @@
     token: 123456789:AAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></textarea>
       </div>
       <aside class="import-guide">
-        <div class="import-guide-item"><span class="import-guide-key">id</span><span>小写、唯一、创建后不可改</span></div>
+        <div class="import-guide-item"><span class="import-guide-key">id</span><span data-i18n="小写、唯一、创建后不可改">小写、唯一、创建后不可改</span></div>
         <div class="import-guide-item"><span class="import-guide-key">platform</span><span>telegram / discord / feishu / qq / wechat</span></div>
-        <div class="import-guide-item"><span class="import-guide-key">token</span><span>Telegram/Discord：Bot Token；飞书/QQ：<b>App Secret</b></span></div>
-        <div class="import-guide-item"><span class="import-guide-key">app_id</span><span>飞书 / QQ 必填（AppID）</span></div>
-        <div class="import-guide-item"><span class="import-guide-key">enabled</span><span>缺省启用；先填 false 可稍后再连</span></div>
-        <div class="import-guide-item import-guide-tip"><span>微信无需凭据：保存后按日志里的二维码扫码登录。</span></div>
+        <div class="import-guide-item"><span class="import-guide-key">token</span><span data-i18n-html='Telegram/Discord：Bot Token；飞书/QQ：<b>App Secret</b>'>Telegram/Discord：Bot Token；飞书/QQ：<b>App Secret</b></span></div>
+        <div class="import-guide-item"><span class="import-guide-key">app_id</span><span data-i18n="飞书 / QQ 必填（AppID）">飞书 / QQ 必填（AppID）</span></div>
+        <div class="import-guide-item"><span class="import-guide-key">enabled</span><span data-i18n="缺省启用；先填 false 可稍后再连">缺省启用；先填 false 可稍后再连</span></div>
+        <div class="import-guide-item import-guide-tip"><span data-i18n="微信无需凭据：保存后按日志里的二维码扫码登录。">微信无需凭据：保存后按日志里的二维码扫码登录。</span></div>
       </aside>
       <label class="switch-row import-overwrite" for="bots-import-overwrite">
         <input type="checkbox" id="bots-import-overwrite">
-        <span>覆盖已存在的同 ID bot（默认跳过，不修改现有配置）</span>
+        <span data-i18n="覆盖已存在的同 ID bot（默认跳过，不修改现有配置）">覆盖已存在的同 ID bot（默认跳过，不修改现有配置）</span>
       </label>
       <div id="bots-import-error" class="form-error"></div>
       <div id="bots-import-progress" class="import-progress"></div>
     </div>
     <div class="modal-footer">
-      <button class="btn" type="button" id="bots-import-cancel">取消</button>
-      <button class="btn btn-primary" type="button" id="bots-import-run"><span data-icon="check"></span>导入</button>
+      <button class="btn" type="button" id="bots-import-cancel" data-i18n="取消">取消</button>
+      <button class="btn btn-primary" type="button" id="bots-import-run"><span data-icon="check"></span><span data-i18n="导入">导入</span></button>
     </div>
   </div>
 </div>
@@ -421,29 +419,29 @@
       <div class="modal-head-line">
         <span class="modal-icon modal-icon-warn"><span data-icon="trash" data-icon-size="16"></span></span>
         <div>
-          <h3>清理 bot</h3>
-          <p class="modal-subtitle">只处理确定无用的实例；会话与消息按 TTL 保留</p>
+          <h3 data-i18n="清理 bot">清理 bot</h3>
+          <p class="modal-subtitle" data-i18n="只处理确定无用的实例；会话与消息按 TTL 保留">只处理确定无用的实例；会话与消息按 TTL 保留</p>
         </div>
       </div>
-      <button class="modal-close" type="button" id="bots-cleanup-close" aria-label="关闭">&times;</button>
+      <button class="modal-close" type="button" id="bots-cleanup-close" aria-label="关闭" data-i18n-aria-label="关闭">&times;</button>
     </div>
     <div class="modal-body">
       <div class="cleanup-options">
         <label class="switch-row" for="bots-cleanup-disabled">
           <input type="checkbox" id="bots-cleanup-disabled" checked>
-          <span>已停用的实例（<code>enabled: false</code>）</span>
+          <span data-i18n-html='已停用的实例（<code>enabled: false</code>）'>已停用的实例（<code>enabled: false</code>）</span>
         </label>
         <label class="switch-row" for="bots-cleanup-missing">
           <input type="checkbox" id="bots-cleanup-missing" checked>
-          <span>从未配置凭据的实例（微信扫码登录不计）</span>
+          <span data-i18n="从未配置凭据的实例（微信扫码登录不计）">从未配置凭据的实例（微信扫码登录不计）</span>
         </label>
       </div>
       <div id="bots-cleanup-preview" class="cleanup-preview"></div>
       <div id="bots-cleanup-error" class="form-error"></div>
     </div>
     <div class="modal-footer">
-      <button class="btn" type="button" id="bots-cleanup-cancel">取消</button>
-      <button class="btn btn-danger" type="button" id="bots-cleanup-run" disabled><span data-icon="trash"></span>删除这些实例</button>
+      <button class="btn" type="button" id="bots-cleanup-cancel" data-i18n="取消">取消</button>
+      <button class="btn btn-danger" type="button" id="bots-cleanup-run" disabled><span data-icon="trash"></span><span data-i18n="删除这些实例">删除这些实例</span></button>
     </div>
   </div>
 </div>
@@ -455,31 +453,31 @@
       <div class="modal-head-line">
         <span class="modal-icon"><span data-icon="key" data-icon-size="16"></span></span>
         <div>
-          <h3>修改管理后台密码</h3>
-          <p class="modal-subtitle">改完会退出所有管理会话，请用新密码重新登录</p>
+          <h3 data-i18n="修改管理后台密码">修改管理后台密码</h3>
+          <p class="modal-subtitle" data-i18n="改完会退出所有管理会话，请用新密码重新登录">改完会退出所有管理会话，请用新密码重新登录</p>
         </div>
       </div>
-      <button class="modal-close" type="button" id="admin-password-close" aria-label="关闭">&times;</button>
+      <button class="modal-close" type="button" id="admin-password-close" aria-label="关闭" data-i18n-aria-label="关闭">&times;</button>
     </div>
     <div class="modal-body">
       <div class="form-group">
-        <label for="admin-password-current">当前密码</label>
+        <label for="admin-password-current" data-i18n="当前密码">当前密码</label>
         <input type="password" id="admin-password-current" autocomplete="current-password" spellcheck="false">
       </div>
       <div class="form-group">
-        <label for="admin-password-new">新密码</label>
-        <input type="password" id="admin-password-new" autocomplete="new-password" spellcheck="false" placeholder="至少 8 个字符">
+        <label for="admin-password-new" data-i18n="新密码">新密码</label>
+        <input type="password" id="admin-password-new" autocomplete="new-password" spellcheck="false" placeholder="至少 8 个字符" data-i18n-placeholder="至少 8 个字符">
       </div>
       <div class="form-group">
-        <label for="admin-password-confirm">确认新密码</label>
+        <label for="admin-password-confirm" data-i18n="确认新密码">确认新密码</label>
         <input type="password" id="admin-password-confirm" autocomplete="new-password" spellcheck="false">
       </div>
-      <div class="field-hint">密码以 Argon2id 哈希保存到 <code>secrets/admin_password.hash</code>（0600），明文不落盘。</div>
+      <div class="field-hint" data-i18n-html='密码以 Argon2id 哈希保存到 <code>secrets/admin_password.hash</code>（0600），明文不落盘。'>密码以 Argon2id 哈希保存到 <code>secrets/admin_password.hash</code>（0600），明文不落盘。</div>
       <div id="admin-password-error" class="form-error"></div>
     </div>
     <div class="modal-footer">
-      <button class="btn" type="button" id="admin-password-cancel">取消</button>
-      <button class="btn btn-primary" type="button" id="admin-password-save"><span data-icon="check"></span>修改密码</button>
+      <button class="btn" type="button" id="admin-password-cancel" data-i18n="取消">取消</button>
+      <button class="btn btn-primary" type="button" id="admin-password-save"><span data-icon="check"></span><span data-i18n="修改密码">修改密码</span></button>
     </div>
   </div>
 </div>
@@ -491,28 +489,28 @@
       <div class="modal-head-line">
         <span class="modal-icon"><span data-icon="qr" data-icon-size="16"></span></span>
         <div>
-          <h3 id="bot-login-title">扫码登录</h3>
-          <p class="modal-subtitle" id="bot-login-subtitle">用手机微信扫下面的二维码，并在手机上确认</p>
+          <h3 id="bot-login-title" data-i18n="扫码登录">扫码登录</h3>
+          <p class="modal-subtitle" id="bot-login-subtitle" data-i18n="用手机微信扫下面的二维码，并在手机上确认">用手机微信扫下面的二维码，并在手机上确认</p>
         </div>
       </div>
-      <button class="modal-close" type="button" id="bot-login-close" aria-label="关闭">&times;</button>
+      <button class="modal-close" type="button" id="bot-login-close" aria-label="关闭" data-i18n-aria-label="关闭">&times;</button>
     </div>
     <div class="modal-body login-body">
       <div id="bot-login-qr" class="login-qr"></div>
       <div class="login-status">
-        <span id="bot-login-status" class="badge badge-yellow">等待二维码…</span>
+        <span id="bot-login-status" class="badge badge-yellow" data-i18n="等待二维码…">等待二维码…</span>
         <span id="bot-login-hint" class="login-hint"></span>
       </div>
       <ol class="login-steps">
-        <li>打开手机微信 → 右上角「+」→「扫一扫」</li>
-        <li>扫描上方二维码，在手机上点「确认登录」</li>
-        <li>本页会自动跳到「运行中」，无需改任何配置</li>
+        <li data-i18n="打开手机微信 → 右上角「+」→「扫一扫」">打开手机微信 → 右上角「+」→「扫一扫」</li>
+        <li data-i18n="扫描上方二维码，在手机上点「确认登录」">扫描上方二维码，在手机上点「确认登录」</li>
+        <li data-i18n="本页会自动跳到「运行中」，无需改任何配置">本页会自动跳到「运行中」，无需改任何配置</li>
       </ol>
       <div id="bot-login-error" class="form-error"></div>
     </div>
     <div class="modal-footer">
-      <button class="btn" type="button" id="bot-login-refresh"><span data-icon="refresh"></span>重新获取二维码</button>
-      <button class="btn btn-primary" type="button" id="bot-login-done">完成</button>
+      <button class="btn" type="button" id="bot-login-refresh"><span data-icon="refresh"></span><span data-i18n="重新获取二维码">重新获取二维码</span></button>
+      <button class="btn btn-primary" type="button" id="bot-login-done" data-i18n="完成">完成</button>
     </div>
   </div>
 </div>
@@ -521,7 +519,7 @@
   <div class="modal-card">
     <div class="modal-header">
       <h3 id="modal-title"></h3>
-      <button class="modal-close" id="modal-close" aria-label="关闭">&times;</button>
+      <button class="modal-close" id="modal-close" aria-label="关闭" data-i18n-aria-label="关闭">&times;</button>
     </div>
     <pre id="modal-body"></pre>
   </div>
@@ -530,6 +528,7 @@
 <!-- Hidden: store last log timestamp for incremental polling -->
 <div id="log-since" style="display:none">0</div>
 
+<script nonce="__CSP_NONCE__">__I18N_DATA__</script>
 <script nonce="__CSP_NONCE__">__ADMIN_JS__</script>
 </body>
 </html>

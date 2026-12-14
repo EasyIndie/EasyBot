@@ -11,6 +11,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { i18nRuntime } from './helpers/i18n.js';
+import { JSDOM } from 'jsdom';
 
 const JS_DIR = fileURLToPath(new URL('../js/', import.meta.url));
 const read = name => readFileSync(JS_DIR + name, 'utf8');
@@ -86,8 +88,8 @@ describe('Target 拼接唯一真值（04-targets.js）', () => {
 
 describe('Target 目录语义', () => {
   it('合并活跃会话与授权，去重后按 target 排序', async () => {
-    const { JSDOM } = await import('jsdom');
     const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only' });
+    dom.window.eval(i18nRuntime);
     dom.window.eval(read('00-utils.js'));
     dom.window.eval(read('01-icons.js'));
     dom.window.eval(targets);
@@ -125,7 +127,6 @@ describe('Target 目录语义', () => {
   });
 
   it('回退链与后端 Session::routing_id() 一致', async () => {
-    const { JSDOM } = await import('jsdom');
     const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only' });
     dom.window.eval(read('00-utils.js'));
     dom.window.eval(targets);

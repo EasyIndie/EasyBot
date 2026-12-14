@@ -17,52 +17,56 @@ let allBotIdsCache = null;
 // - Telegram / Discord 只要一个 Bot Token；
 // - 飞书 / QQ 要 AppID + AppSecret 两段（AppSecret 走 `token` 字段，AppID 走 `extra.app_id`）；
 // - 微信个人号没有可填的凭据，靠扫码登录。
-const BOT_CREDENTIAL_SPECS = {
+function botCredentialSpecs() {
+  return {
   telegram: {
     appId: false,
     tokenLabel: 'Bot Token',
     tokenPlaceholder: '123456789:AA...',
-    hint: '在 Telegram 里找 <b>@BotFather</b> → <code>/newbot</code>，拿到的整串 token。',
+    hint: thc('在 Telegram 里找 <b>@BotFather</b> → <code>/newbot</code>，拿到的整串 token。'),
   },
   discord: {
     appId: false,
     tokenLabel: 'Bot Token',
     tokenPlaceholder: 'MTAx...',
-    hint: 'Discord Developer Portal → 应用 → <b>Bot</b> → Reset Token；并开启 <b>Message Content Intent</b>。',
+    hint: thc('Discord Developer Portal → 应用 → <b>Bot</b> → Reset Token；并开启 <b>Message Content Intent</b>。'),
   },
   feishu: {
     appId: true,
     appIdLabel: 'App ID',
     appIdPlaceholder: 'cli_xxxxxxxxxxxx',
     tokenLabel: 'App Secret',
-    tokenPlaceholder: '飞书应用的 App Secret',
-    hint: '飞书开放平台 → 开发者后台 → 你的应用 → 凭证与基础信息（App ID + App Secret）。',
+    tokenPlaceholder: t('飞书应用的 App Secret'),
+    hint: t('飞书开放平台 → 开发者后台 → 你的应用 → 凭证与基础信息（App ID + App Secret）。'),
   },
   qq: {
     appId: true,
     appIdLabel: 'App ID',
     appIdPlaceholder: '102345678',
     tokenLabel: 'App Secret',
-    tokenPlaceholder: 'QQ 机器人的 AppSecret',
-    hint: 'QQ 开放平台 → 机器人 → 开发设置（AppID + AppSecret；旧的静态 Bot Token 已不可用）。',
+    tokenPlaceholder: t('QQ 机器人的 AppSecret'),
+    hint: t('QQ 开放平台 → 机器人 → 开发设置（AppID + AppSecret；旧的静态 Bot Token 已不可用）。'),
   },
   wechat: {
     appId: false,
     noCredentials: true,
-    hint: '微信个人号用扫码登录：保存并启用后，按服务端日志里打印的二维码扫码即可，这里不用填。',
+    hint: t('微信个人号用扫码登录：保存并启用后，按服务端日志里打印的二维码扫码即可，这里不用填。'),
   },
-};
+  };
+}
 
 // 未知平台（插件）按通用单个 token 处理
-const DEFAULT_CREDENTIAL_SPEC = {
-  appId: false,
-  tokenLabel: 'Token',
-  tokenPlaceholder: '凭据',
-  hint: '按插件文档填写该平台要求的凭据。',
-};
+function defaultCredentialSpec() {
+  return {
+    appId: false,
+    tokenLabel: 'Token',
+    tokenPlaceholder: t('凭据'),
+    hint: t('按插件文档填写该平台要求的凭据。'),
+  };
+}
 
 function botCredentialSpec(platform) {
-  return BOT_CREDENTIAL_SPECS[platform] || DEFAULT_CREDENTIAL_SPEC;
+  return botCredentialSpecs()[platform] || defaultCredentialSpec();
 }
 
 // 已注册的 transport 类型（下拉数据源）。
@@ -86,18 +90,18 @@ async function ensureBotPlatformOptions(extraPlatforms = []) {
     if (select && select.options.length === 0) {
       fillPlatformSelect(select, { types, extraPlatforms, keepValue: false, disabledMissing: true });
     }
-    fillPlatformSelect(filter, { types, extraPlatforms, allLabel: '所有平台' });
+    fillPlatformSelect(filter, { types, extraPlatforms, allLabel: t('所有平台') });
     if (!types.length) {
       const errEl = document.getElementById('bot-form-error');
       if (errEl && !errEl.textContent) {
-        errEl.textContent = '尚未注册任何平台（内置适配器未编译进二进制，或插件未加载）。';
+        errEl.textContent = t('尚未注册任何平台（内置适配器未编译进二进制，或插件未加载）。');
       }
     }
   } catch (e) {
     console.warn('failed to load adapter types', e);
     const errEl = document.getElementById('bot-form-error');
     if (errEl && !errEl.textContent) {
-      errEl.textContent = '无法获取已注册平台列表（' + (e.message || e) + '）；请确认网关在运行、且该平台的内置支持或插件已加载。';
+      errEl.textContent = t('无法获取已注册平台列表（') + (e.message || e) + t('）；请确认网关在运行、且该平台的内置支持或插件已加载。');
     }
   }
 }
@@ -148,7 +152,7 @@ async function loadBots() {
     if (summary) {
       summary.textContent = botsTotal === 0
         ? pager.range
-        : `共 ${botsTotal} 个实例 · ${pager.range} · 已连接 ${connected}`;
+        : tf`共 ${botsTotal} 个实例 · ${pager.range} · 已连接 ${connected}`;
     }
     const pageLabel = document.getElementById('bots-page');
     if (pageLabel) pageLabel.textContent = pager.label;
@@ -160,7 +164,7 @@ async function loadBots() {
     loading.style.display = 'none';
     content.style.display = 'block';
   } catch (e) {
-    loading.textContent = '加载失败: ' + e.message;
+    loading.textContent = t('加载失败: ') + e.message;
     loading.style.display = 'block';
   }
 }
@@ -175,7 +179,7 @@ function botsPagerState(total, page, pageSize, pageCount) {
   return {
     pages,
     label: `${page + 1} / ${pages}`,
-    range: total === 0 ? '共 0 个实例' : `第 ${from}–${to} 条`,
+    range: total === 0 ? t('共 0 个实例') : tf`第 ${from}–${to} 条`,
     prevDisabled: page === 0,
     nextDisabled: (page + 1) * pageSize >= total,
   };
@@ -185,11 +189,11 @@ function renderBotsTable(bots) {
   if (bots.length === 0) {
     return uiEmptyState({
       iconName: 'bot',
-      title: '还没有 bot',
-      description: '点击上方「新建 bot」创建第一个实例，或用「批量导入」一次粘贴多个平台。',
+      title: t('还没有 bot'),
+      description: t('点击上方「新建 bot」创建第一个实例，或用「批量导入」一次粘贴多个平台。'),
       actionHtml: `<div class="ui-empty-actions">
-        ${uiButton({ label: '新建 bot', icon: 'plus', variant: 'primary', dataset: { action: 'new-bot' } })}
-        ${uiButton({ label: '批量导入', icon: 'upload', dataset: { action: 'import-bot' } })}
+        ${uiButton({ label: t('新建 bot'), icon: 'plus', variant: 'primary', dataset: { action: 'new-bot' } })}
+        ${uiButton({ label: t('批量导入'), icon: 'upload', dataset: { action: 'import-bot' } })}
       </div>`,
     });
   }
@@ -197,46 +201,46 @@ function renderBotsTable(bots) {
     const view = adapterStatusView(
       b.state, b.connected, b.health, b.permanent_failure, b.retry_attempt);
     const retry = b.retry_attempt > 0
-      ? `<div class="cell-sub cell-warn">重试 ${b.retry_attempt} 次</div>`
+      ? th`<div class="cell-sub cell-warn">重试 ${b.retry_attempt} 次</div>`
       : '';
     // 下次重试倒计时（原先在已删除的 Adapters 卡片里）
     const countdown = (typeof b.next_retry_in_ms === 'number' && b.next_retry_in_ms > 0)
-      ? `<div class="cell-sub cell-warn retry-countdown" data-retry-until="${Date.now() + b.next_retry_in_ms}">下次 ${Math.ceil(b.next_retry_in_ms / 1000)}s 后重试</div>`
+      ? th`<div class="cell-sub cell-warn retry-countdown" data-retry-until="${Date.now() + b.next_retry_in_ms}">下次 ${Math.ceil(b.next_retry_in_ms / 1000)}s 后重试</div>`
       : '';
     const errorHtml = b.last_error
       ? `<div class="cell-sub cell-error" title="${escapeHtml(b.last_error)}">${escapeHtml(b.last_error)}</div>`
       : '';
     const enabledBadge = b.enabled
-      ? '<span class="badge badge-green">已启用</span>'
-      : '<span class="badge badge-gray">已停用</span>';
+      ? thc('<span class="badge badge-green">已启用</span>')
+      : thc('<span class="badge badge-gray">已停用</span>');
     // 微信没有「可填的凭据」：状态由扫码登录决定，不能因为它没 token 就显示「待扫码」。
     const isWechat = b.platform === 'wechat';
     const tokenBadge = renderCredentialBadge(b, isWechat);
 
     const toggle = b.connected
-      ? uiButton({ label: '停止', icon: 'stop', size: 'sm', dataset: { bot: b.id, action: 'stop' }, className: 'bot-action' })
-      : uiButton({ label: '启动', icon: 'play', size: 'sm', dataset: { bot: b.id, action: 'start' }, className: 'bot-action', disabled: false });
+      ? uiButton({ label: t('停止'), icon: 'stop', size: 'sm', dataset: { bot: b.id, action: 'stop' }, className: 'bot-action' })
+      : uiButton({ label: t('启动'), icon: 'play', size: 'sm', dataset: { bot: b.id, action: 'start' }, className: 'bot-action', disabled: false });
 
     // 微信需要扫码：未连接时直接给一个入口，用户不用去翻日志
     const loginBtn = (b.platform === 'wechat' && !b.connected)
       ? uiButton({
-        label: '扫码登录',
+        label: t('扫码登录'),
         icon: 'qr',
         size: 'sm',
         variant: 'primary',
         dataset: { bot: b.id },
         className: 'bot-login',
-        title: '在网页上显示登录二维码',
+        title: t('在网页上显示登录二维码'),
       })
       : '';
 
     const actions = [
       loginBtn,
       toggle,
-      uiButton({ label: '修复', icon: 'tool', size: 'sm', dataset: { bot: b.id, action: 'repair' }, className: 'bot-action', title: '重读配置并重新连接（改了凭据/卡住时用）' }),
-      uiButton({ label: '编辑', icon: 'edit', size: 'sm', dataset: { bot: b.id }, className: 'bot-edit' }),
-      uiButton({ label: '复制', icon: 'copy', size: 'sm', dataset: { bot: b.id }, className: 'bot-copy', title: '以相同平台新建一个实例' }),
-      uiButton({ label: '删除', icon: 'trash', size: 'sm', variant: 'danger', dataset: { bot: b.id, action: 'delete' }, className: 'bot-action' }),
+      uiButton({ label: t('修复'), icon: 'tool', size: 'sm', dataset: { bot: b.id, action: 'repair' }, className: 'bot-action', title: t('重读配置并重新连接（改了凭据/卡住时用）') }),
+      uiButton({ label: t('编辑'), icon: 'edit', size: 'sm', dataset: { bot: b.id }, className: 'bot-edit' }),
+      uiButton({ label: t('复制'), icon: 'copy', size: 'sm', dataset: { bot: b.id }, className: 'bot-copy', title: t('以相同平台新建一个实例') }),
+      uiButton({ label: t('删除'), icon: 'trash', size: 'sm', variant: 'danger', dataset: { bot: b.id, action: 'delete' }, className: 'bot-action' }),
     ].join('');
 
     return `<tr data-bot-row="${escapeHtml(b.id)}">
@@ -247,13 +251,13 @@ function renderBotsTable(bots) {
       <td>${platformHtml(b.platform)}</td>
       <td><span class="badge ${view.cls}" title="${escapeHtml(view.title)}">${escapeHtml(view.text)}</span>${retry}${countdown}${errorHtml}</td>
       <td>
-        <span class="muted-time" title="${b.last_message_at ? new Date(b.last_message_at).toLocaleString() : '从未收发消息'}">${escapeHtml(formatRelativeTime(b.last_message_at))}</span>
+        <span class="muted-time" title="${b.last_message_at ? new Date(b.last_message_at).toLocaleString() : t('从未收发消息')}">${escapeHtml(formatRelativeTime(b.last_message_at))}</span>
       </td>
       <td>${enabledBadge} ${tokenBadge}</td>
       <td class="col-actions"><div class="row-actions">${actions}</div></td>
     </tr>`;
   }).join('');
-  return `<div class="table-wrapper"><table>
+  return th`<div class="table-wrapper"><table>
     <thead><tr><th>Bot ID</th><th>平台</th><th>状态</th><th>最近消息</th><th>配置</th><th class="col-actions">操作</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
@@ -265,10 +269,10 @@ async function copyBot(id) {
   if (!src) return;
   const suggested = `${src.platform}-copy`;
   const newId = await openDialog({
-    title: `复制 bot「${id}」`,
-    message: `将创建同平台（${src.platform}）的新实例。\n凭据需要单独填写（不会复制原 bot 的 token）。`,
+    title: tf`复制 bot「${id}」`,
+    message: tf`将创建同平台（${src.platform}）的新实例。\n凭据需要单独填写（不会复制原 bot 的 token）。`,
     inputValue: suggested,
-    confirmText: '创建',
+    confirmText: t('创建'),
   });
   if (!newId) return;
   try {
@@ -280,12 +284,12 @@ async function copyBot(id) {
         enabled: false, // 无凭据先不启动，避免立即进入失败态
       },
     });
-    showToast(`已创建 ${newId}（未启用；补凭据后启用）`, 'success');
+    showToast(tf`已创建 ${newId}（未启用；补凭据后启用）`, 'success');
     invalidateBotIdCache();
     await loadBots();
     openBotModal(newId.trim());
   } catch (e) {
-    showToast('复制失败: ' + e.message, 'error');
+    showToast(t('复制失败: ') + e.message, 'error');
   }
 }
 
@@ -296,29 +300,29 @@ async function botAction(id, action, button) {
   try {
     if (action === 'delete') {
       const ok = await openDialog({
-        title: '删除 bot',
-        message: `确认删除 bot「${id}」？\n\n实例会立即停止，定义会从 bots.yaml 移除。\n历史会话与消息按 TTL 保留，不会级联删除。`,
-        confirmText: '删除',
+        title: t('删除 bot'),
+        message: tf`确认删除 bot「${id}」？\n\n实例会立即停止，定义会从 bots.yaml 移除。\n历史会话与消息按 TTL 保留，不会级联删除。`,
+        confirmText: t('删除'),
         danger: true,
       });
       if (!ok) return;
       await api('/api/v1/bots/' + encodeURIComponent(id), { method: 'DELETE' });
-      showToast(`已删除 bot ${id}`, 'success');
+      showToast(tf`已删除 bot ${id}`, 'success');
       invalidateBotIdCache();
     } else if (action === 'start') {
       await api(`/api/v1/bots/${encodeURIComponent(id)}/start`, { method: 'POST' });
-      showToast(`已请求启动 ${id}（连接中）`, 'info');
+      showToast(tf`已请求启动 ${id}（连接中）`, 'info');
     } else if (action === 'stop') {
       await api(`/api/v1/bots/${encodeURIComponent(id)}/stop`, { method: 'POST' });
-      showToast(`已停止 ${id}`, 'success');
+      showToast(tf`已停止 ${id}`, 'success');
     } else if (action === 'repair') {
       // 重读磁盘配置 → 重启；失败原因（缺凭据/被平台拒绝）直接显示
       await api(`/api/v1/bots/${encodeURIComponent(id)}/repair`, { method: 'POST' });
-      showToast(`已重新连接 ${id}`, 'success');
+      showToast(tf`已重新连接 ${id}`, 'success');
     }
     await loadBots();
   } catch (e) {
-    showToast('操作失败: ' + e.message, 'error');
+    showToast(t('操作失败: ') + e.message, 'error');
   } finally {
     endAction(key, button);
   }
@@ -369,23 +373,26 @@ async function applySuggestedBotId() {
 // 凭据来源（token_source）→ 界面文案。
 // 「凭据已配置」不够用：用户需要知道密钥到底在哪 —— 托管文件、自己的 tokenFile、
 // 环境变量，还是（不推荐的）明文写在 bots.yaml 里。
-const CREDENTIAL_SOURCE_LABELS = {
-  managed: { text: '凭据·托管', title: '由 EasyBot 托管：{config_dir}/secrets/bot-<id>.token（0600）' },
-  file: { text: '凭据·文件', title: '来自你自己的 tokenFile（路径见 bots.yaml）；EasyBot 只读不改' },
-  env: { text: '凭据·环境变量', title: '配置里是 ${VAR} 引用，值来自环境变量或 secrets/*.secret 文件' },
-  inline: { text: '凭据·配置内', title: '明文写在 bots.yaml（建议改到 secrets/ 或环境变量）' },
-};
+function credentialSourceLabels() {
+  return {
+    managed: { text: t('凭据·托管'), title: thc('由 EasyBot 托管：{config_dir}/secrets/bot-<id>.token（0600）') },
+    file: { text: t('凭据·文件'), title: t('来自你自己的 tokenFile（路径见 bots.yaml）；EasyBot 只读不改') },
+    env: { text: t('凭据·环境变量'), title: t('配置里是 ${VAR} 引用，值来自环境变量或 secrets/*.secret 文件') },
+    inline: { text: t('凭据·配置内'), title: t('明文写在 bots.yaml（建议改到 secrets/ 或环境变量）') },
+  };
+}
 
 function renderCredentialBadge(bot, isWechat) {
   if (!bot.token_configured) {
     if (isWechat) {
       return bot.connected
-        ? '<span class="badge badge-blue">已扫码登录</span>'
-        : '<span class="badge badge-yellow">待扫码登录</span>';
+        ? thc('<span class="badge badge-blue">已扫码登录</span>')
+        : thc('<span class="badge badge-yellow">待扫码登录</span>');
     }
-    return '<span class="badge badge-yellow">缺凭据</span>';
+    return thc('<span class="badge badge-yellow">缺凭据</span>');
   }
-  const source = CREDENTIAL_SOURCE_LABELS[bot.token_source] || CREDENTIAL_SOURCE_LABELS.managed;
+  const labels = credentialSourceLabels();
+  const source = labels[bot.token_source] || labels.managed;
   return `<span class="badge badge-blue" title="${escapeHtml(source.title)}">${escapeHtml(source.text)}</span>`;
 }
 
@@ -394,14 +401,14 @@ function credentialSourceHint(bot) {
   if (!bot) return '';
   const source = bot.token_source || 'none';
   if (source === 'managed') {
-    return '当前凭据由 EasyBot 托管（secrets/bot-<id>.token）。在下面填写新值会覆盖它。';
+    return thc('当前凭据由 EasyBot 托管（secrets/bot-<id>.token）。在下面填写新值会覆盖它。');
   }
   if (source === 'file') {
-    return '当前凭据来自你自己的 tokenFile（bots.yaml 里的路径）。在这里填写新值会改用托管文件'
-      + '（原文件保持不动，可随时改回去）；想直接替换原文件，请改文件后点「修复」。';
+    return t('当前凭据来自你自己的 tokenFile（bots.yaml 里的路径）。在这里填写新值会改用托管文件')
+      + t('（原文件保持不动，可随时改回去）；想直接替换原文件，请改文件后点「修复」。');
   }
   if (source === 'env') {
-    return '当前凭据来自环境变量（${VAR}）。在这里填写新值会覆盖为托管文件。';
+    return t('当前凭据来自环境变量（${VAR}）。在这里填写新值会覆盖为托管文件。');
   }
   return '';
 }
@@ -427,7 +434,7 @@ function renderBotCredentialFields(platform, bot) {
 
   if (tokenLabel) tokenLabel.textContent = spec.tokenLabel || 'Token';
   tokenInput.placeholder = bot && bot.token_configured
-    ? '已保存 · 留空表示保持不变'
+    ? t('已保存 · 留空表示保持不变')
     : (spec.tokenPlaceholder || '');
   tokenInput.value = '';
 
@@ -486,7 +493,7 @@ setInterval(() => {
     const until = Number(el.dataset.retryUntil || 0);
     if (!until) return;
     const remain = until - Date.now();
-    el.textContent = remain <= 0 ? '即将重试…' : `下次 ${Math.ceil(remain / 1000)}s 后重试`;
+    el.textContent = remain <= 0 ? t('即将重试…') : tf`下次 ${Math.ceil(remain / 1000)}s 后重试`;
   });
 }, 1000);
 
@@ -497,12 +504,12 @@ async function openBotModal(id, presetPlatform) {
   const bot = id ? botsCache.find(b => b.id === id) : null;
   await ensureBotPlatformOptions(bot ? [bot.platform] : []);
 
-  document.getElementById('bot-modal-title').textContent = bot ? `编辑 ${bot.id}` : '新建 bot';
+  document.getElementById('bot-modal-title').textContent = bot ? tf`编辑 ${bot.id}` : t('新建 bot');
   const subtitle = document.getElementById('bot-modal-subtitle');
   if (subtitle) {
     subtitle.textContent = bot
-      ? `${bot.platform} · 修改后立即写入 bots.yaml`
-      : 'bots.yaml 中的一个独立实例；保存后立即生效';
+      ? tf`${bot.platform} · 修改后立即写入 bots.yaml`
+      : t('bots.yaml 中的一个独立实例；保存后立即生效');
   }
   const idInput = document.getElementById('bot-form-id');
   idInput.value = bot ? bot.id : '';
@@ -553,17 +560,17 @@ async function saveBotModal(button) {
 
   const fail = msg => { errorEl.textContent = msg; };
   errorEl.textContent = '';
-  if (!editingId && !id) return fail('请填写 Bot ID');
+  if (!editingId && !id) return fail(t('请填写 Bot ID'));
   if (!/^[a-z0-9_-]{1,32}$/.test(id) && !editingId) {
-    return fail('Bot ID 只能包含小写字母、数字、- 和 _，长度 1–32');
+    return fail(t('Bot ID 只能包含小写字母、数字、- 和 _，长度 1–32'));
   }
-  if (!platform) return fail('请选择平台');
+  if (!platform) return fail(t('请选择平台'));
   // 新建时按平台校验必填项（编辑时留空 = 保持不变）
   if (!editingId && !spec.noCredentials) {
-    if (spec.appId && !appId) return fail(`请填写 ${spec.appIdLabel || 'App ID'}`);
-    if (!token) return fail(`请填写 ${spec.tokenLabel || 'Token'}`);
+    if (spec.appId && !appId) return fail(tf`请填写 ${spec.appIdLabel || 'App ID'}`);
+    if (!token) return fail(tf`请填写 ${spec.tokenLabel || 'Token'}`);
   }
-  if (spec.appId && !appId && !editingId) return fail('请填写 App ID');
+  if (spec.appId && !appId && !editingId) return fail(t('请填写 App ID'));
 
   const payload = { enabled };
   if (token) payload.token = token;
@@ -571,20 +578,20 @@ async function saveBotModal(button) {
   if (spec.appId && appId) payload.app_id = appId;
 
   const key = `bot:save:${editingId || id}`;
-  if (!beginAction(key, button, '保存中…')) return;
+  if (!beginAction(key, button, t('保存中…'))) return;
   try {
     if (editingId) {
       await api('/api/v1/bots/' + encodeURIComponent(editingId), {
         method: 'PATCH',
         body: payload,
       });
-      showToast(`已更新 ${editingId}`, 'success');
+      showToast(tf`已更新 ${editingId}`, 'success');
     } else {
       await api('/api/v1/bots', {
         method: 'POST',
         body: { id, platform, ...payload },
       });
-      showToast(`已创建 ${id}（连接中）`, 'success');
+      showToast(tf`已创建 ${id}（连接中）`, 'success');
     }
     closeBotModal();
     invalidateBotIdCache();
@@ -594,7 +601,7 @@ async function saveBotModal(button) {
       await openLoginModal(id);
     }
   } catch (e) {
-    fail(e.message || '保存失败');
+    fail(e.message || t('保存失败'));
   } finally {
     endAction(key, button);
   }
@@ -674,8 +681,8 @@ async function renderBotHints(bots) {
     const configured = new Set(bots.map(b => b.platform));
     const dismissed = dismissedHintPlatforms();
     const missing = types
-      .filter(t => !configured.has(t.platform) && !dismissed.has(t.platform))
-      .map(t => ({ platform: t.platform, plugin: t.plugin || null }));
+      .filter(ty => !configured.has(ty.platform) && !dismissed.has(ty.platform))
+      .map(ty => ({ platform: ty.platform, plugin: ty.plugin || null }));
     if (missing.length === 0) {
       hint.style.display = 'none';
       return;
@@ -689,19 +696,19 @@ async function renderBotHints(bots) {
       variant: 'ghost',
       className: 'bot-quick-create',
       dataset: { platform: item.platform },
-      title: item.plugin ? `由插件 ${item.plugin} 提供` : '内置平台',
+      title: item.plugin ? tf`由插件 ${item.plugin} 提供` : t('内置平台'),
     })).join('');
 
     // 说清「为什么这个平台会出现在这里」：内置 vs 插件
     const describes = missing.map(item => item.plugin
-      ? `<code>${escapeHtml(item.platform)}</code>（插件 <b>${escapeHtml(item.plugin)}</b>）`
+      ? th`<code>${escapeHtml(item.platform)}</code>（插件 <b>${escapeHtml(item.plugin)}</b>）`
       : `<code>${escapeHtml(item.platform)}</code>`).join('、');
 
     hint.innerHTML = uiNote({
       tone: 'info',
       iconName: 'info',
       className: 'bots-hint-note',
-      html: `<div>这些平台已就绪但还没有 bot 实例：${describes}。</div>
+      html: th`<div>这些平台已就绪但还没有 bot 实例：${describes}。</div>
         <div class="hint-sub">新建一个该平台的 bot 即可使用（插件的凭据要求以插件文档为准）；
         不需要的话可以忽略或点「不再提示」。</div>
         <div class="hint-actions">${chips}
@@ -723,7 +730,7 @@ async function renderBotHints(bots) {
 // ── 批量导入：粘贴 bots.yaml 片段 / YAML 数组 ───────────────────
 // 示例覆盖**全部内置平台**：用户最常问的就是「我这个平台该填哪几行」。
 // 凭据用占位值，导入前替换成真实值即可（不是 ${VAR} 引用，页面上不要求懂环境变量）。
-const BOTS_IMPORT_SAMPLE = `bots:
+const BOTS_IMPORT_SAMPLE = tf`bots:
   # Telegram：只要 Bot Token（@BotFather → /newbot）
   - id: telegram
     platform: telegram
@@ -826,13 +833,13 @@ async function runImport(button) {
   const text = document.getElementById('bots-import-text').value;
   const parsed = parseBotsYaml(text);
   if (parsed.length === 0) {
-    errorEl.textContent = '没有解析到任何 bot 定义（每条至少需要 id 与 platform）';
+    errorEl.textContent = t('没有解析到任何 bot 定义（每条至少需要 id 与 platform）');
     return;
   }
   const overwrite = !!document.getElementById('bots-import-overwrite')?.checked;
 
   const key = 'bots:import';
-  if (!beginAction(key, button, '导入中…')) return;
+  if (!beginAction(key, button, t('导入中…'))) return;
 
   // 先拿现有 id 集合，用于「跳过 / 覆盖」判定（避免每个条目都靠 409 试错）
   let existing = new Set();
@@ -845,13 +852,13 @@ async function runImport(button) {
   let skipped = 0;
   const failures = [];
   for (const [i, bot] of parsed.entries()) {
-    progressEl.textContent = `进度 ${i + 1}/${parsed.length}`;
+    progressEl.textContent = tf`进度 ${i + 1}/${parsed.length}`;
     if (!bot.id || !bot.platform) {
-      failures.push(`第 ${i + 1} 条缺少 id 或 platform`);
+      failures.push(tf`第 ${i + 1} 条缺少 id 或 platform`);
       continue;
     }
     if (!/^[a-z0-9_-]{1,32}$/.test(String(bot.id))) {
-      failures.push(`${bot.id}: Bot ID 只能包含小写字母、数字、- 和 _（1–32 位）`);
+      failures.push(tf`${bot.id}: Bot ID 只能包含小写字母、数字、- 和 _（1–32 位）`);
       continue;
     }
     const spec = botCredentialSpec(bot.platform);
@@ -860,11 +867,11 @@ async function runImport(button) {
     const secret = bot.token || bot.app_secret || bot.appSecret || bot.secret || '';
     if (!spec.noCredentials) {
       if (spec.appId && !appId) {
-        failures.push(`${bot.id}: ${bot.platform} 需要 app_id`);
+        failures.push(tf`${bot.id}: ${bot.platform} 需要 app_id`);
         continue;
       }
       if (!secret && !existing.has(String(bot.id).toLowerCase())) {
-        failures.push(`${bot.id}: ${bot.platform} 需要 ${spec.tokenLabel || 'token'}（首次导入不能为空）`);
+        failures.push(tf`${bot.id}: ${bot.platform} 需要 ${spec.tokenLabel || 'token'}（首次导入不能为空）`);
         continue;
       }
     }
@@ -902,17 +909,17 @@ async function runImport(button) {
   endAction(key, button);
   invalidateBotIdCache();
 
-  const parts = [`新建 ${created}`];
-  if (updated) parts.push(`覆盖 ${updated}`);
-  if (skipped) parts.push(`跳过（已存在）${skipped}`);
-  progressEl.textContent = `完成：${parts.join(' · ')} / 共 ${parsed.length} 条`;
+  const parts = [tf`新建 ${created}`];
+  if (updated) parts.push(tf`覆盖 ${updated}`);
+  if (skipped) parts.push(tf`跳过（已存在）${skipped}`);
+  progressEl.textContent = tf`完成：${parts.join(' · ')} / 共 ${parsed.length} 条`;
   if (failures.length) {
     errorEl.textContent = failures.join('\n');
   } else {
     showToast(
       skipped
-        ? `已导入 ${created + updated} 个 bot（跳过 ${skipped} 个已存在）`
-        : `已导入 ${created + updated} 个 bot`,
+        ? tf`已导入 ${created + updated} 个 bot（跳过 ${skipped} 个已存在）`
+        : tf`已导入 ${created + updated} 个 bot`,
       'success',
     );
     if (!skipped) closeImportModal();
@@ -925,12 +932,12 @@ let botLoginTimer = null;
 let botLoginPolling = false;
 
 const LOGIN_STATUS_VIEW = {
-  idle: { cls: 'badge-gray', text: '等待二维码' },
-  waiting: { cls: 'badge-yellow', text: '等待扫码' },
-  scanned: { cls: 'badge-blue', text: '已扫码，请在手机上确认' },
-  expired: { cls: 'badge-yellow', text: '二维码已过期，正在刷新' },
-  confirmed: { cls: 'badge-green', text: '登录成功' },
-  failed: { cls: 'badge-red', text: '登录失败' },
+  idle: { cls: 'badge-gray', text: t('等待二维码') },
+  waiting: { cls: 'badge-yellow', text: t('等待扫码') },
+  scanned: { cls: 'badge-blue', text: t('已扫码，请在手机上确认') },
+  expired: { cls: 'badge-yellow', text: t('二维码已过期，正在刷新') },
+  confirmed: { cls: 'badge-green', text: t('登录成功') },
+  failed: { cls: 'badge-red', text: t('登录失败') },
 };
 
 function stopLoginPolling() {
@@ -967,19 +974,19 @@ async function refreshLoginModal(manual = false) {
       } else if (data.content) {
         qrBox.innerHTML = `<div class="login-qr-fallback">${escapeHtml(data.content)}</div>`;
       } else {
-        qrBox.innerHTML = `<div class="login-qr-placeholder">${icon('qr', { size: 44 })}<div>暂无二维码，点下方「重新获取二维码」</div></div>`;
+        qrBox.innerHTML = th`<div class="login-qr-placeholder">${icon('qr', { size: 44 })}<div>暂无二维码，点下方「重新获取二维码」</div></div>`;
       }
     }
 
     if (data.status === 'confirmed') {
       stopLoginPolling();
-      showToast('微信登录成功，正在连接…', 'success');
+      showToast(t('微信登录成功，正在连接…'), 'success');
       await loadBots();
     } else if (data.status === 'failed') {
       stopLoginPolling();
     }
   } catch (e) {
-    if (errorEl) errorEl.textContent = '获取登录状态失败: ' + (e.message || e);
+    if (errorEl) errorEl.textContent = t('获取登录状态失败: ') + (e.message || e);
     stopLoginPolling();
   }
 }
@@ -989,7 +996,7 @@ async function openLoginModal(botId) {
   if (!modal) return;
   modal.dataset.botId = botId;
   const title = document.getElementById('bot-login-title');
-  if (title) title.textContent = `扫码登录：${botId}`;
+  if (title) title.textContent = tf`扫码登录：${botId}`;
   modal.style.display = 'flex';
   document.body.style.overflow = 'hidden';
   stopLoginPolling();
@@ -1037,8 +1044,8 @@ function cleanupOptions(dryRun) {
 }
 
 const CLEANUP_REASON_LABELS = {
-  disabled: '已停用',
-  missing_credentials: '缺凭据',
+  disabled: t('已停用'),
+  missing_credentials: t('缺凭据'),
 };
 
 async function previewCleanup() {
@@ -1046,7 +1053,7 @@ async function previewCleanup() {
   const errorEl = document.getElementById('bots-cleanup-error');
   const runBtn = document.getElementById('bots-cleanup-run');
   if (!preview) return;
-  preview.innerHTML = '<div class="cleanup-loading">正在检查…</div>';
+  preview.innerHTML = thc('<div class="cleanup-loading">正在检查…</div>');
   errorEl.textContent = '';
   try {
     const report = await api('/api/v1/bots/cleanup', {
@@ -1058,7 +1065,7 @@ async function previewCleanup() {
       preview.innerHTML = uiNote({
         tone: 'success',
         iconName: 'checkCircle',
-        html: '没有可清理的实例：所有 bot 都已启用且凭据齐全。',
+        html: t('没有可清理的实例：所有 bot 都已启用且凭据齐全。'),
       });
       if (runBtn) runBtn.disabled = true;
       return;
@@ -1068,10 +1075,10 @@ async function previewCleanup() {
         <td>${platformHtml(c.platform)}</td>
         <td><span class="badge badge-yellow">${escapeHtml(CLEANUP_REASON_LABELS[c.reason] || c.reason)}</span></td>
       </tr>`).join('');
-    preview.innerHTML = `${uiNote({
+    preview.innerHTML = th`${uiNote({
       tone: 'warning',
       iconName: 'alert',
-      html: `将删除 <b>${candidates.length}</b> 个实例（定义从 bots.yaml 移除，会话/消息按 TTL 保留）。`,
+      html: th`将删除 <b>${candidates.length}</b> 个实例（定义从 bots.yaml 移除，会话/消息按 TTL 保留）。`,
     })}
       <div class="table-wrapper cleanup-table"><table>
         <thead><tr><th>Bot ID</th><th>平台</th><th>原因</th></tr></thead>
@@ -1080,7 +1087,7 @@ async function previewCleanup() {
     if (runBtn) runBtn.disabled = false;
   } catch (e) {
     preview.innerHTML = '';
-    errorEl.textContent = '检查失败: ' + (e.message || e);
+    errorEl.textContent = t('检查失败: ') + (e.message || e);
     if (runBtn) runBtn.disabled = true;
   }
 }
@@ -1090,19 +1097,19 @@ async function runCleanup(button) {
   const preview = document.getElementById('bots-cleanup-preview');
   errorEl.textContent = '';
   const key = 'bots:cleanup';
-  if (!beginAction(key, button, '清理中…')) return;
+  if (!beginAction(key, button, t('清理中…'))) return;
   try {
     const report = await api('/api/v1/bots/cleanup', {
       method: 'POST',
       body: cleanupOptions(false),
     });
     invalidateBotIdCache();
-    showToast(`已清理 ${report.removed} 个实例`, 'success');
+    showToast(tf`已清理 ${report.removed} 个实例`, 'success');
     if (preview) preview.innerHTML = '';
     closeCleanupModal();
     await loadBots();
   } catch (e) {
-    errorEl.textContent = '清理失败: ' + (e.message || e);
+    errorEl.textContent = t('清理失败: ') + (e.message || e);
   } finally {
     endAction(key, button);
   }
@@ -1119,7 +1126,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('bots-import-sample')?.addEventListener('click', () => {
     const text = document.getElementById('bots-import-text');
     if (!text) return;
-    if (text.value.trim() && !window.confirm('替换当前内容为示例？')) return;
+    if (text.value.trim() && !window.confirm(t('替换当前内容为示例？'))) return;
     text.value = BOTS_IMPORT_SAMPLE;
     text.focus();
   });
