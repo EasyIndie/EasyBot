@@ -51,6 +51,36 @@ enum Command {
     /// （Box 化避免 large_enum_variant：Windows 布局下 SignArgs 相对 GenKeypair
     ///  超 clippy 200B 阈值；CLI 一次性解析，Box 零成本）
     Sign(Box<SignArgs>),
+    /// 组装全平台离线 Bundle（.zip，含清单签名与逐平台产物；E4/A6）
+    Bundle(Box<BundleArgs>),
+}
+
+#[derive(Parser)]
+struct BundleArgs {
+    /// 发布者私钥（base64；缺省读 PUBLISHER_PRIVATE_KEY）
+    #[arg(long)]
+    key: Option<String>,
+    #[arg(long)]
+    publisher: String,
+    #[arg(long)]
+    name: String,
+    #[arg(long)]
+    version: String,
+    /// plugin.yaml 路径
+    #[arg(long)]
+    plugin_yaml: PathBuf,
+    /// 输出 bundle zip
+    #[arg(long)]
+    out: PathBuf,
+    /// 平台产物：<triple>=<path>（可重复）
+    #[arg(long = "artifact")]
+    artifacts: Vec<String>,
+    /// 可选 conformance.json
+    #[arg(long)]
+    conformance: Option<PathBuf>,
+    /// 可选 README.md
+    #[arg(long)]
+    readme: Option<PathBuf>,
 }
 
 /// 从 library 文件名推导插件名（`lib{name}.so` / `{name}.dll` → `name`）
@@ -125,6 +155,70 @@ fn main() -> anyhow::Result<()> {
             eprintln!(
                 "⚠ 私钥仅显示这一次。请保存到 GitHub Actions secret `PUBLISHER_PRIVATE_KEY`，\
                  公钥（PUBLIC_KEY）提交给 EasyBot 官方登记 trusted_publishers。"
+            );
+        }
+        Command::Bundle(args) => {
+            use easybot_core::plugin::bundle::{BundleArtifact, BundleManifest, build_bundle};
+            let key_b64 = match args.key.clone() {
+                Some(k) => k,
+                None => std::env::var("PUBLISHER_PRIVATE_KEY").map_err(|_| {
+                    anyhow::anyhow!("--key 未提供且 PUBLISHER_PRIVATE_KEY 环境变量未设置")
+                })?,
+            };
+            let key = parse_signing_key(&key_b64)?;
+            let mut manifest = BundleManifest {
+                schema_version: 1,
+                name: args.name.clone(),
+                version: args.version.clone(),
+                publisher: args.publisher.clone(),
+                public_key: encode_public_key(&key.verifying_key()),
+                artifacts: std::collections::BTreeMap::new(),
+                docs: Vec::new(),
+                examples: Vec::new(),
+                signature: None,
+            };
+            let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+            for spec in &args.artifacts {
+                let (triple, path) = spec
+                    .split_once('=')
+                    .ok_or_else(|| anyhow::anyhow!("--artifact 需为 <triple>=<path>：{spec}"))?;
+                let bytes = std::fs::read(path)?;
+                let command = PathBuf::from(path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .ok_or_else(|| anyhow::anyhow!("artifact 无文件名：{path}"))?;
+                let entry = format!("artifacts/{triple}/{command}");
+                let mut h = sha2::Sha256::new();
+                h.update(&bytes);
+                let sha256: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+                let signature = sign_artifact(&bytes, &key);
+                manifest.artifacts.insert(
+                    triple.to_string(),
+                    BundleArtifact {
+                        entry: entry.clone(),
+                        command,
+                        size: bytes.len() as u64,
+                        sha256,
+                        signature: Some(signature),
+                    },
+                );
+                entries.push((entry, bytes));
+            }
+            let yaml = std::fs::read(&args.plugin_yaml)?;
+            entries.push(("plugin.yaml".to_string(), yaml));
+            if let Some(c) = &args.conformance {
+                entries.push(("conformance.json".to_string(), std::fs::read(c)?));
+            }
+            if let Some(r) = &args.readme {
+                manifest.docs.push("docs/README.md".to_string());
+                entries.push(("docs/README.md".to_string(), std::fs::read(r)?));
+            }
+            let zip = build_bundle(manifest, entries, &key);
+            std::fs::write(&args.out, &zip)?;
+            println!(
+                "bundle written: {} ({} bytes)",
+                args.out.display(),
+                zip.len()
             );
         }
         Command::Sign(args) => {

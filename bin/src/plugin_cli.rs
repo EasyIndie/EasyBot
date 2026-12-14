@@ -255,7 +255,9 @@ async fn list_plugins(manager: &PluginManager) -> anyhow::Result<()> {
             (true, Some(false)) => "invalid".into(),
             (true, None) => "unverified".into(),
         };
-        let status = if let Some(plat) = &p.platform {
+        let mut status = if p.kind == "rules" {
+            "rules pack".to_string()
+        } else if let Some(plat) = &p.platform {
             format!("loaded as {plat}")
         } else if p.enabled {
             p.load_error
@@ -264,6 +266,15 @@ async fn list_plugins(manager: &PluginManager) -> anyhow::Result<()> {
         } else {
             "disabled".into()
         };
+        if p.has_update {
+            status.push_str(&format!(
+                " · update {} available",
+                p.latest_version.as_deref().unwrap_or("?")
+            ));
+        }
+        if !p.targets.is_empty() {
+            status.push_str(&format!(" · targets: {}", p.targets.join(",")));
+        }
         println!(
             "{:<22} {:<10} {:<4} {:<8} {:<9} {:<16} {}",
             p.name,
@@ -274,6 +285,11 @@ async fn list_plugins(manager: &PluginManager) -> anyhow::Result<()> {
             p.publisher.as_deref().unwrap_or("-"),
             status
         );
+        if let Some(c) = &p.changelog {
+            for line in c.lines().take(5) {
+                println!("    changelog: {line}");
+            }
+        }
     }
     Ok(())
 }

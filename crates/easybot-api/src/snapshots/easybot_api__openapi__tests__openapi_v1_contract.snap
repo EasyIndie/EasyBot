@@ -3844,6 +3844,15 @@ expression: "ApiDoc::openapi()"
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "with_versions",
+            "in": "query",
+            "description": "Include versions/channel/targets metadata (slower: fetches releases)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -6779,6 +6788,13 @@ expression: "ApiDoc::openapi()"
           "repo"
         ],
         "properties": {
+          "channel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "渠道（同上）"
+          },
           "description": {
             "type": [
               "string",
@@ -6809,9 +6825,23 @@ expression: "ApiDoc::openapi()"
               "type": "string"
             }
           },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "最新版本实际发布的 target 平台（同上）"
+          },
           "verified": {
             "type": "boolean",
             "description": "发布者是否通过官方验证（徽标；**只证身份，不证安全**）"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "版本列表（`?with_versions=true` 时填充；否则为空）"
           }
         }
       },
@@ -6824,6 +6854,13 @@ expression: "ApiDoc::openapi()"
               "string",
               "null"
             ]
+          },
+          "with_versions": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "是否拉取版本/渠道/targets 元数据（默认 false 以保证列表快速/离线可用）"
           }
         }
       },
@@ -8603,6 +8640,7 @@ expression: "ApiDoc::openapi()"
         "description": "已安装插件列表项（镜像 `InstalledPlugin`，含加载失败原因）",
         "required": [
           "name",
+          "kind",
           "version",
           "sdk_version",
           "enabled",
@@ -8644,6 +8682,11 @@ expression: "ApiDoc::openapi()"
           "has_update": {
             "type": "boolean",
             "description": "是否存在更新（E6）"
+          },
+          "kind": {
+            "type": "string",
+            "description": "插件类型：`adapter`（缺省）| `rules`（声明式规则包）",
+            "example": "adapter"
           },
           "latest_version": {
             "type": [

@@ -346,6 +346,32 @@ jobs:
             [ "$(jq -r .public_key "$f")" = "$first_pk" ] || { echo "产物公钥不一致: $f" >&2; exit 1; }
           done
 
+      - name: Build offline bundle (E4)
+        # 全平台单文件 Bundle：发布资产额外提供一个 {name}-{version}-bundle.zip
+        # （清单签名 + 逐平台产物 sha256/签名），供 `plugin install --file bundle.zip` 离线安装。
+        env:
+          PUBLISHER_PRIVATE_KEY: ${{ secrets.PUBLISHER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          args=()
+          for dir in downloads/artifact-*/; do
+            triple=$(jq -r .triple "$dir/metadata.json")
+            suffixed=$(jq -r .suffixed "$dir/metadata.json")
+            args+=(--artifact "${triple}=$dir/$suffixed")
+          done
+          extra=()
+          [ -f conformance.json ] && extra+=(--conformance conformance.json)
+          [ -f README.md ] && extra+=(--readme README.md)
+          easybot-plugin-sign bundle \
+            --key "$PUBLISHER_PRIVATE_KEY" \
+            --publisher "${{ steps.meta.outputs.publisher }}" \
+            --name "${{ steps.meta.outputs.plugin-name }}" \
+            --version "${{ steps.meta.outputs.version }}" \
+            --plugin-yaml plugin.yaml \
+            --out "release-assets/${{ steps.meta.outputs.plugin-name }}-${{ steps.meta.outputs.version }}-bundle.zip" \
+            "${args[@]}" "${extra[@]}"
+
       - name: Assemble easybot-plugin.json + checksums.txt
         run: |
           set -euo pipefail

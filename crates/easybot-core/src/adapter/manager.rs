@@ -651,6 +651,14 @@ impl AdapterManager {
         {
             pipeline.process_outbound(platform, &mut params).await?;
         }
+        // 出站 Observe 数据源（B3）：最终参数（Transform 后）发布 message.outbound
+        if let Some(bus) = &self.event_bus {
+            bus.publish(GatewayEvent::new(
+                event_types::MESSAGE_OUTBOUND,
+                platform,
+                serde_json::to_value(&params).unwrap_or(serde_json::Value::Null),
+            ));
+        }
         let adapters = self.adapters.read().await;
         let adapter = adapters
             .get(platform)

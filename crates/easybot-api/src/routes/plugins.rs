@@ -193,6 +193,15 @@ pub struct CatalogItem {
     pub verified: bool,
     /// 源码仓库（owner/repo）
     pub repo: String,
+    /// 版本列表（`?with_versions=true` 时填充；否则为空）
+    #[serde(default)]
+    pub versions: Vec<String>,
+    /// 渠道（同上）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// 最新版本实际发布的 target 平台（同上）
+    #[serde(default)]
+    pub targets: Vec<String>,
 }
 
 impl From<easybot_core::plugin::registry::types::PluginSource> for CatalogItem {
@@ -205,6 +214,9 @@ impl From<easybot_core::plugin::registry::types::PluginSource> for CatalogItem {
             tags: s.tags,
             verified: s.verified,
             repo: format!("{}/{}", s.owner, s.repo),
+            versions: Vec::new(),
+            channel: None,
+            targets: Vec::new(),
         }
     }
 }
@@ -225,6 +237,9 @@ pub struct CatalogResponse {
 #[derive(Deserialize, ToSchema)]
 pub struct CatalogQuery {
     pub query: Option<String>,
+    /// 是否拉取版本/渠道/targets 元数据（默认 false 以保证列表快速/离线可用）
+    #[serde(default)]
+    pub with_versions: Option<bool>,
 }
 
 /// POST /api/v1/plugins/install 请求体
@@ -291,6 +306,7 @@ pub async fn list_plugins(
     tag = "Plugins",
     params(
         ("query" = Option<String>, Query, description = "Search keyword (name/description/tags)"),
+        ("with_versions" = Option<bool>, Query, description = "Include versions/channel/targets metadata (slower: fetches releases)"),
     ),
     responses(
         (status = 200, description = "Marketplace catalog entries", body = CatalogResponse)
@@ -301,12 +317,39 @@ pub async fn catalog_plugins(
     Query(query): Query<CatalogQuery>,
 ) -> Result<Json<CatalogResponse>, ApiError> {
     let manager = plugin_manager(&state)?;
-    let plugins = manager
-        .search_catalog(query.query.as_deref())
-        .await
-        .into_iter()
-        .map(Into::into)
-        .collect();
+    let plugins = if query.with_versions.unwrap_or(false) {
+        manager
+            .search_catalog_with_versions(query.query.as_deref(), PluginChannel::Stable)
+            .await
+            .into_iter()
+            .map(|(source, versions)| {
+                let latest =
+                    easybot_core::plugin::install::pick_version(&versions, PluginChannel::Stable);
+                let mut item: CatalogItem = source.into();
+                item.versions = versions.iter().map(|v| v.version.clone()).collect();
+                if let Some(l) = latest {
+                    item.channel = Some(
+                        match l.channel {
+                            PluginChannel::Stable => "stable",
+                            PluginChannel::Beta => "beta",
+                        }
+                        .to_string(),
+                    );
+                    let mut targets: Vec<String> = l.artifacts.keys().cloned().collect();
+                    targets.sort();
+                    item.targets = targets;
+                }
+                item
+            })
+            .collect()
+    } else {
+        manager
+            .search_catalog(query.query.as_deref())
+            .await
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    };
     Ok(Json(CatalogResponse { plugins }))
 }
 

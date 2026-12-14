@@ -752,14 +752,20 @@ impl RulesEngine {
             tracing::warn!("rules engine start() called without event bus; observer not spawned");
             return;
         };
+        // Observe 订阅：入站最终消息、阻断事件、出站最终参数（B3）
         let engine = self.clone();
-        let mut rx = bus.subscribe(event_types::MESSAGE_INBOUND);
+        let mut inbound = bus.subscribe(event_types::MESSAGE_INBOUND);
+        let mut blocked = bus.subscribe(event_types::MESSAGE_BLOCKED);
+        let mut outbound = bus.subscribe(event_types::MESSAGE_OUTBOUND);
         tokio::spawn(async move {
             loop {
-                match rx.recv().await {
-                    Ok(event) => {
-                        engine.run_observe(&event);
-                    }
+                let event = tokio::select! {
+                    r = inbound.recv() => r,
+                    r = blocked.recv() => r,
+                    r = outbound.recv() => r,
+                };
+                match event {
+                    Ok(event) => engine.run_observe(&event),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                         tracing::warn!(dropped = n, "rules observer lagged");
                     }
@@ -786,11 +792,24 @@ impl RulesEngine {
         if snapshot.observe.is_empty() {
             return;
         }
+        // B3：Observe 数据语义 —— 默认观察最终消息；支持入站、出站（最终参数）与阻断事件
+        let (direction, payload) = match event.event_type.as_str() {
+            event_types::MESSAGE_OUTBOUND => (FlowDirection::Outbound, event.data.clone()),
+            event_types::MESSAGE_BLOCKED => (
+                FlowDirection::Inbound,
+                event
+                    .data
+                    .get("payload")
+                    .cloned()
+                    .unwrap_or_else(|| event.data.clone()),
+            ),
+            _ => (FlowDirection::Inbound, event.data.clone()),
+        };
         let mut msg = FlowMessage {
-            direction: FlowDirection::Inbound,
+            direction,
             event_type: event.event_type.clone(),
             source: event.source.clone(),
-            payload: event.data.clone(),
+            payload,
         };
         for pack in &snapshot.observe {
             for rule in &pack.rules {
@@ -817,7 +836,7 @@ impl RulesEngine {
                             rule: rule.id.clone(),
                             action: "log".to_string(),
                             mode: "observe".to_string(),
-                            direction: "inbound".to_string(),
+                            direction: direction.as_str().to_string(),
                             chat_id: msg.chat_id(),
                             outcome: "applied".to_string(),
                         });
@@ -839,7 +858,7 @@ mod tests {
     use super::*;
     use crate::types::event::GatewayEvent;
 
-    fn tmp_rules_dir(tag: &str) -> PathBuf {
+    pub(super) fn tmp_rules_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "eb-rules-{tag}-{}-{}",
             std::process::id(),
@@ -849,13 +868,13 @@ mod tests {
         dir
     }
 
-    fn write_pack(dir: &Path, pack: &str, file: &str, yaml: &str) {
+    pub(super) fn write_pack(dir: &Path, pack: &str, file: &str, yaml: &str) {
         let pack_dir = dir.join(pack).join("rules");
         std::fs::create_dir_all(&pack_dir).unwrap();
         std::fs::write(pack_dir.join(file), yaml).unwrap();
     }
 
-    fn inbound_event(text: &str) -> GatewayEvent {
+    pub(super) fn inbound_event(text: &str) -> GatewayEvent {
         GatewayEvent::new(
             event_types::MESSAGE_INBOUND,
             "test",
@@ -1076,6 +1095,122 @@ rules:
         let pack = std::fs::read_to_string(dir.join("rewriter/rules/rewrite.yaml")).unwrap();
         assert!(parse_and_validate(&pack).is_err());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod outbound_tests {
+    use super::tests::{tmp_rules_dir as tmp_rules_dir_pub, write_pack as write_pack_pub};
+    use super::*;
+    use crate::types::message::{OutboundMessage, ParseMode, SendTextParams};
+
+    #[tokio::test]
+    async fn outbound_transform_rule_rewrites_params() {
+        let dir = tmp_rules_dir_pub("outbound");
+        write_pack_pub(
+            &dir,
+            "outbound-tag",
+            "o.yaml",
+            r#"
+name: outbound-tag
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: transform
+rules:
+  - id: suffix
+    on: outbound
+    priority: 1
+    when:
+      textContainsAny: ["secret"]
+    actions:
+      - type: rewrite
+        text: "[redacted]"
+"#,
+        );
+        let engine = Arc::new(RulesEngine::new(&dir));
+        let pipeline = Arc::new(MessagePipeline::new());
+        let bus = Arc::new(EventBus::new());
+        bus.set_pipeline(pipeline.clone());
+        engine.attach(pipeline.clone(), bus.clone(), None);
+        let info = engine.load_now();
+        assert_eq!(info.packs.len(), 1, "{:?}", info.errors);
+
+        let mut params = SendTextParams {
+            chat_id: "c1".into(),
+            message: OutboundMessage {
+                text: "my secret value".into(),
+                parse_mode: ParseMode::None,
+            },
+            reply_to: None,
+            metadata: None,
+        };
+        pipeline
+            .process_outbound("test", &mut params)
+            .await
+            .unwrap();
+        assert_eq!(params.message.text, "[redacted]");
+        let hits = engine.hits().recent(5);
+        assert!(
+            hits.iter()
+                .any(|h| h.rule == "suffix" && h.direction == "outbound")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn observe_receives_outbound_and_blocked_events() {
+        let dir = tmp_rules_dir_pub("observe-b3");
+        write_pack_pub(
+            &dir,
+            "audit",
+            "audit.yaml",
+            r#"
+name: audit
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: observe
+rules:
+  - id: log-out
+    on: outbound
+    actions:
+      - type: log
+        message: "out {text}"
+  - id: log-in
+    on: inbound
+    actions:
+      - type: log
+"#,
+        );
+        let engine = RulesEngine::new(&dir);
+        let info = engine.load_now();
+        assert_eq!(info.packs.len(), 1, "{:?}", info.errors);
+
+        // 出站事件
+        let out = GatewayEvent::new(
+            event_types::MESSAGE_OUTBOUND,
+            "test",
+            serde_json::json!({"chat_id": "c1", "message": {"text": "hello", "parse_mode": "none"}}),
+        );
+        engine.run_observe(&out);
+        // 阻断事件（payload 嵌套在 payload 字段）
+        let blocked = GatewayEvent::new(
+            event_types::MESSAGE_BLOCKED,
+            "test",
+            serde_json::json!({"reason": "x", "hook": "h", "payload": {"text": "bad", "chat_id": "c2"}}),
+        );
+        engine.run_observe(&blocked);
+        let hits = engine.hits().recent(10);
+        assert!(
+            hits.iter()
+                .any(|h| h.rule == "log-out" && h.direction == "outbound"),
+            "{hits:?}"
+        );
+        assert!(
+            hits.iter()
+                .any(|h| h.rule == "log-in" && h.chat_id.as_deref() == Some("c2")),
+            "{hits:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

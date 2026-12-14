@@ -507,6 +507,32 @@ impl PluginManager {
         out
     }
 
+    /// 市场目录 + 版本元数据（E6/A5）：`with_versions` 时逐源拉版本列表（失败降级为空）
+    pub async fn search_catalog_with_versions(
+        &self,
+        query: Option<&str>,
+        channel: PluginChannel,
+    ) -> Vec<(PluginSource, Vec<PluginVersionMeta>)> {
+        let sources = self.search_catalog(query).await;
+        let regs = self.registries.read().await.clone();
+        let mut out = Vec::with_capacity(sources.len());
+        for source in sources {
+            let versions = match resolve_source(&regs, Some(&source.publisher), &source.name).await
+            {
+                Ok((registry, _)) => registry
+                    .versions_for(&source, 20)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|v| v.channel == channel)
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
+            out.push((source, versions));
+        }
+        out
+    }
+
     /// 搜索市场目录（多源合并；`query` 过滤名称/描述/标签）
     pub async fn search_catalog(&self, query: Option<&str>) -> Vec<PluginSource> {
         let regs = self.registries.read().await.clone();
