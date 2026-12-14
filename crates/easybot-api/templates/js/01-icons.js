@@ -109,17 +109,20 @@ const PLATFORM_ICON_SPEC = {
   wechat: { icon: 'chat', color: '#3EB575' },
 };
 
-const PLATFORM_NAMES = {
-  telegram: 'Telegram',
-  discord: 'Discord',
-  feishu: '飞书',
-  qq: 'QQ',
-  wechat: '微信',
-};
+// 平台展示名在调用时翻译（模块级常量会固化首次渲染的语言）
+function platformNames() {
+  return {
+    telegram: 'Telegram',
+    discord: 'Discord',
+    feishu: t('飞书'),
+    qq: 'QQ',
+    wechat: t('微信'),
+  };
+}
 
 /** 平台展示名（纯文本；用于 <option> 与 toast 等无法放 SVG 的地方） */
 function botPlatformLabel(platform) {
-  return PLATFORM_NAMES[platform] || platform;
+  return platformNames()[platform] || platform;
 }
 
 /**

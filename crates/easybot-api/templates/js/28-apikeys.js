@@ -1,13 +1,14 @@
 // ─── API Key 管理 Tab ──────────────────────────
 
+// 键是**稳定的 ASCII 分组 id**（不是文案）：语言切换后仍能查到颜色
 const PERM_GROUP_COLORS = {
-  "全部权限": "#d29922",
-  "消息": "#58a6ff",
-  "平台 / bot": "#3fb950",
-  "配置": "#bc8cff",
-  "会话": "#56d4dd",
-  "插件": "#f2cc60",
-  "其他": "#6e7681",
+  all: "#d29922",
+  messages: "#58a6ff",
+  platform: "#3fb950",
+  config: "#bc8cff",
+  sessions: "#56d4dd",
+  plugins: "#f2cc60",
+  other: "#6e7681",
 };
 
 // 所有可用权限（与后端 Permission 枚举一致）
@@ -18,45 +19,47 @@ const ALL_PERMISSIONS = [
   "pluginsread", "pluginsmanage",
 ];
 
-// 创建模板
-const KEY_TEMPLATES = [
+// 创建模板（函数：文案按当前语言取）
+function keyTemplates() {
+  return [
   {
-    name: "客服机器人",
+    name: t("客服机器人"),
     icon: "mail",
-    desc: "自动回复机器人，只接收用户消息",
+    desc: t("自动回复机器人，只接收用户消息"),
     permissions: ["messagessend", "websocketconnect"],
   },
   {
-    name: "监控告警",
+    name: t("监控告警"),
     icon: "bell",
-    desc: "监控连接状态，异常时告警",
+    desc: t("监控连接状态，异常时告警"),
     permissions: ["adaptersread"],
   },
   {
-    name: "消息日志",
+    name: t("消息日志"),
     icon: "list",
-    desc: "消息发送记录归档",
+    desc: t("消息发送记录归档"),
     permissions: ["messagesread"],
   },
   {
-    name: "会话跟踪",
+    name: t("会话跟踪"),
     icon: "user",
-    desc: "追踪完整对话流程",
+    desc: t("追踪完整对话流程"),
     permissions: ["messagesread", "messagessend", "sessionsread"],
   },
   {
-    name: "全功能",
+    name: t("全功能"),
     icon: "rocket",
-    desc: "业务 API 的全权限开发调试",
+    desc: t("业务 API 的全权限开发调试"),
     permissions: ["*"],
   },
   {
-    name: "自定义",
+    name: t("自定义"),
     icon: "edit",
-    desc: "自由组合需要的权限",
+    desc: t("自由组合需要的权限"),
     permissions: [],
   },
-];
+  ];
+}
 
 // 侧滑调试面板状态
 let debugWs = null;
@@ -101,14 +104,14 @@ function renderTargetPickerOptions(targets, options = {}) {
     inputName = '',
     disableGranted = false,
     showGrantActions = false,
-    emptyText = '当前没有可用的活跃 Target',
+    emptyText = t('当前没有可用的活跃 Target'),
   } = options;
   if (!targets.length) return `<div class="target-picker-empty">${escapeHtml(emptyText)}</div>`;
   return targets.map(target => {
     const disabled = disableGranted && target.granted;
     const status = target.granted
-      ? (showGrantActions ? `已配置 ${target.actions.join(', ')}` : '已授权')
-      : (showGrantActions ? '未配置授权' : '');
+      ? (showGrantActions ? tf`已配置 ${target.actions.join(', ')}` : t('已授权'))
+      : (showGrantActions ? t('未配置授权') : '');
     return `<label class="target-picker-option${disabled ? ' is-disabled' : ''}" data-search="${escapeHtml(target.searchText)}">
       <input type="${inputType}" class="${escapeHtml(inputClass)}"${inputName ? ` name="${escapeHtml(inputName)}"` : ''} data-bot-id="${escapeHtml(target.botId)}" data-platform="${escapeHtml(target.platform)}" data-chat-id="${escapeHtml(target.chatId)}" data-grant-actions="${escapeHtml(target.actions.join(','))}"${disabled ? ' disabled' : ''}>
       <span class="target-picker-copy">
@@ -156,7 +159,7 @@ async function loadApiKeys() {
     // 创建按钮在页头（整页级动作集中在一处，内容区只放数据）
     const actions = document.getElementById('apikeys-page-actions');
     if (actions && !actions.querySelector('#apikey-create-btn')) {
-      actions.innerHTML = `<button class="btn btn-primary" id="apikey-create-btn">${icon('plus', { size: 14 })}创建 API Key</button>`;
+      actions.innerHTML = th`<button class="btn btn-primary" id="apikey-create-btn">${icon('plus', { size: 14 })}创建 API Key</button>`;
       actions.querySelector('#apikey-create-btn').addEventListener('click', showCreateDialog);
     }
 
@@ -164,41 +167,41 @@ async function loadApiKeys() {
     if (!keys || !keys.length) {
       html += uiEmptyState({
         iconName: 'key',
-        title: '还没有 API Key',
-        description: '创建一个 Key 供外部客户端调用；创建时明文只显示一次，之后只能查看前缀。',
-        actionHtml: '<button class="btn btn-sm" data-create-key-from-empty>' + icon('plus', { size: 12 }) + '创建第一个 Key</button>',
+        title: t('还没有 API Key'),
+        description: t('创建一个 Key 供外部客户端调用；创建时明文只显示一次，之后只能查看前缀。'),
+        actionHtml: '<button class="btn btn-sm" data-create-key-from-empty>' + icon('plus', { size: 12 }) + thc('创建第一个 Key</button>'),
       });
     } else {
       html += '<div class="table-wrapper"><table><thead><tr>' +
-        '<th>名称</th><th>Key</th><th>权限</th><th>分钟配额</th><th>状态</th><th>创建时间</th><th class="col-actions">操作</th>' +
+        thc('<th>名称</th><th>Key</th><th>权限</th><th>分钟配额</th><th>状态</th><th>创建时间</th><th class="col-actions">操作</th>') +
         '</tr></thead><tbody>';
       for (const k of keys) {
         const masked = String(k.prefix ? k.prefix + '****' : '****');
         const keyId = escapeHtml(String(k.id || ''));
         const keyName = escapeHtml(String(k.name || ''));
         const statusHtml = k.revoked
-          ? '<span class="badge badge-red">已吊销</span>'
-          : '<span class="badge badge-green">正常</span>';
+          ? thc('<span class="badge badge-red">已吊销</span>')
+          : thc('<span class="badge badge-green">正常</span>');
         const permHtml = k.permissions.includes('*')
-          ? '<span class="badge badge-blue">全部</span>'
+          ? thc('<span class="badge badge-blue">全部</span>')
           : k.permissions.map(p => '<span class="badge badge-gray" style="margin:1px">' + escapeHtml(String(p)) + '</span>').join('');
         const created = new Date(k.created_at).toLocaleString();
         // 图标在所有状态都保留（含 disabled），否则同一列按钮宽度会跳变
         const debugBtn = k.revoked
-          ? '<button class="btn btn-sm" disabled>' + icon('search', { size: 12 }) + '调试</button>'
-          : `<button class="btn btn-sm api-key-action" data-action="debug" data-key-id="${keyId}">${icon('search', { size: 12 })}调试</button>`;
+          ? '<button class="btn btn-sm" disabled>' + icon('search', { size: 12 }) + thc('调试</button>')
+          : th`<button class="btn btn-sm api-key-action" data-action="debug" data-key-id="${keyId}">${icon('search', { size: 12 })}调试</button>`;
         const rotateBtn = k.revoked
-          ? '<button class="btn btn-sm" disabled>' + icon('refresh', { size: 12 }) + '轮换</button>'
-          : `<button class="btn btn-sm api-key-action" data-action="rotate" data-key-id="${keyId}">${icon('refresh', { size: 12 })}轮换</button>`;
+          ? '<button class="btn btn-sm" disabled>' + icon('refresh', { size: 12 }) + thc('轮换</button>')
+          : th`<button class="btn btn-sm api-key-action" data-action="rotate" data-key-id="${keyId}">${icon('refresh', { size: 12 })}轮换</button>`;
         const revokeBtn = k.revoked
-          ? `<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}">${icon('trash', { size: 12 })}删除</button>`
-          : `<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}">${icon('ban', { size: 12 })}吊销</button>`;
-        const grantsBtn = `<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}" title="配置该 Key 可访问的平台/会话（Target 授权）">${icon('shield', { size: 12 })}授权</button>`;
+          ? th`<button class="btn btn-sm btn-danger api-key-action" data-action="delete" data-key-id="${keyId}">${icon('trash', { size: 12 })}删除</button>`
+          : th`<button class="btn btn-sm btn-danger api-key-action" data-action="revoke" data-key-id="${keyId}">${icon('ban', { size: 12 })}吊销</button>`;
+        const grantsBtn = th`<button class="btn btn-sm api-key-action" data-action="grants" data-key-id="${keyId}" title="配置该 Key 可访问的平台/会话（Target 授权）">${icon('shield', { size: 12 })}授权</button>`;
         html += `<tr data-key-id="${keyId}">
           <td style="white-space:nowrap"><strong>${keyName}</strong></td>
           <td style="font-family:monospace;font-size:12px">${escapeHtml(masked)}</td>
           <td style="font-size:12px">${permHtml}</td>
-          <td style="font-size:12px">${k.requests_per_minute ?? '无限制'}</td>
+          <td style="font-size:12px">${k.requests_per_minute ?? t('无限制')}</td>
           <td>${statusHtml}</td>
           <td style="font-size:12px;color:var(--text-muted)">${created}</td>
           <td class="col-actions"><div class="row-actions">${grantsBtn}${debugBtn}${rotateBtn}${revokeBtn}</div></td>
@@ -231,9 +234,9 @@ async function loadApiKeys() {
 
   } catch (e) {
     if (isFirstLoad) {
-      loading.innerHTML = '加载失败: ' + escapeHtml(e.message);
+      loading.innerHTML = t('加载失败: ') + escapeHtml(e.message);
     } else {
-      content.innerHTML = '<div class="error-msg" style="padding:12px">刷新失败: ' + escapeHtml(e.message) + '</div>';
+      content.innerHTML = thc('<div class="error-msg" style="padding:12px">刷新失败: ') + escapeHtml(e.message) + '</div>';
     }
   }
 }
@@ -247,7 +250,7 @@ function showRotateKeyDialog(key) {
   overlay.style.display = 'flex';
   const defaultExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
   defaultExpiry.setMinutes(defaultExpiry.getMinutes() - defaultExpiry.getTimezoneOffset());
-  overlay.innerHTML = `
+  overlay.innerHTML = th`
     <div class="modal-card" style="max-width:520px">
       <div class="modal-header"><h3>${icon('refresh')} 轮换 API Key</h3><button class="modal-close">&times;</button></div>
       <div style="padding:16px">
@@ -264,23 +267,23 @@ function showRotateKeyDialog(key) {
   overlay.querySelector('#rotate-key-submit').onclick = async event => {
     const button = event.currentTarget;
     const actionKey = `api-key-rotate:${key.id}`;
-    if (!beginAction(actionKey, button, '轮换中...')) return;
+    if (!beginAction(actionKey, button, t('轮换中...'))) return;
     try {
       const value = overlay.querySelector('#rotate-key-expiry').value;
       const expiresAt = new Date(value).getTime();
-      if (!Number.isFinite(expiresAt)) throw new Error('请选择有效的过期时间');
+      if (!Number.isFinite(expiresAt)) throw new Error(t('请选择有效的过期时间'));
       const replacement = await api(`/api/v1/api-keys/${encodeURIComponent(key.id)}/rotate`, {
         method: 'POST',
         body: { expires_at: expiresAt },
       });
       if (replacement.id && replacement.key) sessionRawApiKeys.set(String(replacement.id), replacement.key);
-      overlay.querySelector('#rotate-key-result').innerHTML = `
+      overlay.querySelector('#rotate-key-result').innerHTML = th`
         <div class="success-msg">${icon('checkCircle')} 轮换完成。旧 Key 已吊销，新 Key 仅显示一次：</div>
         <code style="display:block;word-break:break-all;padding:10px;margin:8px 0;background:var(--bg-tertiary);border-radius:6px">${escapeHtml(replacement.key)}</code>
         <button class="btn btn-sm" id="rotate-key-copy">复制新 Key</button>`;
       overlay.querySelector('#rotate-key-copy').onclick = () => {
         copyTextToClipboard(replacement.key).catch(() => {});
-        showToast('新 Key 已复制', 'success');
+        showToast(t('新 Key 已复制'), 'success');
       };
       button.style.display = 'none';
       overlay.querySelector('#rotate-key-expiry').disabled = true;
@@ -301,14 +304,14 @@ async function showTargetGrantsDialog(subjectId, keyName) {
     const targetOptions = renderTargetPickerOptions(availableTargets, {
       inputClass: 'grant-target-checkbox',
       disableGranted: true,
-      emptyText: '当前没有可选的活跃 Target，请先建立会话。',
+      emptyText: t('当前没有可选的活跃 Target，请先建立会话。'),
     });
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay target-grants-modal';
     overlay.dataset.modalKey = modalKey;
     overlay.style.display = 'flex';
     const rows = renderTargetGrantRows(grants);
-    overlay.innerHTML = `
+    overlay.innerHTML = th`
       <div class="modal-card target-grants-card">
         <div class="modal-header"><h3>${icon('shield')} Target 授权</h3><button class="modal-close">&times;</button></div>
         <div class="target-grants-body">
@@ -341,7 +344,7 @@ async function showTargetGrantsDialog(subjectId, keyName) {
     overlay.querySelector('#target-grant-create').onclick = async event => {
       const button = event.currentTarget;
       const actionKey = `target-grant-create:${subjectId}`;
-      if (!beginAction(actionKey, button, '添加中...')) return;
+      if (!beginAction(actionKey, button, t('添加中...'))) return;
       try {
         const targets = selectedTargetPickerValues(
           overlay.querySelector('#grant-target-options'),
@@ -355,22 +358,22 @@ async function showTargetGrantsDialog(subjectId, keyName) {
         const newTargets = uniqueTargets.filter(target => !grantedTargets.has(`${target.bot_id}:${target.chat_id}`));
         if (!newTargets.length || !actions.length) {
           endAction(actionKey, button);
-          return showToast('请选择至少一个新 Target，并选择 action', 'error');
+          return showToast(t('请选择至少一个新 Target，并选择 action'), 'error');
         }
         for (const target of newTargets) {
           await api(`/api/v1/subjects/${encodeURIComponent(subjectId)}/target-grants`, {method:'POST', body:{...target, actions}});
         }
         endAction(actionKey, button);
-        showToast(`${keyName} 已添加 ${newTargets.length} 个 Target 授权`, 'success');
+        showToast(tf`${keyName} 已添加 ${newTargets.length} 个 Target 授权`, 'success');
         await refreshTargetGrantsDialog(overlay, subjectId, keyName);
       } catch (e) {
         endAction(actionKey, button);
-        showToast('创建授权失败: ' + e.message, 'error');
+        showToast(t('创建授权失败: ') + e.message, 'error');
       }
     };
     bindTargetGrantDeleteButtons(overlay, subjectId, keyName);
   } catch (e) {
-    showToast('加载 Target 授权失败: ' + e.message, 'error');
+    showToast(t('加载 Target 授权失败: ') + e.message, 'error');
   } finally {
     finishModal(modalKey);
   }
@@ -385,7 +388,7 @@ function grantTargetId(grant) {
 function renderTargetGrantRows(grants) {
   return grants.length ? grants.map(grant => {
     const target = grantTargetId(grant);
-    return `
+    return th`
     <tr>
       <td><code>${escapeHtml(grantBotId(grant))}</code></td>
       <td><code>${escapeHtml(grant.chat_id)}</code></td>
@@ -396,7 +399,7 @@ function renderTargetGrantRows(grants) {
         <button class="btn btn-sm btn-danger target-grant-delete" data-id="${escapeHtml(grant.id)}">删除</button>
       </div></td>
     </tr>`;
-  }).join('') : '<tr><td colspan="5" style="color:var(--text-muted)">当前 Subject 没有 Target 授权，不会接收或访问任何会话数据。</td></tr>';
+  }).join('') : thc('<tr><td colspan="5" style="color:var(--text-muted)">当前 Subject 没有 Target 授权，不会接收或访问任何会话数据。</td></tr>');
 }
 
 function bindTargetGrantDeleteButtons(overlay, subjectId, keyName) {
@@ -406,8 +409,8 @@ function bindTargetGrantDeleteButtons(overlay, subjectId, keyName) {
   });
   overlay.querySelectorAll('.target-grant-delete').forEach(button => button.onclick = async () => {
     const actionKey = `target-grant-delete:${subjectId}:${button.dataset.id}`;
-    if (!beginAction(actionKey, button, '删除中...')) return;
-    if (!(await confirmDialog('删除后对应客户端将立即失去访问权限，确认继续？', { title: '删除 Target 授权', danger: true, confirmText: '删除' }))) {
+    if (!beginAction(actionKey, button, t('删除中...'))) return;
+    if (!(await confirmDialog(t('删除后对应客户端将立即失去访问权限，确认继续？'), { title: t('删除 Target 授权'), danger: true, confirmText: t('删除') }))) {
       endAction(actionKey, button);
       return;
     }
@@ -417,7 +420,7 @@ function bindTargetGrantDeleteButtons(overlay, subjectId, keyName) {
       await refreshTargetGrantsDialog(overlay, subjectId, keyName);
     } catch (e) {
       endAction(actionKey, button);
-      showToast('删除授权失败: ' + e.message, 'error');
+      showToast(t('删除授权失败: ') + e.message, 'error');
     }
   });
 }
@@ -433,7 +436,7 @@ async function refreshTargetGrantsDialog(overlay, subjectId, keyName) {
   list.innerHTML = renderTargetPickerOptions(targets, {
     inputClass: 'grant-target-checkbox',
     disableGranted: true,
-    emptyText: '当前没有可选的活跃 Target，请先建立会话。',
+    emptyText: t('当前没有可选的活跃 Target，请先建立会话。'),
   });
   search.value = '';
   bindTargetPicker(search, list);

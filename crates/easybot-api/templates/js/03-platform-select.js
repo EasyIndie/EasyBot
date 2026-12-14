@@ -96,8 +96,8 @@ function fillPlatformSelect(select, options = {}) {
     const option = document.createElement('option');
     option.value = item.platform;
     option.textContent = item.unregistered
-      ? `${item.label}（未注册）`
-      : (item.plugin ? `${item.label} · 插件` : item.label);
+      ? tf`${item.label}（未注册）`
+      : (item.plugin ? tf`${item.label} · 插件` : item.label);
     if (item.unregistered && disabledMissing) option.disabled = true;
     select.appendChild(option);
   }

@@ -5,11 +5,13 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const code = readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8');
 
 beforeAll(() => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only' });
+  dom.window.eval(i18nRuntime);
   dom.window.eval(code);
   for (const name of [
     'escapeHtml', 'msgTypeLabel', 'msgTypeBadgeClass', 'statusBadgeClass',

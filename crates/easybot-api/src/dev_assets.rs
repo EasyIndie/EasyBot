@@ -107,6 +107,7 @@ pub fn render_admin(inject_reload: bool) -> Result<String, String> {
     let css = format!("{tokens}\n{admin_css}");
     layout = layout
         .replace("__ADMIN_CSS__", &css)
+        .replace("__I18N_DATA__", &build_i18n_bundle(&root))
         .replace("__ADMIN_JS__", &admin_js)
         .replace("__FAVICON__", &png_to_data_uri(&root.join("favicon.png")))
         .replace(
@@ -141,6 +142,55 @@ pub fn render_admin(inject_reload: bool) -> Result<String, String> {
     Ok(layout)
 }
 
+/// 组装语言目录的 `<script>` 内容（与 `build.rs::build_i18n_bundle` 逐字节一致）
+///
+/// 之所以重复实现：`build.rs` 是独立的编译单元，无法被运行期代码复用。
+/// 两份一旦漂移，`dev_assembly_matches_build_output` 会立刻失败（这正是它存在的意义）。
+fn build_i18n_bundle(root: &std::path::Path) -> String {
+    const DEFAULT_LOCALE: &str = "zh-CN";
+
+    let i18n_dir = root.join("i18n");
+    let mut locales: Vec<String> = std::fs::read_dir(&i18n_dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+                .filter_map(|e| {
+                    e.path()
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    locales.sort();
+    locales.sort_by_key(|l| (*l != DEFAULT_LOCALE, l.clone()));
+
+    if !locales.iter().any(|l| l == DEFAULT_LOCALE) {
+        locales.insert(0, DEFAULT_LOCALE.to_string());
+    }
+
+    let mut entries = String::new();
+    for locale in &locales {
+        let raw = std::fs::read_to_string(i18n_dir.join(format!("{locale}.json")))
+            .unwrap_or_else(|_| "{}".to_string());
+        let safe = raw
+            .replace("</", "<\\/")
+            .replace('\u{2028}', "\\u2028")
+            .replace('\u{2029}', "\\u2029");
+        entries.push_str(&format!("    {locale:?}: {safe},\n"));
+    }
+
+    let list = locales
+        .iter()
+        .map(|l| format!("{l:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    format!(
+        "window.EASYBOT_I18N = {{\n  defaultLocale: {DEFAULT_LOCALE:?},\n  locales: [{list}],\n  messages: {{\n{entries}  }}\n}};"
+    )
+}
+
 /// 模板版本指纹（文件长度 + 修改时间），用于浏览器自动刷新
 pub fn revision() -> String {
     use std::hash::{Hash, Hasher};
@@ -155,6 +205,15 @@ pub fn revision() -> String {
         for e in entries.flatten() {
             let p = e.path();
             if p.extension().is_some_and(|ext| ext == "js") {
+                files.push(p);
+            }
+        }
+    }
+    // 语言目录改了也要让开发期页面自动刷新
+    if let Ok(entries) = std::fs::read_dir(root.join("i18n")) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|ext| ext == "json") {
                 files.push(p);
             }
         }
@@ -205,6 +264,25 @@ mod tests {
     #[test]
     fn revision_is_stable_within_same_sources() {
         assert_eq!(revision(), revision());
+    }
+
+    /// 语言目录是原样内联进 `<script>` 的：必须不能提前闭合脚本、不能带
+    /// JS 的行分隔符（U+2028/U+2029），否则译文里一句 `</script>` 就能破页。
+    /// 同时确认两种语言都真的进了产物（目录目录拼错的话这里会发现）。
+    #[test]
+    fn i18n_bundle_is_script_safe() {
+        let bundle = build_i18n_bundle(&template_root());
+        assert!(
+            bundle.starts_with("window.EASYBOT_I18N"),
+            "bundle 应以 window.EASYBOT_I18N 开头"
+        );
+        assert!(
+            !bundle.contains("</script"),
+            "语言目录里出现了能提前闭合 <script> 的片段"
+        );
+        assert!(!bundle.contains('\u{2028}') && !bundle.contains('\u{2029}'));
+        assert!(bundle.contains("\"zh-CN\""), "缺少 zh-CN 目录");
+        assert!(bundle.contains("\"en-US\""), "缺少 en-US 目录");
     }
 
     #[test]

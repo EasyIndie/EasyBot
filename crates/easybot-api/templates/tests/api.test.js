@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const core = readFileSync(fileURLToPath(new URL('../js/10-core.js', import.meta.url)), 'utf8');
 
@@ -28,6 +29,7 @@ beforeAll(() => {
     return { status: 200, ok: true, text: async () => '{"ok":true}' };
   };
   // 10-core.js 依赖的浏览器全局
+  window.eval(i18nRuntime);
   window.eval('var apiKey = "test-key";');
   window.eval('function disconnectWebSocket() {} function stopLogPolling() {}');
   window.eval(core);

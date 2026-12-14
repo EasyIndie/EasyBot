@@ -5,17 +5,17 @@
 
 function buildPermHtml() {
   const permGroups = [
-    { title: '全部权限', items: ['*'] },
-    { title: '消息', items: ['messagesread', 'messagessend'] },
-    { title: '平台 / bot', items: ['adaptersread', 'adaptersmanage'] },
-    { title: '配置', items: ['configread', 'configwrite'] },
-    { title: '会话', items: ['sessionsread', 'sessionsmanage'] },
-    { title: '插件', items: ['pluginsread', 'pluginsmanage'] },
-    { title: '其他', items: ['websocketconnect', 'apikeysmanage', 'metricsread', 'auditread'] },
+    { id: 'all', title: t('全部权限'), items: ['*'] },
+    { id: 'messages', title: t('消息'), items: ['messagesread', 'messagessend'] },
+    { id: 'platform', title: t('平台 / bot'), items: ['adaptersread', 'adaptersmanage'] },
+    { id: 'config', title: t('配置'), items: ['configread', 'configwrite'] },
+    { id: 'sessions', title: t('会话'), items: ['sessionsread', 'sessionsmanage'] },
+    { id: 'plugins', title: t('插件'), items: ['pluginsread', 'pluginsmanage'] },
+    { id: 'other', title: t('其他'), items: ['websocketconnect', 'apikeysmanage', 'metricsread', 'auditread'] },
   ];
   let html = '';
   for (const group of permGroups) {
-    const dotColor = PERM_GROUP_COLORS[group.title] || '#6e7681';
+    const dotColor = PERM_GROUP_COLORS[group.id] || '#6e7681';
     let itemsHtml = '';
     for (const p of group.items) {
       const starAttr = p === '*' ? 'data-action="star-permission"' : '';
@@ -34,15 +34,15 @@ function showCreateDialog() {
   overlay.dataset.modalKey = modalKey;
   overlay.style.display = 'flex';
 
-  let templateCards = KEY_TEMPLATES.map((t, i) => `
+  let templateCards = keyTemplates().map((tpl, i) => `
     <div class="template-card" data-idx="${i}" data-action="select-template">
-      <div class="tpl-icon">${icon(t.icon, { size: 18 })}</div>
-      <div class="tpl-name">${t.name}</div>
-      <div class="tpl-desc">${t.desc}</div>
+      <div class="tpl-icon">${icon(tpl.icon, { size: 18 })}</div>
+      <div class="tpl-name">${tpl.name}</div>
+      <div class="tpl-desc">${tpl.desc}</div>
     </div>
   `).join('');
 
-  overlay.innerHTML = `
+  overlay.innerHTML = th`
     <div class="modal-card" style="max-width:680px;max-height:90vh;overflow-y:auto">
       <div class="modal-header">
         <h3>${icon('key')} 创建 API Key</h3>
@@ -109,7 +109,7 @@ let selectedTemplateIdx = -1;
 
 function selectTemplate(idx) {
   selectedTemplateIdx = idx;
-  const tpl = KEY_TEMPLATES[idx];
+  const tpl = keyTemplates()[idx];
 
   // 高亮选中
   document.querySelectorAll('.template-card').forEach((c, i) => {
@@ -124,7 +124,7 @@ function selectTemplate(idx) {
 
   // 填充名称
   const nameInput = document.getElementById('create-key-name');
-  if (nameInput) nameInput.value = tpl.name !== '自定义' ? tpl.name : '';
+  if (nameInput) nameInput.value = tpl.name !== t('自定义') ? tpl.name : '';
 
   // 应用权限预设
   document.querySelectorAll('.perm-item').forEach(cb => {
@@ -134,7 +134,7 @@ function selectTemplate(idx) {
 
   // 绑定创建提交
   const submitBtn = document.getElementById('create-key-submit');
-  if (submitBtn) { submitBtn.onclick = submitCreateKey; submitBtn.disabled = false; submitBtn.innerHTML = icon('check') + ' 创建 API Key'; }
+  if (submitBtn) { submitBtn.onclick = submitCreateKey; submitBtn.disabled = false; submitBtn.innerHTML = icon('check') + ' ' + t('创建 API Key'); }
 }
 
 function resetCreateForm() {
@@ -155,7 +155,7 @@ function onStarPermissionChange() {
 
 async function openDebugWithNewKey() {
   if (!lastCreatedKeyId || !lastCreatedKey) {
-    showToast('当前没有可调试的新 API Key', 'error');
+    showToast(t('当前没有可调试的新 API Key'), 'error');
     return;
   }
   closeCreateDialog(false);
@@ -181,25 +181,25 @@ async function submitCreateKey() {
   const name = document.getElementById('create-key-name').value.trim();
   if (!name) {
     document.getElementById('create-key-name').style.borderColor = 'var(--danger)';
-    showToast('请输入名称', 'error');
+    showToast(t('请输入名称'), 'error');
     return;
   }
   document.getElementById('create-key-name').style.borderColor = '';
 
   const permissions = [...document.querySelectorAll('.perm-item:checked')].map(cb => cb.value);
   if (!permissions.length) {
-    showToast('请至少选择一个权限', 'error');
+    showToast(t('请至少选择一个权限'), 'error');
     return;
   }
   const quotaInput = document.getElementById('create-key-rpm').value.trim();
   const requests_per_minute = quotaInput === '' ? null : Number(quotaInput);
   if (requests_per_minute !== null && (!Number.isInteger(requests_per_minute) || requests_per_minute < 1 || requests_per_minute > 1000000)) {
-    showToast('每分钟请求配额必须是 1 到 1000000 之间的整数', 'error');
+    showToast(t('每分钟请求配额必须是 1 到 1000000 之间的整数'), 'error');
     return;
   }
 
   const btn = document.getElementById('create-key-submit');
-  if (!beginAction('api-key-create', btn, '创建中...')) return;
+  if (!beginAction('api-key-create', btn, t('创建中...'))) return;
 
   try {
     const result = await api('/api/v1/api-keys', {
@@ -217,23 +217,23 @@ async function submitCreateKey() {
     document.getElementById('create-result-key').textContent = lastCreatedKey;
     endAction('api-key-create', btn);
   } catch (e) {
-    showToast('创建失败: ' + e.message, 'error');
+    showToast(t('创建失败: ') + e.message, 'error');
     endAction('api-key-create', btn);
   }
 }
 
 function openTargetGrantsForCreatedKey() {
   if (!lastCreatedSubjectId) {
-    showToast('创建响应缺少 subject_id，无法配置 Target 授权', 'error');
+    showToast(t('创建响应缺少 subject_id，无法配置 Target 授权'), 'error');
     return;
   }
-  showTargetGrantsDialog(lastCreatedSubjectId, lastCreatedKeyName || '新 API Key');
+  showTargetGrantsDialog(lastCreatedSubjectId, lastCreatedKeyName || t('新 API Key'));
 }
 
 function copyResultKey() {
   if (!lastCreatedKey) return;
   copyTextToClipboard(lastCreatedKey).catch(() => {});
-  showToast('密钥已复制到剪贴板', 'success');
+  showToast(t('密钥已复制到剪贴板'), 'success');
 }
 
 function closeCreateDialog(refresh = true) {
@@ -252,19 +252,19 @@ function closeCreateDialogAndRefresh() {
 
 async function revokeApiKey(id, name, button) {
   const actionKey = `api-key-revoke:${id}`;
-  if (!beginAction(actionKey, button, '处理中...')) return;
+  if (!beginAction(actionKey, button, t('处理中...'))) return;
   const isDev = name === 'dev';
   const msg = isDev
-    ? `这是主管理 Key（${name}），确认吊销？此操作不可撤销！`
-    : `确定吊销 Key [${name}]？此操作不可撤销！`;
+    ? tf`这是主管理 Key（${name}），确认吊销？此操作不可撤销！`
+    : tf`确定吊销 Key [${name}]？此操作不可撤销！`;
   try {
-    if (!(await confirmDialog(msg, { title: '吊销 API Key', danger: true, confirmText: '吊销' }))) return;
+    if (!(await confirmDialog(msg, { title: t('吊销 API Key'), danger: true, confirmText: t('吊销') }))) return;
     await api(`/api/v1/api-keys/${id}`, { method: 'DELETE' });
     sessionRawApiKeys.delete(String(id));
-    showToast(`Key [${name}] 已吊销`, 'success');
+    showToast(tf`Key [${name}] 已吊销`, 'success');
     loadApiKeys();
   } catch (e) {
-    showToast('吊销失败: ' + e.message, 'error');
+    showToast(t('吊销失败: ') + e.message, 'error');
   } finally {
     endAction(actionKey, button);
   }
@@ -272,15 +272,15 @@ async function revokeApiKey(id, name, button) {
 
 async function deleteApiKey(id, name, button) {
   const actionKey = `api-key-purge:${id}`;
-  if (!beginAction(actionKey, button, '处理中...')) return;
+  if (!beginAction(actionKey, button, t('处理中...'))) return;
   try {
-    if (!(await confirmDialog(`确定永久删除 Key [${name}]？此操作不可撤销！`, { title: '永久删除', danger: true, confirmText: '删除' }))) return;
+    if (!(await confirmDialog(tf`确定永久删除 Key [${name}]？此操作不可撤销！`, { title: t('永久删除'), danger: true, confirmText: t('删除') }))) return;
     await api(`/api/v1/api-keys/${id}/purge`, { method: 'DELETE' });
     sessionRawApiKeys.delete(String(id));
-    showToast(`Key [${name}] 已永久删除`, 'success');
+    showToast(tf`Key [${name}] 已永久删除`, 'success');
     loadApiKeys();
   } catch (e) {
-    showToast('删除失败: ' + e.message, 'error');
+    showToast(t('删除失败: ') + e.message, 'error');
   } finally {
     endAction(actionKey, button);
   }
@@ -327,7 +327,7 @@ function debugDisconnect() {
   const statusEl = document.getElementById('debug-status');
   const connectBtn = document.getElementById('debug-connect-btn');
   const disconnectBtn = document.getElementById('debug-disconnect-btn');
-  if (statusEl) { statusEl.textContent = '● 未开始'; statusEl.style.color = 'var(--text-muted)'; }
+  if (statusEl) { statusEl.textContent = t('● 未开始'); statusEl.style.color = 'var(--text-muted)'; }
   if (connectBtn) connectBtn.disabled = false;
   if (disconnectBtn) disconnectBtn.disabled = true;
 }
@@ -359,7 +359,7 @@ function debugRenderLog(container) {
       <span class="dbg-type" style="color:${l.typeColor}">${escapeHtml(l.type)}</span>
       <span class="dbg-data">${escapeHtml(l.data)}</span>
     </div>`
-  ).join('') || '<div class="dbg-empty">还没有事件（先点「开始观察」）</div>';
+  ).join('') || thc('<div class="dbg-empty">还没有事件（先点「开始观察」）</div>');
   container.scrollTop = container.scrollHeight;
 }
 
@@ -371,7 +371,7 @@ function debugFilterLog() {
 function debugClearLog() {
   debugLog = [];
   const container = document.getElementById('debug-log-container');
-  if (container) container.innerHTML = '<div class="dbg-empty">日志已清空</div>';
+  if (container) container.innerHTML = thc('<div class="dbg-empty">日志已清空</div>');
 }
 
 /** 打开调试面板：插在该 Key 所在行**下方**（不需要明文 Key）。 */
@@ -390,14 +390,14 @@ async function openDebugPanel(key) {
 
   const permissions = Array.isArray(key.permissions) ? key.permissions : [];
   const permissionLabel = permissions.includes('*')
-    ? '全部接口权限'
-    : (permissions.join(', ') || '无接口权限');
+    ? t('全部接口权限')
+    : (permissions.join(', ') || t('无接口权限'));
   const masked = key.prefix ? key.prefix + '****' : '****';
 
   const debugRow = document.createElement('tr');
   debugRow.className = 'debug-row';
   debugRow.dataset.debugKey = id;
-  debugRow.innerHTML = `<td colspan="7">
+  debugRow.innerHTML = th`<td colspan="7">
     <div class="debug-panel" id="debug-panel">
       <div class="dbg-header">
         <div>
@@ -474,13 +474,13 @@ async function debugLoadTargets() {
     const catalog = targetCatalog(sessions, Array.isArray(grants) ? grants : []);
     select.innerHTML = targetOptionsHtml(catalog, {
       includeEmpty: true,
-      emptyLabel: '（可选）不校验 Target',
+      emptyLabel: t('（可选）不校验 Target'),
       selected: current,
     });
     if (!catalog.length) {
-      select.title = '当前没有活跃会话，也没有已授权的 Target';
+      select.title = t('当前没有活跃会话，也没有已授权的 Target');
     } else {
-      select.title = `可选 Target ${catalog.length} 个（活跃会话 + 已授权）`;
+      select.title = tf`可选 Target ${catalog.length} 个（活跃会话 + 已授权）`;
     }
   } catch (_) { /* Target 只是可选项 */ }
 }
@@ -493,7 +493,7 @@ async function debugSimulate(button) {
   const target = document.getElementById('debug-target-select')?.value || '';
   const resultEl = document.getElementById('debug-sim-result');
   if (!resultEl) return;
-  if (!beginAction('debug-simulate', button, '判定中...')) return;
+  if (!beginAction('debug-simulate', button, t('判定中...'))) return;
   try {
     const data = await api(`/api/v1/api-keys/${encodeURIComponent(activeDebugKeyId)}/debug`, {
       method: 'POST',
@@ -505,8 +505,8 @@ async function debugSimulate(button) {
       },
     });
     const verdict = data.allowed
-      ? `<span class="dbg-verdict ok">${icon('checkCircle', { size: 13 })} 会被放行</span>`
-      : `<span class="dbg-verdict bad">${icon('xCircle', { size: 13 })} 会被拒绝</span>`;
+      ? th`<span class="dbg-verdict ok">${icon('checkCircle', { size: 13 })} 会被放行</span>`
+      : th`<span class="dbg-verdict bad">${icon('xCircle', { size: 13 })} 会被拒绝</span>`;
     const rows = (data.checks || []).map(check => `
       <div class="dbg-check ${check.ok ? 'ok' : 'bad'}">
         <span class="dbg-check-icon">${icon(check.ok ? 'checkCircle' : 'xCircle', { size: 12 })}</span>
@@ -517,10 +517,10 @@ async function debugSimulate(button) {
       <div class="dbg-verdict-row">
         ${verdict}
         <code>${escapeHtml(method.toUpperCase())} ${escapeHtml(path)}</code>
-        ${data.required_permission ? `<span class="dbg-meta">需要权限 <code>${escapeHtml(data.required_permission)}</code></span>` : '<span class="dbg-meta">该路径不需要接口权限</span>'}
+        ${data.required_permission ? th`<span class="dbg-meta">需要权限 <code>${escapeHtml(data.required_permission)}</code></span>` : thc('<span class="dbg-meta">该路径不需要接口权限</span>')}
       </div>
       ${rows}`;
-    debugAddLog('system', `模拟 ${method.toUpperCase()} ${path}${target ? ' → ' + target : ''}：${data.allowed ? '放行' : '拒绝'}`);
+    debugAddLog('system', tf`模拟 ${method.toUpperCase()} ${path}${target ? ' → ' + target : ''}：${data.allowed ? t('放行') : t('拒绝')}`);
   } catch (error) {
     resultEl.innerHTML = `<div class="error-msg">${icon('xCircle', { size: 12 })} ${escapeHtml(error.message)}</div>`;
   } finally {
@@ -541,7 +541,7 @@ function debugConnect() {
   if (!statusEl || !connectBtn || !disconnectBtn) return;
 
   debugDisconnect();
-  statusEl.textContent = '● 连接中...';
+  statusEl.textContent = t('● 连接中...');
   statusEl.style.color = 'var(--accent)';
   connectBtn.disabled = true;
 
@@ -557,16 +557,16 @@ function debugConnect() {
       try {
         const msg = JSON.parse(e.data);
         if (msg.type === 'auth_ok') {
-          statusEl.textContent = msg.debug_as_key ? `● 观察中：${msg.debug_as_key.name || msg.debug_as_key.id}` : '● 已连接';
+          statusEl.textContent = msg.debug_as_key ? tf`● 观察中：${msg.debug_as_key.name || msg.debug_as_key.id}` : t('● 已连接');
           statusEl.style.color = 'var(--success)';
           disconnectBtn.disabled = false;
-          debugAddLog('system', '开始按该 Key 的授权接收事件');
+          debugAddLog('system', t('开始按该 Key 的授权接收事件'));
           return;
         }
         if (msg.type === 'auth_failed') {
-          statusEl.textContent = '● 观察失败';
+          statusEl.textContent = t('● 观察失败');
           statusEl.style.color = 'var(--danger)';
-          debugAddLog('error', '观察失败: ' + (msg.message || '未知原因'));
+          debugAddLog('error', t('观察失败: ') + (msg.message || t('未知原因')));
           debugDisconnect();
           return;
         }
@@ -576,27 +576,27 @@ function debugConnect() {
         }
         if (msg.type === 'event') debugAddLog(msg.event, msg.data);
       } catch (err) {
-        debugAddLog('error', '解析错误: ' + err.message);
+        debugAddLog('error', t('解析错误: ') + err.message);
       }
     };
     debugWs.onerror = () => {
-      statusEl.textContent = '● 连接错误';
+      statusEl.textContent = t('● 连接错误');
       statusEl.style.color = 'var(--danger)';
-      debugAddLog('error', 'WebSocket 连接错误');
+      debugAddLog('error', t('WebSocket 连接错误'));
       connectBtn.disabled = false;
     };
     debugWs.onclose = () => {
-      statusEl.textContent = '● 未开始';
+      statusEl.textContent = t('● 未开始');
       statusEl.style.color = 'var(--text-muted)';
       connectBtn.disabled = false;
       disconnectBtn.disabled = true;
       debugWs = null;
     };
   } catch (err) {
-    statusEl.textContent = '● 创建失败';
+    statusEl.textContent = t('● 创建失败');
     statusEl.style.color = 'var(--danger)';
     connectBtn.disabled = false;
-    debugAddLog('error', '创建 WebSocket 失败: ' + err.message);
+    debugAddLog('error', t('创建 WebSocket 失败: ') + err.message);
   }
 }
 

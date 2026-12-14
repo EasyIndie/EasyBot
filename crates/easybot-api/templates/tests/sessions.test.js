@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const utils = readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8');
 const icons = readFileSync(fileURLToPath(new URL('../js/01-icons.js', import.meta.url)), 'utf8');
@@ -35,6 +36,7 @@ const SESSIONS = [
 
 beforeAll(() => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only' });
+  dom.window.eval(i18nRuntime);
   dom.window.eval(utils);
   dom.window.eval(icons);
   dom.window.eval(ui);

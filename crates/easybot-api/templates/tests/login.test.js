@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const load = name => readFileSync(fileURLToPath(new URL(`../js/${name}`, import.meta.url)), 'utf8');
 
@@ -28,6 +29,7 @@ beforeAll(() => {
 
   window = dom.window;
   // 10-core.js 的 showLogin 依赖这些模块级函数
+  window.eval(i18nRuntime);
   window.eval('function disconnectWebSocket() {} function stopLogPolling() {}');
   window.eval(load('10-core.js'));
 });

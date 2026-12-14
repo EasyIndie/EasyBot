@@ -11,6 +11,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const JS_DIR = fileURLToPath(new URL('../js/', import.meta.url));
 const read = name => readFileSync(JS_DIR + name, 'utf8');
@@ -69,6 +70,8 @@ describe('复制：非安全上下文兼容', () => {
     let toast = null;
     w.showToast = (message, kind) => { toast = { message, kind }; };
 
+    w.eval(i18nRuntime);
+
     w.eval(read('00-utils.js'));
     w.eval(read('01-icons.js'));
     w.eval(core);
@@ -93,6 +96,7 @@ describe('复制：非安全上下文兼容', () => {
     const written = [];
     w.isSecureContext = true;
     w.navigator.clipboard = { writeText: async value => { written.push(value); } };
+    w.eval(i18nRuntime);
     w.eval(read('00-utils.js'));
     w.eval(read('01-icons.js'));
     w.eval(core);

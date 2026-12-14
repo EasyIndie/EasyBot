@@ -6,6 +6,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { i18nRuntime } from './helpers/i18n.js';
 
 const utils = readFileSync(fileURLToPath(new URL('../js/00-utils.js', import.meta.url)), 'utf8');
 const icons = readFileSync(fileURLToPath(new URL('../js/01-icons.js', import.meta.url)), 'utf8');
@@ -18,6 +19,7 @@ beforeAll(() => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     runScripts: 'outside-only',
   });
+  dom.window.eval(i18nRuntime);
   dom.window.eval(utils);
   dom.window.eval(icons);
   dom.window.eval(ui);
@@ -343,6 +345,7 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
       }
       throw new Error('unexpected path ' + path);
     };
+    w.eval(i18nRuntime);
     w.eval('var apiKey = "test-key";');
     // 最小 api() 桩：23-bots.js 依赖 10-core.js 的 api()
     w.eval('async function api(path, opts){ const r = await fetch(path, opts); const t = await r.text(); const d = t ? JSON.parse(t) : null; if (!r.ok) { const e = new Error((d && d.message) || r.statusText); e.status = r.status; throw e; } return d; }');
@@ -370,6 +373,7 @@ describe('ensureBotPlatformOptions（新建 bot 的平台下拉）', () => {
     );
     const w = dom.window;
     w.fetch = async () => ({ ok: false, status: 500, statusText: 'err', text: async () => '{"message":"boom"}' });
+    w.eval(i18nRuntime);
     w.eval('var apiKey = "test-key";');
     // 最小 api() 桩：23-bots.js 依赖 10-core.js 的 api()
     w.eval('async function api(path, opts){ const r = await fetch(path, opts); const t = await r.text(); const d = t ? JSON.parse(t) : null; if (!r.ok) { const e = new Error((d && d.message) || r.statusText); e.status = r.status; throw e; } return d; }');
@@ -402,6 +406,7 @@ describe('renderBotCredentialFields（按平台切换凭据字段）', () => {
       runScripts: 'outside-only',
     });
     const w = dom.window;
+    w.eval(i18nRuntime);
     w.eval(utils);
     w.eval(icons);
     w.eval(ui);

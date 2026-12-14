@@ -2,15 +2,19 @@
 // 由 build.rs 在 admin.js 之前内联到 gen/admin.html；function 声明会被提升，故 admin.js 可直接调用。
 
 // ─── 消息类型标签 ──────────────────────────────
-const MSG_TYPE_LABELS = {
-  Text: '文本', Image: '图片', Audio: '音频', Video: '视频', File: '文件',
-  Sticker: '贴纸', Animation: 'GIF', RichText: '富文本', Interactive: '卡片',
-  Share: '分享', Location: '位置', Contact: '名片', Link: '链接',
-  System: '系统', Unknown: '其他',
-};
+// 标签在**调用时**翻译（不能做成模块级 const：那会把首次渲染的语言固化下来，
+// 语言切换后新渲染的行仍是旧语言）
+function msgTypeLabels() {
+  return {
+    Text: t('文本'), Image: t('图片'), Audio: t('音频'), Video: t('视频'), File: t('文件'),
+    Sticker: t('贴纸'), Animation: 'GIF', RichText: t('富文本'), Interactive: t('卡片'),
+    Share: t('分享'), Location: t('位置'), Contact: t('名片'), Link: t('链接'),
+    System: t('系统'), Unknown: t('其他'),
+  };
+}
 function msgTypeLabel(raw_data) {
-  const t = raw_data?.msg_type;
-  return t ? (MSG_TYPE_LABELS[t] || t) : '文本';
+  const type = raw_data?.msg_type;
+  return type ? (msgTypeLabels()[type] || type) : t('文本');
 }
 
 // 消息类型 → badge CSS 类名映射
@@ -22,8 +26,8 @@ const MSG_TYPE_BADGE = {
   Link: 'badge-type-link', System: 'badge-type-system', Unknown: 'badge-type-unknown',
 };
 function msgTypeBadgeClass(raw_data) {
-  const t = raw_data?.msg_type;
-  return MSG_TYPE_BADGE[t] || 'badge-type-text';
+  const type = raw_data?.msg_type;
+  return MSG_TYPE_BADGE[type] || 'badge-type-text';
 }
 
 // ─── 状态 / 徽章 class 计算 ────────────────────
@@ -44,31 +48,31 @@ function msgTypeBadgeClass(raw_data) {
 function adapterStatusView(state, connected, health, permanentFailure, retryAttempt) {
   const st = String(state || '');
   const retry = Number(retryAttempt || 0);
-  const retryHint = retry > 0 ? `（已重试 ${retry} 次）` : '';
+  const retryHint = retry > 0 ? tf`（已重试 ${retry} 次）` : '';
 
   if (st === 'Stopped') {
-    return { text: '已停止', cls: 'badge-gray', title: '实例已停止，未连接到平台' };
+    return { text: t('已停止'), cls: 'badge-gray', title: t('实例已停止，未连接到平台') };
   }
   if (st === 'Failed') {
     if (permanentFailure) {
-      return { text: '失败', cls: 'badge-red', title: '凭据被拒绝等永久失败，需人工处理' };
+      return { text: t('失败'), cls: 'badge-red', title: t('凭据被拒绝等永久失败，需人工处理') };
     }
-    return { text: '重连中', cls: 'badge-yellow', title: '连接失败，正在自动重连' + retryHint };
+    return { text: t('重连中'), cls: 'badge-yellow', title: t('连接失败，正在自动重连') + retryHint };
   }
   if (st === 'Connected' && connected) {
     if (health === 'Down') {
-      return { text: '异常', cls: 'badge-red', title: '后台任务无心跳，健康监测将介入重连' };
+      return { text: t('异常'), cls: 'badge-red', title: t('后台任务无心跳，健康监测将介入重连') };
     }
     if (health === 'Degraded') {
-      return { text: '重试中', cls: 'badge-yellow', title: '连接仍在，但传输层近期有失败' + retryHint };
+      return { text: t('重试中'), cls: 'badge-yellow', title: t('连接仍在，但传输层近期有失败') + retryHint };
     }
     // Healthy 或未知（旧插件/未上报）都视为正常
-    return { text: '运行中', cls: 'badge-green', title: '已连接平台，工作正常（空闲属正常，不代表故障）' };
+    return { text: t('运行中'), cls: 'badge-green', title: t('已连接平台，工作正常（空闲属正常，不代表故障）') };
   }
   if (st === 'Connecting' || st === 'Starting' || st === 'Reconnecting') {
-    return { text: '连接中', cls: 'badge-blue', title: '正在建立连接' };
+    return { text: t('连接中'), cls: 'badge-blue', title: t('正在建立连接') };
   }
-  return { text: st || '未知', cls: 'badge-gray', title: '' };
+  return { text: st || t('未知'), cls: 'badge-gray', title: '' };
 }
 
 // 相对时间：「刚刚 / 3 分钟前 / 2 小时前 / 3 天前」；无效或空 → "-"
@@ -76,18 +80,18 @@ function adapterStatusView(state, connected, health, permanentFailure, retryAtte
 function formatRelativeTime(tsMs) {
   if (!tsMs || !Number.isFinite(Number(tsMs))) return '-';
   const diff = Date.now() - Number(tsMs);
-  if (diff < 0) return '刚刚';
+  if (diff < 0) return t('刚刚');
   const sec = Math.floor(diff / 1000);
-  if (sec < 60) return '刚刚';
+  if (sec < 60) return t('刚刚');
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min} 分钟前`;
+  if (min < 60) return tf`${min} 分钟前`;
   const hour = Math.floor(min / 60);
-  if (hour < 24) return `${hour} 小时前`;
+  if (hour < 24) return tf`${hour} 小时前`;
   const day = Math.floor(hour / 24);
-  if (day < 30) return `${day} 天前`;
+  if (day < 30) return tf`${day} 天前`;
   const month = Math.floor(day / 30);
-  if (month < 12) return `${month} 个月前`;
-  return `${Math.floor(month / 12)} 年前`;
+  if (month < 12) return tf`${month} 个月前`;
+  return tf`${Math.floor(month / 12)} 年前`;
 }
 
 function statusBadgeClass(status, connected, health, permanent) {

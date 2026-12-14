@@ -159,7 +159,7 @@ function targetCatalog(sessions, grants = []) {
  * @param {{includeEmpty?: boolean, emptyLabel?: string, selected?: string}} options
  */
 function targetOptionsHtml(catalog, options = {}) {
-  const { includeEmpty = false, emptyLabel = '（可选）不校验 Target', selected = '' } = options;
+  const { includeEmpty = false, emptyLabel = t('（可选）不校验 Target'), selected = '' } = options;
   const head = includeEmpty
     ? `<option value=""${selected ? '' : ' selected'}>${escapeHtml(emptyLabel)}</option>`
     : '';
