@@ -531,3 +531,49 @@ run --dir ~/.easybot
 - 高级参考（真实 HTTP + 鉴权 + 媒体/交互 + wiremock）：`plugins/example-slack-plugin/`
 - 内置适配器：`crates/easybot-adapter-{telegram,discord,feishu,qq,wechat}/` 是最好的一手参考
 - 进程外测试插件源码：`tests/plugins/ipc-mock-plugin/src/main.rs`
+
+---
+
+## 协议 v2：区间协商与能力协商（Epic #260 / E2）
+
+- `PROTOCOL_VERSION = 2`，宿主支持区间 `[PROTOCOL_MIN, PROTOCOL_MAX] = [1, 2]`；
+- 插件在 `handshake` 中返回 `protocol`（单值，v1 风格）或 `protocolMin`/`protocolMax`（区间）；
+  宿主取**共同最高版本**（无交集 → 拒绝加载）；
+- `capabilities`（字符串）→ `CapabilityName` 映射（支持 `message_edit` / `MessageEdit` /
+  `messages.send`→`Text` 等写法，未知名称告警忽略）；**必需能力**（宿主默认 `messages.send`，
+  或插件显式 `requiredCapabilities`）缺失 → 拒绝加载；`optionalCapabilities` 缺失 → 降级运行；
+- 协商结果写入插件目录 `.handshake.json`（`GET /api/v1/plugins` 的 `negotiation` 字段可查）；
+- `sdkVersion` 是 **SDK Compatibility Version**（安装期校验 + 定位），**不参与运行时协商**。
+
+## 能力证据：Declared / Conformance / Runtime 三轴（E1）
+
+| 轴 | 归属 | 位置 |
+|---|---|---|
+| Declared | 插件发布元数据 | `handshake.capabilities`（缓存 `.handshake.json`） |
+| Conformance Evidence | **独立产物** | 插件目录 `conformance.json`（`source: official \| author`） |
+| Runtime Verification | 宿主本地记录 | `{plugins_dir}/.evidence.json`（绑定插件版本+文件摘要、宿主版本兼容范围、OS/架构、权限、探测器版本） |
+
+`easybot plugin conformance <name> [--write]` 运行共享契约测试并写 `conformance.json`（默认 `author`）。
+
+## 离线 Bundle 与打包（E4）
+
+```bash
+# 打当前平台（可用 --artifact <triple>=<path> 追加其它平台）
+EASYBOT_BUNDLE_SIGNING_KEY=<base64私钥> easybot plugin pack <name> --out plugin.zip
+# 离线安装（只解当前平台产物；校验清单签名 + 发布者信任 + 产物 1:1 摘要/签名）
+easybot plugin install <name> --file plugin.zip
+```
+
+Bundle = store-only ZIP：`bundle.json`（版本化清单）+ `plugin.yaml` + `artifacts/<triple>/<entry>`
++ 可选 `conformance.json` / `docs/`。**离线安装不绕过发布者信任**；zip-slip 路径被拒绝。
+
+## 规则包（Rules，声明式 DSL）
+
+规则包目录：`{plugins_dir}/rules/<pack>/{plugin.yaml, rules/*.yaml}`（示例见仓库 `examples/rules/`）。
+六类场景：自动回复、敏感词拦截、关键词路由、群欢迎语、命令别名、消息过滤。
+
+- `mode`：`guard`（可 `block`，可声明 `failPolicy: closed`，需官方/受信发布者授权）/
+  `transform`（`rewrite` / `set_metadata` / `tag` / `reply`）/ `observe`（`log`，异步不影响主流程）；
+- 校验：`easybot-core` 的 `rules::validate`（未知字段拒绝 + 语义白名单 + 范围）；
+- 热加载：文件变更 2s 内自动重载；**坏配置保留上一成功版本**；
+- 管理 API：`GET /api/v1/rules`、`GET /api/v1/rules/hits`、`POST /api/v1/rules/reload`。
