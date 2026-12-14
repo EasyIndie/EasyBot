@@ -53,15 +53,12 @@ const MAX_EVENTS_PER_MINUTE: u32 = 6_000;
 
 /// 插件子进程默认内存上限（512 MB）。`0` 表示不限制。
 ///
-/// 仅在 Unix 生效（`RLIMIT_AS`）；Windows 需要 Job Object，尚未实现。
-///
-/// 可用 `EASYBOT_PLUGIN_MEMORY_LIMIT_MB` 覆盖（`0` = 关闭）。仅在 Unix 生效
-/// （`RLIMIT_AS`）；Windows 需要 Job Object，尚未实现。
-#[cfg(unix)]
+/// 跨平台：Unix 用 `RLIMIT_AS`（`pre_exec`），Windows 用 **Job Object**
+/// （`JOB_OBJECT_LIMIT_PROCESS_MEMORY`，E 独立 issue #274）。
+/// 可用 `EASYBOT_PLUGIN_MEMORY_LIMIT_MB` 覆盖（`0` = 关闭）。
 const DEFAULT_PLUGIN_MEMORY_LIMIT_MB: u64 = 512;
 
 /// 解析生效的插件内存上限（字节）；`0` 表示不限。
-#[cfg(unix)]
 fn plugin_memory_limit_bytes() -> u64 {
     let mb = std::env::var("EASYBOT_PLUGIN_MEMORY_LIMIT_MB")
         .ok()
@@ -200,6 +197,9 @@ pub struct IpcPluginAdapter {
     /// 宿主注入的实例身份（RFC-0002 多实例）：每个 bot 一个进程，
     /// 插件据此隔离自有持久化命名空间。
     instance: Option<AdapterInstance>,
+    /// Windows：子进程的 Job Object（内存上限）；进程回收时一起丢弃（#274）
+    #[cfg(windows)]
+    job_guard: tokio::sync::Mutex<Option<WindowsJobGuard>>,
 }
 
 impl IpcPluginAdapter {
@@ -238,6 +238,8 @@ impl IpcPluginAdapter {
             reported_health: Arc::new(AtomicU8::new(HEALTH_UNREPORTED)),
             extra_env: Vec::new(),
             instance: None,
+            #[cfg(windows)]
+            job_guard: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -340,6 +342,17 @@ impl IpcPluginAdapter {
                     self.plugin_path.display()
                 ))
             })?;
+
+        // Windows：Job Object 内存上限（与 Unix RLIMIT_AS 对齐，独立 issue #274）
+        #[cfg(windows)]
+        {
+            let mut slot = self.job_guard.lock().await;
+            *slot = None;
+            let limit = plugin_memory_limit_bytes();
+            if limit > 0 {
+                *slot = WindowsJobGuard::assign(&child, limit);
+            }
+        }
 
         let stdin = child
             .stdin
@@ -769,6 +782,10 @@ impl PlatformAdapter for IpcPluginAdapter {
             }
         }
         *self.stdin.lock().await = None;
+        #[cfg(windows)]
+        {
+            *self.job_guard.lock().await = None;
+        }
         *self.state.lock().unwrap() = AdapterState::Stopped;
         Ok(())
     }
@@ -1182,6 +1199,76 @@ fn apply_memory_limit(command: &mut Command) {
     }
 }
 
+/// Windows：用 Job Object 限制插件进程内存（与 Unix `RLIMIT_AS` 语义对齐，独立 issue #274）。
+///
+/// 内存超限 → 进程被终止 → 宿主判 Down → 既有重连逻辑。句柄存为 `usize`
+/// （`*mut c_void` 不是 `Send`，不能放进跨线程共享的 `IpcPluginAdapter`），
+/// `Drop` 时关闭（RAII）。
+#[cfg(windows)]
+#[allow(unsafe_code)] // SAFETY: 仅调用 Win32 Job Object API，句柄由 RAII 关闭
+struct WindowsJobGuard {
+    job: usize,
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+impl WindowsJobGuard {
+    /// 创建 Job Object、设内存上限并把子进程加入 Job（失败返回 None 并告警）
+    fn assign(child: &Child, limit_bytes: u64) -> Option<Self> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        // SAFETY: 空安全属性/名称 → 匿名 Job；结构体清零后按 Win32 布局赋值。
+        unsafe {
+            let job = CreateJobObjectW(core::ptr::null(), core::ptr::null());
+            if job.is_null() {
+                tracing::warn!("CreateJobObjectW failed; plugin memory limit not applied");
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            info.ProcessMemoryLimit = limit_bytes as usize;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                core::ptr::from_ref(&info).cast::<core::ffi::c_void>(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                tracing::warn!("SetInformationJobObject failed; plugin memory limit not applied");
+                CloseHandle(job);
+                return None;
+            }
+            let Some(raw) = child.raw_handle() else {
+                tracing::warn!("plugin child has no raw handle; Job Object not assigned");
+                CloseHandle(job);
+                return None;
+            };
+            if AssignProcessToJobObject(job, raw as _) == 0 {
+                tracing::warn!("AssignProcessToJobObject failed; plugin memory limit not applied");
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self { job: job as usize })
+        }
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+impl Drop for WindowsJobGuard {
+    fn drop(&mut self) {
+        // SAFETY: 句柄由 `assign` 创建，只在此处关闭一次
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(
+                self.job as windows_sys::Win32::Foundation::HANDLE,
+            );
+        }
+    }
+}
 #[cfg(not(unix))]
 fn apply_memory_limit(_command: &mut Command) {}
 
