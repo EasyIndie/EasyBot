@@ -32,10 +32,6 @@ on:
         description: 插件版本（如 1.2.3；留空则取 git tag 或 Cargo.toml [package].version）
         required: false
         default: ''
-      targets:
-        description: 只构建这些 target（逗号分隔 triple；留空 = targets.json 中的全部 6 个）
-        required: false
-        default: ''
 
 env:
   # ── 发布者配置（按需修改） ──
@@ -77,12 +73,12 @@ jobs:
             echo "is_plugin=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # ── 1. 交叉编译 6 target（静态矩阵；与 targets.json 对齐由主仓测试守，
-  #      作者可用 workflow_dispatch.inputs.targets 裁剪平台） ──
+  # ── 1. 交叉编译 6 target（静态矩阵；与 targets.json 对齐由主仓测试守。
+  #      作者想裁剪平台：删掉下方 matrix.include 中对应条目（市场只展示实际发布 target）） ──
   build:
     name: Build ${{ matrix.target }}
     needs: guard
-    if: needs.guard.outputs.is_plugin == 'true' && (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, matrix.target))
+    if: needs.guard.outputs.is_plugin == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
