@@ -911,6 +911,136 @@ async fn test_authenticated_requests_are_metered_by_key_id() {
 }
 
 #[tokio::test]
+async fn test_probe_exclusion_follows_configured_base_path() {
+    // `api.base_path` 可配置：探针名单必须跟着配置走，否则改过基础路径的
+    // 部署会重新被 healthcheck 污染（日志降噪一直有这个小漏洞）。
+    let (mut state, _key) = common::test_app_state().await;
+    let mut config = (*state.config).clone();
+    config.api.base_path = "/v1".to_string();
+    state.config = Arc::new(config);
+    state.metrics = Some(Arc::new(easybot_api::metrics::MetricsRegistry::new()));
+    let router = easybot_api::server::create_router(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let live = client().get(url(&addr, "/v1/live")).send().await.unwrap();
+    assert_eq!(live.status(), 200);
+
+    let rendered = state.metrics.as_ref().unwrap().render();
+    assert!(
+        rendered.contains("probe_requests_total{path=\"/v1/live\",status=\"200\"} 1"),
+        "自定义 base_path 下的探针应记到独立指标: {rendered}"
+    );
+    assert!(
+        !rendered.contains("http_requests_total{method=\"GET\",path=\"/v1/live\""),
+        "自定义 base_path 下的探针不得计入业务指标: {rendered}"
+    );
+}
+
+#[tokio::test]
+async fn test_admin_session_polls_are_not_billed_as_api_usage() {
+    // #247 同类问题：管理后台的页面轮询（日志页 1s / 指标页 10s）用的是登录后
+    // 签发的**临时管理会话**（ephemeral key，不在 Key 清单里）。它们既不该进
+    // `api_key_requests_total`（per-key 指标），也不该写 `api_usage_*` 用量账本——
+    // 否则 `GET /api/v1/usage` 对账会多出一批“不存在的 Key”，每天 86,400 行。
+    let (state, _admin_key, addr) = test_server_with_metrics().await;
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        + 60 * 60 * 1_000;
+    let (session_id, session_key) = state
+        .auth_manager
+        .create_ephemeral_key("admin-session", vec!["*".into()], expires_at)
+        .await
+        .unwrap();
+
+    for path in ["/api/v1/bots", "/api/v1/logs", "/api/v1/metrics"] {
+        let response = authed_client(&session_key)
+            .get(url(&addr, path))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{path} 应由临时会话访问成功");
+    }
+
+    let rendered = state.metrics.as_ref().unwrap().render();
+    assert!(
+        !rendered.contains(&format!("api_key_requests_total{{key_id=\"{session_id}\"")),
+        "临时管理会话不得计入 per-key 指标: {rendered}"
+    );
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let records = state
+        .auth_manager
+        .usage_records(0, now + 60_000, None, None, 100, 0)
+        .await
+        .unwrap();
+    assert!(
+        records.iter().all(|record| record.key_id != session_id),
+        "临时管理会话不得写入用量账本: {records:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_probe_requests_are_metered_separately() {
+    // #247：Docker healthcheck（30s）与后台轮询不得计入 `http_requests_total`，
+    // 否则真实请求量被压成零头，延迟直方图也被 ~0ms 探针样本稀释。
+    let (state, key, addr) = test_server_with_metrics().await;
+
+    let live = client()
+        .get(url(&addr, "/api/v1/live"))
+        .send()
+        .await
+        .expect("probe request failed");
+    assert_eq!(live.status(), 200);
+
+    // 后台日志页 1s 轮询（全库最频繁的一条）同样只能落在探针指标上。
+    let logs = authed_client(&key)
+        .get(url(&addr, "/api/v1/logs?since=0&limit=1"))
+        .send()
+        .await
+        .expect("logs polling request failed");
+    assert_eq!(logs.status(), 200);
+
+    let business = authed_client(&key)
+        .get(url(&addr, "/api/v1/bots"))
+        .send()
+        .await
+        .expect("business request failed");
+    assert_eq!(business.status(), 200);
+
+    let rendered = state.metrics.as_ref().unwrap().render();
+    assert!(
+        rendered.contains("probe_requests_total{path=\"/api/v1/live\",status=\"200\"} 1"),
+        "probe 请求应记到独立计数器: {rendered}"
+    );
+    assert!(
+        rendered.contains("probe_requests_total{path=\"/api/v1/logs\",status=\"200\"} 1"),
+        "日志页轮询应记到独立计数器: {rendered}"
+    );
+    assert!(
+        !rendered.contains("http_requests_total{method=\"GET\",path=\"/api/v1/live\""),
+        "探针路径不得计入 http_requests_total: {rendered}"
+    );
+    assert!(
+        !rendered
+            .contains("http_request_duration_seconds_count{method=\"GET\",path=\"/api/v1/live\"}"),
+        "探针路径不得计入延迟直方图: {rendered}"
+    );
+    assert!(
+        rendered
+            .contains("http_requests_total{method=\"GET\",path=\"/api/v1/bots\",status=\"200\"} 1"),
+        "业务请求必须照旧记账: {rendered}"
+    );
+}
+
+#[tokio::test]
 async fn test_durable_usage_export_is_reconciled_and_permission_scoped() {
     let (state, admin_key, addr) = test_server().await;
     let (customer_id, customer_key) = state

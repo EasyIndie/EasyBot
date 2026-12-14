@@ -688,9 +688,15 @@ logging:
 #### 降噪
 
 管理后台日志页（1s）、概览页（5s/10s）与容器 healthcheck（30s）轮询的端点
-（`/api/v1/live`、`/api/v1/health`、`/api/v1/system`、`/api/v1/metrics`、`/api/v1/logs`）
+（`/api/v1/live`、`/api/v1/ready`、`/api/v1/health`、`/api/v1/system`、`/api/v1/metrics`、`/api/v1/logs`）
 的 `request completed` 只在 **debug** 级别输出；业务请求仍是 info。需要排障时用
 `easybot --debug` 或 `RUST_LOG=easybot_api=debug` 打开。
+
+同一份名单也决定 **Prometheus 记账**：这些路径只记入 `probe_requests_total` /
+`probe_request_duration_seconds`，不进 `http_requests_total`（否则容器空转时
+95% 的“HTTP 请求”其实是自己的 healthcheck，#247）。名单单一真值：
+`crates/easybot-api/src/server.rs` 的 `is_polling_path()`，按 `api.base_path`
+与 `api.metrics.path` 归一化比较 —— 改过基础路径或指标路径的部署同样安静。
 
 ### 4.9 媒体 URL 与出站访问
 
@@ -927,13 +933,16 @@ curl http://localhost:8080/api/v1/health
 INFO easybot: Prometheus metrics enabled at /api/v1/metrics (requires Bearer api-key; ...)
 ```
 
+> 抓取请求与 healthcheck、后台页面轮询一样记入 `probe_requests_total`，
+> 不计入业务指标 `http_requests_total`（详见 §10.4）。
+
 Prometheus 侧用 `authorization.credentials` 带 key：
 
 ```yaml
 # prometheus.yml
 scrape_configs:
   - job_name: easybot
-    metrics_path: /api/v1/metrics        # 注意：不是 /metrics
+    metrics_path: /api/v1/metrics        # 注意：不是 /metrics；改过 base_path/metrics.path 时用实际值
     scheme: http
     authorization:
       type: Bearer
@@ -946,7 +955,7 @@ scrape_configs:
 
 ```bash
 curl -sS -H "Authorization: Bearer $API_KEY" http://localhost:8080/api/v1/metrics | head -5
-# → # HELP easybot_adapters_connected ...
+# → # HELP adapter_status ...
 ```
 
 如果想彻底避免在 Prometheus 侧存 key，可以：把 scrape 指向同机回环 + 用反代加白名单，
@@ -1503,12 +1512,24 @@ server {
 
 | 指标 | 类型 | 说明 |
 |------|------|------|
-| `easybot_messages_sent_total` | Counter | 消息发送总数（标签: platform） |
-| `easybot_messages_received_total` | Counter | 消息接收总数 |
-| `easybot_adapters_connected` | Gauge | 已连接的 bot 实例数（指标名沿用历史命名） |
-| `easybot_sessions_active` | Gauge | 活跃会话数 |
-| `easybot_http_requests_total` | Counter | HTTP 请求总数 |
-| `easybot_http_request_duration_seconds` | Histogram | 请求耗时分布 |
+| `messages_inbound_total` | Counter | 入站消息总数（标签: `platform`、`bot`） |
+| `messages_outbound_total` | Counter | 出站消息总数（标签: `platform`、`bot`） |
+| `adapter_status` | Gauge | bot 实例状态（1=在线 / 0=离线；标签: `platform`、`bot`） |
+| `active_websocket_connections` | Gauge | 活跃 WebSocket 连接数 |
+| `http_requests_total` | Counter | **业务** HTTP 请求总数（标签: `method`、`path`、`status`） |
+| `http_request_duration_seconds` | Histogram | **业务** 请求耗时分布（标签: `method`、`path`） |
+| `probe_requests_total` | Counter | 探针 / 后台轮询请求总数（标签: `path`、`status`） |
+| `probe_request_duration_seconds` | Histogram | 探针 / 后台轮询请求耗时（标签: `path`） |
+
+**探针与业务指标是分开的**（#247）：镜像 HEALTHCHECK（30s）、负载均衡探针以及
+管理后台的页面轮询（日志页 1s、概览页 5s/10s、指标页 10s）打的是
+`/api/v1/live`、`/api/v1/ready`、`/api/v1/health`、`/api/v1/system`、
+`/api/v1/metrics`、`/api/v1/logs`。这些请求只记入 `probe_*`，**不再计入**
+`http_requests_total` / `http_request_duration_seconds` —— 否则容器空转时
+真实请求量被压成零头，延迟直方图的 p50/p95/p99 还会被 ~0ms 样本系统性拉低。
+升级后若告警/看板此前混算探针：5xx 比例与 QPS 改用业务指标（数字会变小、更准确），
+探针存活与 5xx 改用 `probe_requests_total`（`easybot-alerts.yml` 已内置
+`EasyBotProbeFailing`，因为探针不再触发 `EasyBotHighServerErrorRate`）。
 
 ### 10.5 Docker 资源限制
 

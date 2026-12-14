@@ -509,6 +509,7 @@ impl ApiKeyManager {
             name: current.info.name.clone(),
             permissions: current.info.permissions.clone(),
             requests_per_minute: current.info.requests_per_minute,
+            durable: current.manageable,
         };
         self.keys.write().await.insert(index_hash, current);
         Ok(auth_info)
@@ -625,10 +626,14 @@ impl ApiKeyManager {
         {
             let mut keys = self.keys.write().await;
             for stored in keys.values_mut().filter(|stored| stored.info.id == key_id) {
-                should_persist |= stored
-                    .info
-                    .last_used_at
-                    .is_none_or(|last| now - last >= PERSIST_INTERVAL_MS);
+                // 临时管理会话（`manageable == false`）在 `api_keys` 里没有行：
+                // 不参与写回，省掉每分钟一次的空 UPDATE（#247 同类）。
+                if stored.manageable {
+                    should_persist |= stored
+                        .info
+                        .last_used_at
+                        .is_none_or(|last| now - last >= PERSIST_INTERVAL_MS);
+                }
                 stored.info.last_used_at = Some(now);
             }
         }
@@ -675,6 +680,7 @@ impl ApiKeyManager {
             name: stored.info.name.clone(),
             permissions: stored.info.permissions.clone(),
             requests_per_minute: stored.info.requests_per_minute,
+            durable: stored.manageable,
         })
     }
 
@@ -726,6 +732,7 @@ impl ApiKeyManager {
             name: stored.info.name.clone(),
             permissions: stored.info.permissions.clone(),
             requests_per_minute: stored.info.requests_per_minute,
+            durable: stored.manageable,
         };
         let phc_hash = stored.hash.clone();
         let key_owned = key.to_string();

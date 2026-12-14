@@ -1,5 +1,36 @@
 ## [Unreleased]
 
+### Fixed
+
+- **Docker healthcheck 不再污染 Prometheus 指标（#247）**：镜像自带的 HEALTHCHECK
+  每 30s 打 `/api/v1/live`，此前全部计入 `http_requests_total` /
+  `http_request_duration_seconds` —— 容器空转 4 天的实测里，"HTTP 请求总量" 95.1%
+  是这个探针（11,786 / 12,390，与 354,240s ÷ 30s 对得上），且每 30s 注入一个
+  ~0ms 样本把延迟直方图的 p50/p95/p99 **系统性拉低**。后台页面轮询
+  （日志页 1s = 86,400 次/天）同理，比 healthcheck 还大 30 倍。
+  - 探针 / 轮询路径改用**独立指标**：`probe_requests_total{path,status}` 与
+    `probe_request_duration_seconds{path}`，仍可监控探针存活，但不再计入业务
+    请求量与延迟分布（容器空转 1 小时的 `http_requests_total` 增量 = 0）。
+  - 名单**单一真值**：`server.rs::is_polling_path()` 同时决定日志降噪与指标记账
+    （此前它只用于日志），并补上 `/api/v1/ready` 与开发期页面自动刷新的
+    `/admin/_dev/revision`（1s）；同时按 `api.base_path` / `api.metrics.path`
+    归一化比较，改过基础路径或指标路径的部署也安静。
+  - `easybot-alerts.yml` 新增 `EasyBotProbeFailing`：探针不再计入
+    `http_requests_total`，否则 `EasyBotHighServerErrorRate` 会漏掉探针 5xx。
+  - 管理后台 Metrics 页新增「探针 / 轮询请求」卡片（带非 2xx 计数），避免
+    `/api/v1/live` 从明细里消失后被误读成"指标丢了"。
+  - **同类问题一并修掉：页面轮询不再写成客户用量。** 管理后台用的是登录后
+    签发的临时管理会话（`AuthInfo.durable = false`），此前每个轮询都计入
+    `api_key_requests_total` 并写一份 `api_usage_hourly` / `api_usage_integrity`
+    账本事务 —— 日志页开一天就是 86,400 行，且 key_id 在 Key 清单里根本不存在，
+    污染 `GET /api/v1/usage` 对账。现在非持久凭据不参与计量（HTTP 与 WS 同口径），
+    也不再被「计量库不可用」门禁拦（计量库出故障时更需要能打开后台排查）；
+    顺带省掉临时会话每分钟一次的 `UPDATE api_keys` 空写。
+    `AuthInfo` 新增 `durable` 字段（插件/外部代码若**手工构造**该结构体需补字段，
+    只读取的不受影响）。
+  - 文档：`docs/01` §4.8 与 §10.4 同步（并修正指标表中过时的 `easybot_` 前缀，
+    实际导出名无前缀）；`docs/05` 明确用量账本只统计持久客户 Key。
+
 ### Added
 
 - **测试环境凭据包：换机器/新设备一条命令重建整套测试环境**

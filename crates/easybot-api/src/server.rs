@@ -64,8 +64,14 @@ impl Server {
         match auth_header {
             Some(key) => match state.auth_manager.authenticate(key).await {
                 Ok(auth_info) => {
-                    if !state.auth_manager.metering_ready() {
-                        tracing::error!(key_id = %auth_info.id, "rejecting authenticated request because durable metering is unavailable");
+                    // 只有**持久（客户）凭据**参与计费：临时管理会话（管理后台登录后
+                    // 签发的 ephemeral key）不写用量账本、不计 per-key 指标。
+                    // 否则日志页 1s / 指标页 10s / 概览页 5s 的页面轮询会以
+                    // “Key 清单里不存在的 key_id”身份每天写 86,400 行账本，
+                    // 既污染 `GET /api/v1/usage` 对账，也制造无谓写事务（#247 同类）。
+                    let durable = auth_info.durable;
+                    if durable && !state.auth_manager.metering_ready() {
+                        tracing::error!(key_id = %auth_info.id, "rejecting authenticated request because durable usage metering is unavailable");
                         return ApiError(GatewayError::StorageError(
                             "durable usage metering is unavailable".into(),
                         ))
@@ -76,15 +82,17 @@ impl Server {
                     let subject_id = auth_info.subject_id.clone();
                     req.extensions_mut().insert(auth_info);
                     let response = next.run(req).await;
-                    if let Some(ref metrics) = state.metrics {
-                        metrics.record_api_key_request(&key_id, response.status().as_u16());
-                    }
-                    if let Err(error) = state
-                        .auth_manager
-                        .record_usage(&key_id, &subject_id, response.status().as_u16())
-                        .await
-                    {
-                        tracing::error!(key_id, %error, "failed to persist authenticated API usage");
+                    if durable {
+                        if let Some(ref metrics) = state.metrics {
+                            metrics.record_api_key_request(&key_id, response.status().as_u16());
+                        }
+                        if let Err(error) = state
+                            .auth_manager
+                            .record_usage(&key_id, &subject_id, response.status().as_u16())
+                            .await
+                        {
+                            tracing::error!(key_id, %error, "failed to persist authenticated API usage");
+                        }
                     }
                     response
                 }
@@ -218,19 +226,40 @@ impl Server {
 
 /// 管理后台 / 探针的高频轮询路径：这些请求不携带业务语义，`info` 级别下纯属噪音。
 ///
-/// 覆盖 `/api/v1/logs`（日志页 1s 轮询）、`/api/v1/system`（概览页 5s）、
-/// `/api/v1/metrics`（指标页 10s）、`/api/v1/health` 与 `/api/v1/live`
-/// （Docker healthcheck 30s、负载均衡探针）。
-fn is_polling_path(path: &str) -> bool {
-    const EXACT: [&str; 6] = [
-        "/api/v1/live",
-        "/api/v1/health",
-        "/api/v1/system",
-        "/api/v1/metrics",
-        "/metrics",
-        "/health",
-    ];
-    EXACT.contains(&path) || path.starts_with("/api/v1/logs")
+/// 覆盖 `/logs`（日志页 1s 轮询）、`/system`（概览页 5s）、`/metrics`（指标页 10s，
+/// 也就是 Prometheus 抓取端点）、`/health` 与 `/live`（Docker healthcheck 30s、
+/// 负载均衡探针）、`/ready`（编排系统 readiness 探针），以及开发期页面自动刷新
+/// 的 `/admin/_dev/revision`（1s，仅 `EASYBOT_DEV_ASSETS=1`）。
+///
+/// **按配置归一化**：`api.base_path`（默认 `/api/v1`）与 `api.metrics.path`
+/// （默认 `/metrics`）都是可改的，写死绝对路径会让改过配置的部署重新被探针
+/// 污染（日志降噪一直有这个小漏洞）。传入相对端点后，两者都跟着配置走。
+///
+/// **单一真值**：日志降噪（`security_headers_middleware`）与 Prometheus 指标
+/// （`metrics::http_metrics_middleware`）必须共用这份名单。早先只有日志用它，
+/// 指标照旧记账，于是容器空转时 `http_requests_total` 的 95% 是自己的
+/// healthcheck，延迟直方图还被 ~0ms 的样本系统性拉低（#247）。
+pub(crate) fn is_polling_path(path: &str, base_path: &str, metrics_path: &str) -> bool {
+    // 去掉 API 基路径后比较相对端点：`/api/v1/live` → `/live`；
+    // 不在基路径下的（`/health`、`/admin/_dev/...`）原样比较。
+    // 基路径的尾斜杠先剔除（`api.base_path: "/"` 这类配置也让相对路径正确）。
+    let base_path = base_path.trim_end_matches('/');
+    let relative = path.strip_prefix(base_path).unwrap_or(path);
+
+    // `api.metrics.path` 归一化为前导斜杠、无尾斜杠的形式。
+    let configured_metrics = metrics_path.trim().trim_end_matches('/');
+    let configured_metrics = if configured_metrics.starts_with('/') {
+        configured_metrics.to_string()
+    } else {
+        format!("/{configured_metrics}")
+    };
+
+    const RELATIVE_EXACT: [&str; 3] = ["/live", "/ready", "/health"];
+    RELATIVE_EXACT.contains(&relative)
+        || relative == "/system"
+        || relative == configured_metrics
+        || relative == "/logs"
+        || relative.starts_with("/admin/_dev/")
 }
 
 /// Helper: match adapter start/stop actions on dynamic platform segments.
@@ -357,7 +386,11 @@ async fn openapi_authenticated(State(state): State<AppState>, headers: HeaderMap
 }
 
 /// CSP, anti-caching and correlation headers.
-async fn security_headers_middleware(mut req: Request<axum::body::Body>, next: Next) -> Response {
+async fn security_headers_middleware(
+    State(state): State<AppState>,
+    mut req: Request<axum::body::Body>,
+    next: Next,
+) -> Response {
     // 页面脚本由 build.rs 内联进单个 HTML，不能靠 `script-src 'self'` 放行；
     // 也不能留 `'unsafe-inline'`（XSS 可以直接执行注入脚本）。方案：每次响应
     // 生成一个 nonce（#242），页面 handler 用 `CspNonce::stamp` 打到 `<script>` 上。
@@ -378,7 +411,12 @@ async fn security_headers_middleware(mut req: Request<axum::body::Body>, next: N
     // 高频轮询端点（管理后台日志页 1s、概览页 5s/10s、容器 healthcheck 30s）
     // 在 info 级别下能轻松刷出每天数 MB 的日志（见 #204），降到 debug：
     // `--debug` 或 `RUST_LOG=easybot_api=debug` 时仍可看到。
-    let quiet = is_polling_path(&path);
+    // 名单同时决定 Prometheus 记账（探针流量不进 `http_requests_total`）。
+    let quiet = is_polling_path(
+        &path,
+        &state.config.api.base_path,
+        &state.config.api.metrics.path,
+    );
     if quiet {
         tracing::debug!(
             "request completed request_id={} method={} path={} status={} elapsed_ms={}",
@@ -862,7 +900,10 @@ pub fn create_router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(10 * 1024 * 1024)) // 10MB
         .layer(cors)
         .route_layer(metrics_middleware)
-        .layer(middleware::from_fn(security_headers_middleware))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_headers_middleware,
+        ))
         .with_state(state.clone())
 }
 
@@ -870,19 +911,27 @@ pub fn create_router(state: AppState) -> Router {
 mod polling_path_tests {
     use super::is_polling_path;
 
+    const BASE: &str = "/api/v1";
+    const METRICS: &str = "/metrics";
+
+    fn quiet(path: &str) -> bool {
+        is_polling_path(path, BASE, METRICS)
+    }
+
     #[test]
     fn polling_endpoints_are_quiet() {
         for path in [
             "/api/v1/live",
+            "/api/v1/ready",
             "/api/v1/health",
             "/api/v1/system",
             "/api/v1/metrics",
             "/api/v1/logs",
-            "/api/v1/logs?tail=50",
+            "/admin/_dev/revision",
             "/metrics",
             "/health",
         ] {
-            assert!(is_polling_path(path), "{path} should be quiet");
+            assert!(quiet(path), "{path} should be quiet");
         }
     }
 
@@ -893,10 +942,30 @@ mod polling_path_tests {
             "/api/v1/sessions",
             "/api/v1/adapters/qq/start",
             "/api/v1/system/update-check",
+            "/api/v1/logs/archive",
+            "/api/v1/bots/live",
+            "/api/v1/bots/bot-1/metrics",
             "/admin",
             "/ws",
         ] {
-            assert!(!is_polling_path(path), "{path} must stay at info");
+            assert!(!quiet(path), "{path} must stay at info");
         }
+    }
+
+    #[test]
+    fn custom_base_path_and_metrics_path_are_still_quiet() {
+        // `api.base_path` / `api.metrics.path` 都可配置：写死 `/api/v1` 会让
+        // 改过配置的部署重新被探针污染（指标 + 日志）。
+        assert!(is_polling_path("/v1/live", "/v1", "/prom"));
+        assert!(is_polling_path("/v1/logs", "/v1", "/prom"));
+        assert!(is_polling_path("/v1/system", "/v1", "/prom"));
+        assert!(is_polling_path("/v1/prom", "/v1", "/prom"));
+        assert!(is_polling_path("/v1/prom", "/v1", "prom"));
+        assert!(!is_polling_path("/v1/bots", "/v1", "/prom"));
+        // 基路径带尾斜杠 / 根路径时不能把相对端点弄丢
+        assert!(is_polling_path("/v1/live", "/v1/", "/prom"));
+        assert!(is_polling_path("/live", "/", "/metrics"));
+        // 默认配置下旧写法（顶层 /metrics）仍然安静
+        assert!(quiet("/metrics"));
     }
 }

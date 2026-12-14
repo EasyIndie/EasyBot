@@ -44,6 +44,14 @@ pub struct AuthInfo {
     pub name: String,
     pub permissions: Vec<String>,
     pub requests_per_minute: Option<u32>,
+    /// 是否为**持久**（可管理）的客户凭据。
+    ///
+    /// `false` = 服务端签发的临时管理会话（`create_ephemeral_key`：随机 256bit、
+    /// 仅内存、短 TTL，不在 Key 清单里）。这类凭据**不写用量账本、不计 per-key
+    /// 请求指标**：管理后台的日志页 1s / 指标页 10s / 概览页 5s 轮询会被当成
+    /// 客户用量写进 `api_usage_hourly`（一天 86,400 行，且 key_id 在 Key 清单里
+    /// 根本不存在），既污染账单又无谓写库（#247 同类问题）。
+    pub durable: bool,
 }
 
 /// A server-owned authorization grant for one stable caller subject.

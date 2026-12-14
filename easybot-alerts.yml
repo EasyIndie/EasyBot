@@ -23,6 +23,17 @@ groups:
           summary: "EasyBot server error rate exceeds 5%"
           description: "The 5xx response ratio has exceeded 5% for 10 minutes."
 
+      - alert: EasyBotProbeFailing
+        # 探针 / 后台轮询路径不计入 http_requests_total（#247），因此 5xx 比例告警
+        # 看不到它们；这条规则是探针/轮询失败（/live、/ready、后台页面轮询）的专属信号。
+        expr: increase(probe_requests_total{job="easybot",status=~"5.."}[10m]) > 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "EasyBot liveness/probe requests are failing"
+          description: "A probe or management-console poll returned 5xx within the last 10 minutes (path {{ $labels.path }}). Probes are excluded from http_requests_total, so this rule is their dedicated signal."
+
       - alert: EasyBotAuthenticationFailureSpike
         expr: sum(rate(api_auth_failures_total{job="easybot"}[5m])) > 0.2
         for: 5m
