@@ -78,6 +78,17 @@ pub enum PluginCmd {
     },
     /// 检查插件（清单/签名状态/加载错误）
     Inspect { name: String },
+    /// 运行 Conformance 契约测试并生成 evidence（E7）
+    Conformance {
+        /// 已安装插件名
+        name: String,
+        /// 写出 conformance.json 证据到插件目录
+        #[arg(long)]
+        write: bool,
+        /// 证据来源（author = 作者自测；默认 author；official 仅官方 CI 用）
+        #[arg(long, default_value = "author")]
+        source: String,
+    },
     /// 打包离线 Bundle（.zip，含清单签名与逐平台产物；E4）
     Pack {
         /// 已安装插件名
@@ -154,6 +165,11 @@ pub async fn run(cmd: &PluginCmd, dir: Option<String>) -> anyhow::Result<()> {
             public_key,
         } => trust(&manager, publisher, public_key).await,
         PluginCmd::Inspect { name } => inspect(&manager, name).await,
+        PluginCmd::Conformance {
+            name,
+            write,
+            source,
+        } => conformance(&manager, name, *write, source).await,
         PluginCmd::Pack {
             name,
             out,
@@ -506,6 +522,107 @@ async fn pack(
     println!(
         "  离线安装: easybot plugin install {name} --file {}",
         out_path.display()
+    );
+    Ok(())
+}
+
+/// 运行 Conformance 契约测试并（可选）写出 evidence（E7）
+async fn conformance(
+    manager: &PluginManager,
+    name: &str,
+    write: bool,
+    source: &str,
+) -> anyhow::Result<()> {
+    use easybot_adapter_kit::conformance::{run_all, sample_config};
+    use easybot_core::plugin::IpcPluginAdapter;
+    use easybot_core::plugin::capability::{
+        CAPABILITY_MODEL_VERSION, ConformanceEvidenceDoc, ConformanceResult, ConformanceSource,
+        ConformanceStatus, HandshakeCache, capability_key, parse_capabilities,
+    };
+    use easybot_core::plugin::manifest::PluginManifest;
+
+    let dir = manager.plugins_dir().join(name);
+    if !dir.is_dir() {
+        anyhow::bail!("插件未安装：{name}（{} 不存在）", dir.display());
+    }
+    let manifest: PluginManifest =
+        serde_yaml::from_str(&std::fs::read_to_string(dir.join("plugin.yaml"))?)?;
+    let entry = manifest
+        .command_path(&dir)
+        .or_else(|_| manifest.library_path(&dir))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if !entry.exists() {
+        anyhow::bail!("入口不存在：{}", entry.display());
+    }
+
+    let platform = manifest.name.clone();
+    let display = manifest
+        .display_name
+        .clone()
+        .unwrap_or_else(|| manifest.name.clone());
+    let entry_for_factory = entry.clone();
+    let platform_for_factory = platform.clone();
+    let display_for_factory = display.clone();
+    let handle = tokio::spawn(async move {
+        run_all(
+            move || {
+                Box::new(IpcPluginAdapter::new(
+                    entry_for_factory.clone(),
+                    platform_for_factory.clone(),
+                    display_for_factory.clone(),
+                    None,
+                ))
+            },
+            sample_config(),
+        )
+        .await;
+    });
+    let passed = handle.await.is_ok();
+
+    let declared = HandshakeCache::load(&dir)
+        .map(|h| h.capabilities)
+        .unwrap_or_default();
+    let (known, _) = parse_capabilities(&declared);
+    let status = if passed {
+        ConformanceStatus::Passed
+    } else {
+        ConformanceStatus::Failed
+    };
+    let doc = ConformanceEvidenceDoc {
+        schema_version: 1,
+        plugin: manifest.name.clone(),
+        version: manifest.version.clone(),
+        conformance_version: CAPABILITY_MODEL_VERSION.to_string(),
+        source: match source {
+            "official" => ConformanceSource::Official,
+            _ => ConformanceSource::Author,
+        },
+        results: known
+            .iter()
+            .map(|c| ConformanceResult {
+                capability: capability_key(c).to_string(),
+                status,
+            })
+            .collect(),
+    };
+    if write {
+        std::fs::write(
+            dir.join("conformance.json"),
+            serde_json::to_string_pretty(&doc)?,
+        )?;
+    }
+    if !passed {
+        anyhow::bail!("conformance 未通过：{name}（见上方断言信息）");
+    }
+    println!(
+        "conformance 通过：{name}（{} 项能力，来源 {}）{}",
+        doc.results.len(),
+        source,
+        if write {
+            "；已写 conformance.json"
+        } else {
+            ""
+        }
     );
     Ok(())
 }

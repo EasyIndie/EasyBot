@@ -209,32 +209,40 @@ jobs:
         run: bash scripts/test-backup.sh
 
   # ── Cross-compile release binaries ─────────────────
+  targets-matrix:
+    # E5 单一真值：6 个 target 从仓库根 `targets.json` 生成 CI matrix（不再在 workflow 里硬编码）
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+      native: ${{ steps.gen.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || inputs.tag }}
+      - id: gen
+        name: Generate matrix from targets.json
+        run: |
+          set -euo pipefail
+          matrix=$(jq -c '[.targets[] | {os, target: .triple, suffix, "macos-deployment-target": (.macosDeploymentTarget // "")}]' targets.json)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          native=$(jq -c '[.targets[] | select(.nativeRunner != null) | {os: .nativeRunner, target: .triple, suffix}]' targets.json)
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+          missing=$(jq -r '.targets[] | select(.nativeRunner == null) | .triple' targets.json)
+          {
+            echo "### Native smoke 状态"
+            if [ -n "$missing" ]; then
+              echo "以下目标本次仅有 Cross Build，**原生运行验证未完成**："
+              printf '%s\n' "$missing" | sed 's/^/- /'
+            else
+              echo "所有目标均有原生 runner。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build-binaries:
-    needs: [prepare-release, verify]
+    needs: [prepare-release, verify, targets-matrix]
     runs-on: ${{ matrix.os }}
     strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            suffix: ""
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-musl
-            suffix: ""
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            suffix: ""
-            macos-deployment-target: "10.15"
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            suffix: ""
-            macos-deployment-target: "11.0"
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            suffix: ".exe"
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            suffix: ".exe"
+      matrix: ${{ fromJSON(needs.targets-matrix.outputs.matrix) }}
       fail-fast: false
     permissions:
       contents: read
@@ -335,6 +343,28 @@ jobs:
         run: echo "Commercial release approved for v${{ needs.prepare-release.outputs.version }}"
 
   # ── Create GitHub Release ─────────────────────────
+  native-smoke:
+    # E5：Cross Build 成功 ≠ 原生运行成功；仅对有原生 runner 的目标跑真实启动
+    # （无 nativeRunner 的目标在 targets-matrix 的 Job Summary 里标“未完成原生验证”）
+    needs: [targets-matrix, build-binaries]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets-matrix.outputs.native) }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: easybot-${{ matrix.target }}
+          path: smoke
+      - name: Native smoke (easybot --version)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd smoke
+          chmod +x "easybot-${{ matrix.target }}${{ matrix.suffix }}" 2>/dev/null || true
+          ls -la
+          ./easybot-${{ matrix.target }}${{ matrix.suffix }} --version
+
   create-release:
     # Depends on `docker` so the GitHub Release is published only after the
     # container image is built, pushed and its Trivy gate passed — a broken

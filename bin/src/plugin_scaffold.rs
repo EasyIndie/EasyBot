@@ -79,6 +79,10 @@ pub fn scaffold(opts: &ScaffoldOptions) -> anyhow::Result<PathBuf> {
         ("plugin.yaml", tpl::render(tpl::PLUGIN_YAML, &vars)),
         ("tests/unit.rs", tpl::render(tpl::TESTS_UNIT, &vars)),
         ("tests/host_test.rs", tpl::render(tpl::TESTS_HOST, &vars)),
+        (
+            "tests/conformance.rs",
+            tpl::render(tpl::TESTS_CONFORMANCE, &vars),
+        ),
         ("README.md", tpl::render(tpl::README, &vars)),
         (".gitignore", tpl::render(tpl::GITIGNORE, &vars)),
         ("LICENSE", tpl::render(tpl::LICENSE, &vars)),

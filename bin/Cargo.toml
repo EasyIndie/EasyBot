@@ -11,6 +11,8 @@ easybot-api = { path = "../crates/easybot-api" }
 # 供 plugin 子命令（scaffold/inspect）读取 SDK 常量（EASYBOT_PLUGIN_ABI_VERSION）；
 # 仅 plugin-system 特性需要，否则裸构建会告警 unused dependency
 easybot-plugin-sdk = { path = "../crates/easybot-plugin-sdk", optional = true }
+# 插件 conformance 门禁（E7）需要 adapter-kit 的契约测试
+easybot-adapter-kit = { path = "../crates/easybot-adapter-kit", optional = true }
 easybot-adapter-telegram = { path = "../crates/easybot-adapter-telegram", optional = true }
 easybot-adapter-discord = { path = "../crates/easybot-adapter-discord", optional = true }
 easybot-adapter-feishu = { path = "../crates/easybot-adapter-feishu", optional = true }
@@ -47,6 +49,7 @@ plugin-system = [
     "easybot-api/plugin-system",
     # DX 测试宿主随 plugin-system 一并纳入 CI（否则 workspace 门禁不编译 SDK testing）
     "easybot-plugin-sdk/testing",
+    "dep:easybot-adapter-kit",
 ]
 
 [[bin]]

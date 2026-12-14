@@ -390,3 +390,38 @@ mod tests {
         assert!(format!("{}", err).contains("def"));
     }
 }
+
+#[cfg(test)]
+mod targets_single_source_tests {
+    use super::SUPPORTED_TARGETS;
+
+    /// E5：`targets.json` 是唯一真值 —— 编译期常量必须与它完全一致（顺序、数量、内容）
+    #[test]
+    fn supported_targets_match_targets_json() {
+        let raw = include_str!("../../../../targets.json");
+        let doc: serde_json::Value =
+            serde_json::from_str(raw).expect("targets.json 必须是合法 JSON");
+        let triples: Vec<String> = doc["targets"]
+            .as_array()
+            .expect("targets 数组")
+            .iter()
+            .map(|t| t["triple"].as_str().expect("triple").to_string())
+            .collect();
+        assert_eq!(
+            triples,
+            SUPPORTED_TARGETS
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+            "`SUPPORTED_TARGETS` 与 targets.json 不一致（单一真值被破坏）"
+        );
+        // 每个 target 必须声明 os 与 nativeRunner 键（null 表示无原生 runner）
+        for t in doc["targets"].as_array().unwrap() {
+            assert!(t.get("os").is_some(), "target 缺少 os: {t}");
+            assert!(
+                t.get("nativeRunner").is_some(),
+                "target 缺少 nativeRunner: {t}"
+            );
+        }
+    }
+}
