@@ -107,6 +107,8 @@ pub struct AppState {
     pub storage_ephemeral: bool,
     /// 内存日志收集器（供管理后台日志查看使用）
     pub log_collector: Arc<log_collector::LogCollector>,
+    /// 规则引擎（声明式规则包 Guard/Transform/Observe，E11–E13）
+    pub rules_engine: Option<Arc<easybot_core::rules::RulesEngine>>,
     /// 管理后台密码校验器（配置明文 / 改密后的 Argon2 哈希文件）
     pub admin_auth: Arc<admin_auth::AdminAuth>,
     /// 插件管理器（市场安装/管理；plugin-system 特性启用时可用）。
@@ -240,6 +242,7 @@ impl AppState {
             started_at: std::time::Instant::now(),
             storage_ephemeral: false,
             log_collector,
+            rules_engine: None,
             admin_auth: Arc::new(admin_auth::AdminAuth::load(
                 admin_password,
                 easybot_core::config::resolve_home(None)

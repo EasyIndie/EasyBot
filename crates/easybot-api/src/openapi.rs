@@ -198,6 +198,10 @@ macro_rules! openapi_attrs {
                 routes::update::update_check,
                 // Logs
                 routes::logs::log_entries,
+                // Rules（声明式规则包，E13）
+                routes::rules::list_rules,
+                routes::rules::list_rule_hits,
+                routes::rules::reload_rules,
                 // Plugins（plugin-system 特性）
                 $($ppath,)*
             ),
@@ -319,6 +323,13 @@ macro_rules! openapi_attrs {
                     routes::update::UpdateCheckResponse,
                     // Logs
                     routes::logs::LogQuery,
+                    // Rules
+                    routes::rules::RulePackItem,
+                    routes::rules::RulePackErrorItem,
+                    routes::rules::RulesResponse,
+                    routes::rules::RuleHitItem,
+                    routes::rules::RuleHitsResponse,
+                    routes::rules::RuleHitsQuery,
                     // Plugins（plugin-system 特性）
                     $($pschema,)*
                 )
@@ -336,6 +347,7 @@ macro_rules! openapi_attrs {
                 (name = "Logs", description = "日志查询"),
                 (name = "Admin", description = "管理后台登录"),
                 (name = "Plugins", description = "插件管理（安装/卸载/启停/市场目录）"),
+                (name = "Rules", description = "声明式规则包（Guard/Transform/Observe）与命中日志"),
             )
         )]
         pub struct ApiDoc;

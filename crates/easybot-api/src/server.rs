@@ -327,6 +327,11 @@ pub(crate) fn required_permission(method: &Method, route_path: &str) -> Option<P
         (&Method::GET, _) if route_path == "/logs" => Permission::LogsRead,
         // Chats endpoints require adapters read
         (&Method::GET, _) if route_path.starts_with("/chats") => Permission::AdaptersRead,
+        // 声明式规则包（Rules，E13）
+        (&Method::GET, _) if route_path == "/rules" || route_path == "/rules/hits" => {
+            Permission::PluginsRead
+        }
+        (&Method::POST, _) if route_path == "/rules/reload" => Permission::PluginsManage,
         // 插件管理（plugin-system 特性）
         #[cfg(feature = "plugin-system")]
         (&Method::GET, _) if route_path.starts_with("/plugins") => Permission::PluginsRead,
@@ -719,6 +724,12 @@ pub fn create_router(state: AppState) -> Router {
             "/plugins/check-update",
             post(routes::plugins::check_update).layer(RequestBodyLimitLayer::new(4 * 1024)),
         );
+
+    // ── 规则包（Rules）与命中日志（E13，不依赖 plugin-system 特性）──
+    let protected_routes = protected_routes
+        .route("/rules", get(routes::rules::list_rules))
+        .route("/rules/hits", get(routes::rules::list_rule_hits))
+        .route("/rules/reload", post(routes::rules::reload_rules));
 
     // ── 指标端点（需认证：Prometheus 抓取可能不支持 Bearer token，
     // 生产环境建议通过反向代理 IP 白名单控制访问）──

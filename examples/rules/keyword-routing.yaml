@@ -1,0 +1,18 @@
+# 场景 3：关键词路由（transform 打标签，供下游按 metadata.tags 路由）
+name: keyword-routing
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: transform
+rules:
+  - id: tag-vip
+    description: 含 vip 关键词的消息打 vip 标签
+    on: inbound
+    priority: 20
+    when:
+      textContainsAny: ["vip", "VIP", "会员"]
+    actions:
+      - type: tag
+        name: vip
+      - type: set_metadata
+        key: route_hint
+        value: vip_lane

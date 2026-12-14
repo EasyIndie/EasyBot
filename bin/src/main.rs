@@ -472,7 +472,6 @@ async fn main() -> anyhow::Result<()> {
     let message_pipeline = Arc::new(easybot_core::pipeline::MessagePipeline::new());
     let event_bus = Arc::new(easybot_core::bus::EventBus::new());
     event_bus.set_pipeline(message_pipeline.clone());
-    let _ = &message_pipeline;
 
     // 初始化持久化存储
     let db_path = if !config.storage.path.is_empty() {
@@ -874,6 +873,33 @@ async fn main() -> anyhow::Result<()> {
     {
         app_state.plugin_manager = plugin_manager;
     }
+
+    // 规则引擎（声明式规则包，E8–E13）：`{plugins_dir}/rules/<pack>/rules/*.yaml`
+    // 解析 → 校验 → 原子替换快照；Guard/Transform 注册到消息管线，Observe 异步订阅并热加载。
+    let rules_engine = {
+        use easybot_core::rules::RulesEngine;
+        let engine = Arc::new(RulesEngine::new(plugins_dir.join("rules")));
+        engine.set_trusted_publishers(app_state.config.plugins.trusted_publishers.keys().cloned());
+        let info = engine.load_now();
+        for e in &info.errors {
+            tracing::warn!(source = %e.source, error = %e.message, "rules pack validation error");
+        }
+        tracing::info!(
+            packs = info.packs.len(),
+            errors = info.errors.len(),
+            generation = info.generation,
+            dir = %engine.rules_dir().display(),
+            "rules engine loaded"
+        );
+        engine.attach(
+            message_pipeline.clone(),
+            event_bus.clone(),
+            Some(adapter_manager.clone()),
+        );
+        engine.start();
+        engine
+    };
+    app_state.rules_engine = Some(rules_engine);
 
     // ── 启动指标事件监听器（自动更新消息计数和适配器状态）──
     if let Some(ref metrics) = app_state.metrics {
