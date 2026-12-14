@@ -1080,7 +1080,10 @@ mod rate_limit_tests {
     }
 }
 
-#[cfg(test)]
+// 该模块里的用例全部是 `#[cfg(unix)]`（Windows 未实现 RLIMIT_AS 限制）：
+// 模块本身也要一并按平台门控，否则 Windows 上会剩下一个只有 `use super::*;`
+// 的空模块，`cargo clippy -D warnings` 直接报 unused import（本机 pre-push 门禁会红）。
+#[cfg(all(test, unix))]
 mod memory_limit_tests {
     use super::*;
 
