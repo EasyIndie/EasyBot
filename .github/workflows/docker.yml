@@ -6,8 +6,12 @@ on:
     paths: [Dockerfile, .dockerignore, Cargo.toml, Cargo.lock, "crates/**", "bin/**"]
   pull_request:
     branches: [main]
-    # 与 push 保持一致的过滤：纯文档/脚本改动不需要重建镜像（单次 ~9 分钟）
-    paths: [Dockerfile, .dockerignore, Cargo.toml, Cargo.lock, "crates/**", "bin/**"]
+    # 这里刻意**不加** paths 过滤。`build-pr` 是 ruleset 的必需检查，而 merge queue
+    # 要求 15 项必需检查全部上报：触发层被 paths 过滤掉的 workflow 根本不会创建这个
+    # check，于是「只改 .github/workflows/**」的 PR（例如 Dependabot 的
+    # github-actions 分组）会永久卡在 `Required status check "build-pr" is expected.`
+    # ——#250 实测如此。真正的省时逻辑在下方的 `gate` step（非构建管线改动 → 约 30s
+    # 走完并上报成功），不在触发层。
   merge_group:
     branches: [main]
 
