@@ -757,6 +757,11 @@ fn test_api_key_create_prints_key_once_and_rejects_unknown_permission() {
 }
 
 /// 备份包含配置：`--include-config` 必须打包 bots.yaml，且 restore-config 能还原 0600 权限。
+/// 备份包含配置：`--include-config` 必须打包 bots.yaml，且 restore-config 能还原 0600 权限。
+///
+/// 仅 Unix：这个用例真正执行的是 `scripts/easybot-backup.sh`（bash + chmod），
+/// Windows 下既无法运行该脚本，路径也要先经 wslpath 转换。
+#[cfg(unix)]
 #[test]
 fn test_backup_includes_bots_yaml_and_restore_config() {
     let dir = tempfile::tempdir().unwrap();
