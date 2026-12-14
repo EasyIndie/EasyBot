@@ -16,11 +16,18 @@ updates:
       prefix: "chore"
       include: "scope"
     ignore:
-      # 0.3.13 新增 `p256 ^0.13` → elliptic-curve 0.13 → crypto-bigint 0.5.5，而 crypto-bigint
-      # 的 advisory 要求 >= 0.7.6（p256 0.13 的 `^0.5` 范围到不了）。在 `audit` 是必需检查的
-      # 前提下它无法合并，精确忽略这一版；0.3.14+ 仍会正常提 PR（上游换掉 p256 后即可升级）。
+      # 0.3.13 起新增 `p256 ^0.13` → elliptic-curve 0.13 → crypto-bigint 0.5.5，而
+      # crypto-bigint 的 advisory（RUSTSEC-2026-0387，时序侧信道）只给 0.7.6+ 打了补丁：
+      # elliptic-curve 0.13 对 crypto-bigint 是 `^0.5`，0.5 线内**没有**修补版，所以只要
+      # `audit` 是必需检查，这个升级就必然红。#249 实测 0.3.14 仍然锁 `p256 ^0.13`，
+      # 原先的 `>= 0.3.13, < 0.3.14` 区间假设不成立 → 改为开放区间，免得每出一个 0.3.x
+      # 就自动开一条注定红的 PR（那道 CI 也不便宜）。
+      #
+      # 解除条件（满足任一即可删掉这条 ignore）：
+      #   1. 上游把 `p256` 升到 0.14.x（→ elliptic-curve 0.14.3 → crypto-bigint ^0.7.8）；
+      #   2. RustSec 对 crypto-bigint 0.5.5 给出 0.5 线的修补版本。
       - dependency-name: "larksuite-oapi-sdk-rs"
-        versions: [">= 0.3.13, < 0.3.14"]
+        versions: [">= 0.3.13"]
       # 0.13 把 MSRV 抬到 Rust 1.95，超过本仓库声明的 `rust-version = "1.94"`；
       # 0.12 系列继续收 patch。
       - dependency-name: "parking_lot"
@@ -50,10 +57,11 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
         exclude-patterns:
-          # larksuite 0.3.13 新增 `p256 ^0.13` → elliptic-curve 0.13 → crypto-bigint 0.5.5，
-          # 而 crypto-bigint 已进入 advisory（需 >= 0.7.6，p256 0.13 的 ^0.5 范围到不了）。
-          # 升上去会直接把 `audit` 弄红，故踢出分组、单独成 PR 跟踪：等上游换掉 p256
-          # 再合；免得一条被卡的依赖把整组的合法升级（本次是 `aes`）一起挡住。
+          # larksuite 0.3.13 起引入 `p256 ^0.13` → elliptic-curve 0.13 → crypto-bigint 0.5.5，
+          # 而 crypto-bigint 已进入 advisory（修补版本 >= 0.7.6，p256 0.13 的 ^0.5 范围
+          # 到不了）。升上去会直接把 `audit` 弄红，故踢出分组：免得一条被卡的依赖把整组的
+          # 合法升级（本次是 `aes`）一起挡住。上方 `ignore` 已把 `>= 0.3.13` 整体挡掉，
+          # 这里保留是为了「解禁时」仍然单独立 PR 评审。
           - "larksuite-oapi-sdk-rs"
 
   # ── GitHub Actions updates ──────────────────────────────────────────
