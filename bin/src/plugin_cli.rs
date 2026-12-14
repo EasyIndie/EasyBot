@@ -78,6 +78,23 @@ pub enum PluginCmd {
     },
     /// 检查插件（清单/签名状态/加载错误）
     Inspect { name: String },
+    /// 打包离线 Bundle（.zip，含清单签名与逐平台产物；E4）
+    Pack {
+        /// 已安装插件名
+        name: String,
+        /// 输出 zip 路径
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// 发布者标识（缺省按公钥在 trustedPublishers 中反查）
+        #[arg(long)]
+        publisher: Option<String>,
+        /// 发布者私钥（base64；缺省读 EASYBOT_BUNDLE_SIGNING_KEY）
+        #[arg(long)]
+        key: Option<String>,
+        /// 追加其它平台产物：<triple>=<入口文件路径>（可重复）
+        #[arg(long = "artifact")]
+        artifacts: Vec<String>,
+    },
 }
 
 /// 分发到各子命令处理器
@@ -137,6 +154,23 @@ pub async fn run(cmd: &PluginCmd, dir: Option<String>) -> anyhow::Result<()> {
             public_key,
         } => trust(&manager, publisher, public_key).await,
         PluginCmd::Inspect { name } => inspect(&manager, name).await,
+        PluginCmd::Pack {
+            name,
+            out,
+            publisher,
+            key,
+            artifacts,
+        } => {
+            pack(
+                &manager,
+                name,
+                out.as_deref(),
+                publisher.as_deref(),
+                key.as_deref(),
+                artifacts,
+            )
+            .await
+        }
     }
 }
 
@@ -408,4 +442,70 @@ async fn load_merged_config(paths: &easybot_core::config::EasyBotPaths) -> Gatew
         }
     }
     config
+}
+
+/// 打包全平台离线 Bundle（E4）
+async fn pack(
+    manager: &PluginManager,
+    name: &str,
+    out: Option<&std::path::Path>,
+    publisher: Option<&str>,
+    key_b64: Option<&str>,
+    extras: &[String],
+) -> anyhow::Result<()> {
+    use easybot_core::plugin::bundle::pack_dir_with_artifacts;
+    use easybot_core::plugin::signing::{encode_public_key, parse_signing_key};
+
+    let dir = manager.plugins_dir().join(name);
+    if !dir.is_dir() {
+        anyhow::bail!("插件未安装：{name}（{} 不存在）", dir.display());
+    }
+    let manifest_text = std::fs::read_to_string(dir.join("plugin.yaml"))?;
+    let manifest: easybot_core::plugin::manifest::PluginManifest =
+        serde_yaml::from_str(&manifest_text)?;
+
+    let key_b64 = key_b64
+        .map(|s| s.to_string())
+        .or_else(|| std::env::var("EASYBOT_BUNDLE_SIGNING_KEY").ok())
+        .ok_or_else(|| anyhow::anyhow!("缺少发布者私钥：--key 或 EASYBOT_BUNDLE_SIGNING_KEY"))?;
+    let signing_key = parse_signing_key(key_b64.trim())?;
+
+    let publisher = match publisher {
+        Some(p) => p.to_string(),
+        None => manifest.author.clone().ok_or_else(|| {
+            anyhow::anyhow!("无法确定发布者：请用 --publisher 指定（plugin.yaml 无 author）")
+        })?,
+    };
+
+    let triple = easybot_core::updater::types::current_target_triple()?;
+    let mut extra_artifacts = Vec::new();
+    for spec in extras {
+        let (t, p) = spec
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("--artifact 需为 <triple>=<path>：{spec}"))?;
+        extra_artifacts.push((t.to_string(), PathBuf::from(p)));
+    }
+
+    let bytes = pack_dir_with_artifacts(&dir, &publisher, &signing_key, triple, &extra_artifacts)?;
+    let out_path = out
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from(format!("{}-{}.zip", manifest.name, manifest.version)));
+    std::fs::write(&out_path, &bytes)?;
+
+    println!(
+        "已打包 Bundle: {} ({} 字节, {} 个平台)",
+        out_path.display(),
+        bytes.len(),
+        extra_artifacts.len() + 1
+    );
+    println!("  发布者: {publisher}");
+    println!(
+        "  公钥: {}",
+        encode_public_key(&signing_key.verifying_key())
+    );
+    println!(
+        "  离线安装: easybot plugin install {name} --file {}",
+        out_path.display()
+    );
+    Ok(())
 }

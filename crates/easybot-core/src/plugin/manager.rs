@@ -28,8 +28,10 @@ use super::manifest::PluginManifest;
 use super::registry::PluginRegistry;
 use super::registry::github::GitHubRegistry;
 use super::registry::types::{PluginChannel, PluginSource, PluginVersionMeta};
-use super::signing::trust::{CompositePublisherTrust, TrustStore};
-use super::signing::{PluginSignature, SigningError, parse_public_key, verify_artifact};
+use super::signing::trust::{CompositePublisherTrust, PublisherTrust, TrustStore};
+use super::signing::{
+    PluginSignature, SIGNATURE_SCHEMA_VERSION, SigningError, parse_public_key, verify_artifact,
+};
 use crate::adapter::AdapterManager;
 use crate::bus::EventBus;
 use crate::types::config::PluginConfig;
@@ -534,6 +536,14 @@ impl PluginManager {
         let _guard = self.op_lock.lock().await;
 
         if let Some(file) = &req.file {
+            let is_zip = file
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("zip"))
+                .unwrap_or(false);
+            if is_zip {
+                return self.install_from_bundle(file, &req).await;
+            }
             return self.install_from_file(file, &req).await;
         }
 
@@ -808,6 +818,92 @@ impl PluginManager {
         }
         let content = std::fs::read_to_string(&manifest_path)?;
         Ok(Some(parse_manifest_yaml(&content)?))
+    }
+
+    /// 离线安装 Bundle（`.zip`，E4）：校验完整性 + 发布者信任 → 只取当前平台产物 → 复用目录安装流水线
+    async fn install_from_bundle(
+        &self,
+        path: &Path,
+        req: &InstallRequest,
+    ) -> Result<InstallOutcome, PluginManagerError> {
+        let bytes = std::fs::read(path)?;
+        let verified = super::bundle::verify_bundle_integrity(&bytes)
+            .map_err(|e| PluginManagerError::Bundle(e.to_string()))?;
+        let manifest = &verified.manifest;
+
+        // 发布者信任（离线**不绕过**）：未信任且未确认 → needs_trust；确认后仅本次生效
+        let cfg = self.config.read().await.clone();
+        let composite =
+            CompositePublisherTrust::new(self.trust_store.clone(), cfg.trusted_publishers.clone());
+        let trusted = composite.is_trusted(&manifest.publisher, &manifest.public_key);
+        if !trusted && !req.trust {
+            return Ok(InstallOutcome {
+                name: manifest.name.clone(),
+                publisher: manifest.publisher.clone(),
+                version: manifest.version.clone(),
+                needs_trust: true,
+                upgraded: false,
+                platform: None,
+                load_error: None,
+            });
+        }
+        if !trusted && !cfg.allow_untrusted {
+            return Err(PluginManagerError::UntrustedPublisher(
+                manifest.publisher.clone(),
+            ));
+        }
+
+        // 只解压当前平台产物
+        let triple = current_target_triple()?;
+        let artifact = manifest
+            .select_artifact(triple)
+            .map_err(|e| PluginManagerError::Bundle(e.to_string()))?;
+        let artifact_bytes = verified
+            .artifact_bytes(triple)
+            .map_err(|e| PluginManagerError::Bundle(e.to_string()))?;
+
+        // 解到临时目录，复用目录安装流水线（ABI/requires/签名/原子落位）
+        let tmp = std::env::temp_dir().join(format!(
+            "easybot-bundle-{}-{}",
+            manifest.name,
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp)?;
+        let result = async {
+            // plugin.yaml（优先取包内原文，否则由清单合成）
+            let yaml = verified
+                .entries
+                .get("plugin.yaml")
+                .cloned()
+                .unwrap_or_else(|| {
+                    format!(
+                        "name: {}\nversion: {}\nsdk_version: 1\ncommand: {}\n",
+                        manifest.name, manifest.version, artifact.command
+                    )
+                    .into_bytes()
+                });
+            std::fs::write(tmp.join("plugin.yaml"), yaml)?;
+            std::fs::write(tmp.join(&artifact.command), artifact_bytes)?;
+            if let Some(c) = verified.entries.get("conformance.json") {
+                std::fs::write(tmp.join("conformance.json"), c)?;
+            }
+            // plugin.sig.json（与包内产物签名一致）
+            let sig = PluginSignature {
+                schema_version: SIGNATURE_SCHEMA_VERSION,
+                name: manifest.name.clone(),
+                version: manifest.version.clone(),
+                publisher: manifest.publisher.clone(),
+                artifact: artifact.command.clone(),
+                signature: artifact.signature.clone().unwrap_or_default(),
+                public_key: manifest.public_key.clone(),
+            };
+            sig.write_to(&tmp.join("plugin.sig.json"))?;
+            let _ = make_executable(&tmp.join(&artifact.command));
+            self.install_from_file(&tmp, req).await
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&tmp);
+        result
     }
 
     /// 离线安装：本地目录（`plugin.yaml` + 库 + 可选签名）走同一验签/ABI 流水线，仅跳过下载

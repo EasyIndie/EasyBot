@@ -17,6 +17,7 @@
 //! **不使用 `dlopen`**：官方 Linux 发行版是 musl 全静态二进制，没有动态加载器。
 
 #[cfg(feature = "plugin-system")]
+pub mod bundle;
 pub mod capability;
 #[cfg(feature = "plugin-system")]
 pub mod error;
