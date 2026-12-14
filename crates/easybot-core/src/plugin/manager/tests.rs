@@ -615,3 +615,88 @@ async fn test_install_from_file_validates_library_and_requires() {
 
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test]
+async fn revoke_rotate_and_revocation_list_wiring() {
+    use crate::plugin::signing::revocation::{RevocationList, RevocationRecord};
+    use crate::plugin::signing::rotation::RotationStatement;
+
+    let dir = temp_home("a2-trust");
+    let manager = manager_with(
+        dir.clone(),
+        TestRegistry {
+            catalog: PluginCatalog {
+                schema_version: 1,
+                plugins: vec![],
+            },
+            versions: vec![],
+            artifact_bytes: vec![],
+        },
+    )
+    .await;
+
+    let (old_sk, old_vk) = generate_keypair();
+    let (new_sk, new_vk) = generate_keypair();
+    let (official_sk, official_vk) = generate_keypair();
+    let old_pk = encode_public_key(&old_vk);
+    let new_pk = encode_public_key(&new_vk);
+    let official_pk = encode_public_key(&official_vk);
+
+    manager.trust_publisher("pub-a", &old_pk).await.unwrap();
+    assert!(manager.is_publisher_trusted("pub-a", &old_pk).await);
+
+    // 轮换：双重证明通过 → 新钥生效、旧钥撤销
+    let stmt = RotationStatement::create("pub-a", &old_sk, &new_sk, "2026-12-14T00:00:00Z");
+    manager
+        .rotate_key("pub-a", &old_pk, &new_pk, &stmt)
+        .await
+        .unwrap();
+    assert!(manager.is_publisher_trusted("pub-a", &new_pk).await);
+    assert!(!manager.is_publisher_trusted("pub-a", &old_pk).await);
+    assert!(manager.is_key_revoked("pub-a", &old_pk));
+
+    // 轮换声明未通过双重证明 → 拒绝
+    let mut bad = stmt.clone();
+    bad.new_signature = bad.old_signature.clone();
+    assert!(
+        manager
+            .rotate_key("pub-a", &old_pk, &new_pk, &bad)
+            .await
+            .is_err()
+    );
+
+    // 撤销新钥 → 不再受信任
+    manager.revoke_key("pub-a", &new_pk).await.unwrap();
+    assert!(!manager.is_publisher_trusted("pub-a", &new_pk).await);
+
+    // 撤销列表导入 + 防回滚
+    let mut list = RevocationList {
+        schema_version: 1,
+        generated_at: "2026-12-01T00:00:00Z".into(),
+        expires_at: "2027-12-01T00:00:00Z".into(),
+        sequence_number: 5,
+        records: vec![RevocationRecord {
+            publisher: "pub-x".into(),
+            key_fingerprint: crate::plugin::signing::public_key_fingerprint(&new_pk),
+            revoked_at: "2026-12-01T00:00:00Z".into(),
+            reason: "leak".into(),
+        }],
+        signature: String::new(),
+    };
+    list.sign(&official_sk);
+    let outcome = manager.import_revocation_list(&list, &official_pk).unwrap();
+    assert_eq!(outcome.accepted_sequence, 5);
+    assert!(manager.is_key_revoked("pub-x", &new_pk));
+
+    // 回滚列表（序号更小）必须被拒绝
+    let mut rollback = list.clone();
+    rollback.sequence_number = 4;
+    rollback.sign(&official_sk);
+    assert!(
+        manager
+            .import_revocation_list(&rollback, &official_pk)
+            .is_err()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

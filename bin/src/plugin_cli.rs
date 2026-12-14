@@ -78,6 +78,36 @@ pub enum PluginCmd {
     },
     /// 检查插件（清单/签名状态/加载错误）
     Inspect { name: String },
+    /// 撤销发布者的一把公钥（本地撤销记录 + .trust revoked；E3）
+    Revoke {
+        /// 发布者标识
+        publisher: String,
+        /// 要撤销的公钥（base64）
+        #[arg(long)]
+        public_key: String,
+    },
+    /// 应用密钥轮换（双重证明验过后：新钥生效、旧钥撤销；E3）
+    Rotate {
+        /// 发布者标识
+        publisher: String,
+        /// 轮换声明 JSON 文件
+        #[arg(long)]
+        statement: PathBuf,
+        /// 旧公钥（base64）
+        #[arg(long)]
+        old_key: String,
+        /// 新公钥（base64）
+        #[arg(long)]
+        new_key: String,
+    },
+    /// 导入官方签名的撤销列表（验签 + 防回滚；E3）
+    RevocationsImport {
+        /// 撤销列表 JSON 文件
+        file: PathBuf,
+        /// 官方公钥（base64）
+        #[arg(long)]
+        official_key: String,
+    },
     /// 运行 Conformance 契约测试并生成 evidence（E7）
     Conformance {
         /// 已安装插件名
@@ -165,6 +195,19 @@ pub async fn run(cmd: &PluginCmd, dir: Option<String>) -> anyhow::Result<()> {
             public_key,
         } => trust(&manager, publisher, public_key).await,
         PluginCmd::Inspect { name } => inspect(&manager, name).await,
+        PluginCmd::Revoke {
+            publisher,
+            public_key,
+        } => revoke(&manager, publisher, public_key).await,
+        PluginCmd::Rotate {
+            publisher,
+            statement,
+            old_key,
+            new_key,
+        } => rotate(&manager, publisher, statement, old_key, new_key).await,
+        PluginCmd::RevocationsImport { file, official_key } => {
+            import_revocations(&manager, file, official_key).await
+        }
         PluginCmd::Conformance {
             name,
             write,
@@ -623,6 +666,48 @@ async fn conformance(
         } else {
             ""
         }
+    );
+    Ok(())
+}
+
+/// 撤销发布者公钥（E3）
+async fn revoke(manager: &PluginManager, publisher: &str, public_key: &str) -> anyhow::Result<()> {
+    manager.revoke_key(publisher, public_key.trim()).await?;
+    println!("已撤销 {publisher} 的公钥（本地撤销记录 + .trust revoked）");
+    Ok(())
+}
+
+/// 应用密钥轮换（E3 双重证明）
+async fn rotate(
+    manager: &PluginManager,
+    publisher: &str,
+    statement_path: &std::path::Path,
+    old_key: &str,
+    new_key: &str,
+) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(statement_path)?;
+    let stmt: easybot_core::plugin::signing::rotation::RotationStatement =
+        serde_json::from_str(&text)?;
+    manager
+        .rotate_key(publisher, old_key.trim(), new_key.trim(), &stmt)
+        .await?;
+    println!("轮换已应用：{publisher} 新钥生效，旧钥已标记撤销");
+    Ok(())
+}
+
+/// 导入官方签名撤销列表（E3）
+async fn import_revocations(
+    manager: &PluginManager,
+    file: &std::path::Path,
+    official_key: &str,
+) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(file)?;
+    let list: easybot_core::plugin::signing::revocation::RevocationList =
+        serde_json::from_str(&text)?;
+    let outcome = manager.import_revocation_list(&list, official_key.trim())?;
+    println!(
+        "撤销列表已导入：序号 {}，新增 {} 条撤销记录",
+        outcome.accepted_sequence, outcome.added
     );
     Ok(())
 }

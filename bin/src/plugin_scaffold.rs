@@ -77,6 +77,7 @@ pub fn scaffold(opts: &ScaffoldOptions) -> anyhow::Result<PathBuf> {
         ("src/lib.rs", tpl::render(tpl::SRC_LIB_RS, &vars)),
         ("src/main.rs", tpl::render(tpl::SRC_MAIN_RS, &vars)),
         ("plugin.yaml", tpl::render(tpl::PLUGIN_YAML, &vars)),
+        ("targets.json", tpl::TARGETS_JSON.to_string()),
         ("tests/unit.rs", tpl::render(tpl::TESTS_UNIT, &vars)),
         ("tests/host_test.rs", tpl::render(tpl::TESTS_HOST, &vars)),
         (

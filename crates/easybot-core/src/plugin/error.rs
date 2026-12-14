@@ -63,6 +63,9 @@ pub enum PluginManagerError {
     #[error("Publisher '{0}' is not trusted")]
     UntrustedPublisher(String),
 
+    #[error("Publisher key is revoked: {0}")]
+    RevokedKey(String),
+
     #[error("Bundle error: {0}")]
     Bundle(String),
 

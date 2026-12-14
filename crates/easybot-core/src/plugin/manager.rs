@@ -141,6 +141,9 @@ pub struct PluginManager {
     registries: RwLock<Vec<Arc<dyn PluginRegistry>>>,
     trust_store: Arc<std::sync::RwLock<TrustStore>>,
     trust_path: PathBuf,
+    /// 撤销存储（`{plugins_dir}/.revocations.json`，E3 接线）
+    revocations: Arc<std::sync::RwLock<super::signing::revocation::RevocationStore>>,
+    revocations_path: PathBuf,
     config: Arc<RwLock<PluginConfig>>,
     loader: Arc<PluginLoader>,
     adapter_manager: Arc<AdapterManager>,
@@ -179,6 +182,10 @@ impl PluginManager {
     ) -> Self {
         let trust_path = plugins_dir.join(".trust");
         let trust_store = Arc::new(std::sync::RwLock::new(TrustStore::load(&trust_path)));
+        let revocations_path = plugins_dir.join(".revocations.json");
+        let revocations = Arc::new(std::sync::RwLock::new(
+            super::signing::revocation::RevocationStore::load(&revocations_path),
+        ));
         let cfg = config.read().await;
 
         let policy = if production && !cfg.allow_untrusted {
@@ -202,6 +209,8 @@ impl PluginManager {
             registries: RwLock::new(registries),
             trust_store,
             trust_path,
+            revocations,
+            revocations_path,
             config,
             loader,
             adapter_manager,
@@ -249,6 +258,14 @@ impl PluginManager {
         let mut platforms = HashMap::new();
         for (dir_name, result) in &named {
             platforms.insert(dir_name.clone(), result.platform_name.clone());
+        }
+        // Runtime Verification 证据（E1 / A3）：加载（握手+初始化）成功即记为探测通过
+        for (dir_name, _) in &named {
+            self.record_runtime_evidence(dir_name).await;
+        }
+        // Runtime Verification 证据（E1 / A3）：加载（握手+初始化）成功即记为探测通过
+        for (dir_name, _) in &named {
+            self.record_runtime_evidence(dir_name).await;
         }
         let mut failures = HashMap::new();
         for (path, err) in &failed {
@@ -787,6 +804,54 @@ impl PluginManager {
         self.loader.unload(platform).await;
     }
 
+    /// 写入 Runtime Verification 证据（E1 / A3）：插件加载（握手+初始化）成功后的探测记录
+    ///
+    /// 绑定：插件版本 + 入口文件摘要、宿主版本、OS/架构、权限集合（当前无）、探测器版本。
+    /// 同版本号不同二进制 → 摘要变化 → 旧记录不复用。
+    async fn record_runtime_evidence(&self, name: &str) {
+        use super::capability::{
+            HandshakeCache, RuntimeEnv, RuntimeEvidenceRecord, RuntimeResult, RuntimeStatus,
+            capability_key, load_runtime_evidence, parse_capabilities, save_runtime_evidence,
+            upsert_runtime_record,
+        };
+        let dir = self.plugins_dir.join(name);
+        let Ok(Some(manifest)) = self.read_installed_manifest(name).await else {
+            return;
+        };
+        let Some(digest) = super::install::entry_digest(&dir, &manifest) else {
+            return;
+        };
+        let declared = HandshakeCache::load(&dir)
+            .map(|h| h.capabilities)
+            .unwrap_or_default();
+        let (known, _) = parse_capabilities(&declared);
+        let results: Vec<RuntimeResult> = known
+            .iter()
+            .map(|c| RuntimeResult {
+                capability: capability_key(c).to_string(),
+                status: RuntimeStatus::Verified,
+            })
+            .collect();
+        let env = RuntimeEnv::current(Vec::new());
+        let record = RuntimeEvidenceRecord {
+            plugin: manifest.name.clone(),
+            plugin_version: manifest.version.clone(),
+            plugin_digest: digest,
+            host_version: env.host_version,
+            os: env.os,
+            arch: env.arch,
+            permissions: env.permissions,
+            probe_version: env.probe_version,
+            verified_at: chrono::Utc::now().timestamp_millis(),
+            results,
+        };
+        let mut doc = load_runtime_evidence(&self.plugins_dir);
+        upsert_runtime_record(&mut doc, record);
+        if let Err(e) = save_runtime_evidence(&self.plugins_dir, &doc) {
+            tracing::debug!(error = %e, "failed to save runtime evidence");
+        }
+    }
+
     /// 显式信任发布者（写入 `{plugins_dir}/.trust`）
     ///
     /// 先校验公钥格式（ed25519 base64），防止坏数据进 `.trust`。
@@ -804,6 +869,100 @@ impl PluginManager {
         // 确保 plugins 目录存在（市场安装前目录可能尚未创建）
         std::fs::create_dir_all(&self.plugins_dir)?;
         trust.save(&self.trust_path)
+    }
+
+    /// 撤销这把公钥（写入 `.trust` 状态 + 本地撤销记录 `.revocations.json`，E3）
+    pub async fn revoke_key(
+        &self,
+        publisher: &str,
+        public_key_b64: &str,
+    ) -> Result<(), PluginManagerError> {
+        parse_public_key(public_key_b64)?;
+        let mut trust = self
+            .trust_store
+            .write()
+            .map_err(|_| SigningError::Other("trust store lock poisoned".to_string()))?;
+        trust.revoke(publisher, public_key_b64);
+        std::fs::create_dir_all(&self.plugins_dir)?;
+        trust.save(&self.trust_path)?;
+        drop(trust);
+        let mut rev = self
+            .revocations
+            .write()
+            .map_err(|_| SigningError::Other("revocation store lock poisoned".to_string()))?;
+        rev.add_local(super::signing::revocation::RevocationRecord {
+            publisher: publisher.to_string(),
+            key_fingerprint: super::signing::public_key_fingerprint(public_key_b64),
+            revoked_at: chrono::Utc::now().to_rfc3339(),
+            reason: "local revocation".to_string(),
+        });
+        rev.save(&self.revocations_path)
+            .map_err(|e| PluginManagerError::Other(e.to_string()))
+    }
+
+    /// 应用密钥轮换（双重证明验过后：新钥生效，旧钥标记已撤销）
+    pub async fn rotate_key(
+        &self,
+        publisher: &str,
+        old_public_key_b64: &str,
+        new_public_key_b64: &str,
+        statement: &super::signing::rotation::RotationStatement,
+    ) -> Result<(), PluginManagerError> {
+        statement
+            .verify_with(old_public_key_b64, new_public_key_b64)
+            .map_err(|e| PluginManagerError::Other(format!("rotation statement: {e}")))?;
+        if statement.publisher_id != publisher {
+            return Err(PluginManagerError::Other(
+                "rotation statement publisherId mismatch".into(),
+            ));
+        }
+        parse_public_key(new_public_key_b64)?;
+        let mut trust = self
+            .trust_store
+            .write()
+            .map_err(|_| SigningError::Other("trust store lock poisoned".to_string()))?;
+        trust.apply_rotation(publisher, old_public_key_b64, new_public_key_b64);
+        std::fs::create_dir_all(&self.plugins_dir)?;
+        trust.save(&self.trust_path)?;
+        Ok(())
+    }
+
+    /// 导入官方签名的撤销列表（验签 + 防回滚 + 记录单调）
+    pub fn import_revocation_list(
+        &self,
+        list: &super::signing::revocation::RevocationList,
+        official_public_key_b64: &str,
+    ) -> Result<super::signing::revocation::ApplyOutcome, PluginManagerError> {
+        list.verify(official_public_key_b64)
+            .map_err(|e| PluginManagerError::Other(format!("revocation list: {e}")))?;
+        let mut rev = self
+            .revocations
+            .write()
+            .map_err(|_| SigningError::Other("revocation store lock poisoned".to_string()))?;
+        let outcome = rev
+            .apply_remote(list)
+            .map_err(|e| PluginManagerError::Other(format!("revocation list: {e}")))?;
+        std::fs::create_dir_all(&self.plugins_dir)?;
+        rev.save(&self.revocations_path)
+            .map_err(|e| PluginManagerError::Other(e.to_string()))?;
+        Ok(outcome)
+    }
+
+    /// 该公钥是否已撤销（本地 `.trust` + `.revocations.json`）
+    pub fn is_key_revoked(&self, publisher: &str, public_key_b64: &str) -> bool {
+        let fp = super::signing::public_key_fingerprint(public_key_b64);
+        let in_revocations = self
+            .revocations
+            .read()
+            .map(|r| r.is_revoked(publisher, &fp))
+            .unwrap_or(false);
+        if in_revocations {
+            return true;
+        }
+        self.trust_store
+            .read()
+            .map(|t| t.is_revoked(publisher, public_key_b64))
+            .unwrap_or(false)
     }
 
     /// 读取已安装插件的清单（未安装返回 `None`）
@@ -831,6 +990,9 @@ impl PluginManager {
             .map_err(|e| PluginManagerError::Bundle(e.to_string()))?;
         let manifest = &verified.manifest;
 
+        if self.is_key_revoked(&manifest.publisher, &manifest.public_key) {
+            return Err(PluginManagerError::RevokedKey(manifest.publisher.clone()));
+        }
         // 发布者信任（离线**不绕过**）：未信任且未确认 → needs_trust；确认后仅本次生效
         let cfg = self.config.read().await.clone();
         let composite =
@@ -957,6 +1119,9 @@ impl PluginManager {
             let sig = PluginSignature::from_file(&sig_path)?;
             sig.verify_library(&lib_path)?;
 
+            if self.is_key_revoked(&sig.publisher, &sig.public_key) {
+                return Err(PluginManagerError::RevokedKey(sig.publisher.clone()));
+            }
             let trusted = self
                 .is_publisher_trusted(&sig.publisher, &sig.public_key)
                 .await;
@@ -1120,6 +1285,11 @@ impl PluginManager {
             verify_artifact(&data, sig_b64, pk_b64).map_err(PluginManagerError::Signing)?;
 
             // 信任确认（验签通过后判定；`trust=true` 仅一次性放行，**不写入** `.trust`）
+            // 已撤销的密钥直接拒绝（不再走 needs_trust 确认）
+            if self.is_key_revoked(&source.publisher, pk_b64) {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(PluginManagerError::RevokedKey(source.publisher.clone()));
+            }
             let trusted = self.is_publisher_trusted(&source.publisher, pk_b64).await;
             if !trusted && !trust {
                 let _ = std::fs::remove_dir_all(&staging);
@@ -1229,6 +1399,7 @@ impl PluginManager {
 
         match self.enable_now(name, &dir).await {
             Ok(()) => {
+                self.record_runtime_evidence(name).await;
                 let platform = self.platforms.read().await.get(name).cloned();
                 (platform, None)
             }
@@ -1241,6 +1412,10 @@ impl PluginManager {
 
     /// 发布者是否受信任：配置 `trusted_publishers`（公钥精确匹配） ∪ 用户 `.trust`
     async fn is_publisher_trusted(&self, publisher: &str, public_key_b64: &str) -> bool {
+        // 撤销优先（E3）：本地撤销列表或 .trust revoked 状态命中 → 永不受信任
+        if self.is_key_revoked(publisher, public_key_b64) {
+            return false;
+        }
         let cfg = self.config.read().await;
         if cfg
             .trusted_publishers

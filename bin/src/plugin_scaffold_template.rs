@@ -556,3 +556,7 @@ async fn conformance_contract() {
     .await;
 }
 "#;
+
+/// `targets.json`：平台矩阵单一真值（E5）。插件仓库的发布 workflow 的
+/// `targets-matrix` job 直接读取它生成 CI matrix；作者可删目标来裁剪平台。
+pub const TARGETS_JSON: &str = include_str!("../../targets.json");
