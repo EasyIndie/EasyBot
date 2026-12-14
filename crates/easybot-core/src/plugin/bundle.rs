@@ -327,7 +327,7 @@ pub fn zip_read(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, BundleError> 
         .rev()
         .find(|&i| bytes[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
         .ok_or_else(|| BundleError::InvalidZip("EOCD not found".into()))?;
-    let mut c = Cursor::new(&bytes[..]);
+    let mut c = Cursor::new(bytes);
     c.seek(SeekFrom::Start(eocd_pos as u64))
         .map_err(|e| BundleError::InvalidZip(e.to_string()))?;
     let _sig = read_u32(&mut c)?;
@@ -400,7 +400,7 @@ pub fn zip_read(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, BundleError> 
                 cd.method, cd.name
             )));
         }
-        let mut lc = Cursor::new(&bytes[..]);
+        let mut lc = Cursor::new(bytes);
         lc.seek(SeekFrom::Start(cd.local_offset as u64))
             .map_err(|e| BundleError::InvalidZip(e.to_string()))?;
         let lsig = read_u32(&mut lc)?;
@@ -459,7 +459,7 @@ pub fn build_bundle(
 ) -> Vec<u8> {
     manifest.schema_version = BUNDLE_SCHEMA_VERSION;
     manifest.public_key = encode_public_key(&key.verifying_key());
-    manifest.sign(&key);
+    manifest.sign(key);
     let mut all = entries;
     all.push((
         BUNDLE_MANIFEST_FILE.to_string(),
@@ -489,7 +489,7 @@ pub fn verify_bundle_integrity(bytes: &[u8]) -> Result<VerifiedBundle, BundleErr
         .values()
         .map(|a| a.entry.as_str())
         .collect();
-    for (name, _) in entries.iter() {
+    for name in entries.keys() {
         if let Some(rest) = name.strip_prefix("artifacts/")
             && rest.contains('/')
             && !listed.contains(name.as_str())

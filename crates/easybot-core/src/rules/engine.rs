@@ -452,6 +452,7 @@ impl MessageHook for RulePackHook {
     }
 }
 
+#[derive(Default)]
 /// 不可变快照
 pub struct RulesSnapshot {
     /// 元信息
@@ -469,17 +470,6 @@ impl std::fmt::Debug for RulesSnapshot {
         f.debug_struct("RulesSnapshot")
             .field("info", &self.info)
             .finish()
-    }
-}
-
-impl Default for RulesSnapshot {
-    fn default() -> Self {
-        Self {
-            info: SnapshotInfo::default(),
-            guards: Vec::new(),
-            transforms: Vec::new(),
-            observe: Vec::new(),
-        }
     }
 }
 
