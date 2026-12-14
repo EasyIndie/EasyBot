@@ -94,6 +94,18 @@
 
 ## 架构边界与外部上线项
 
+### 国际化（#243）剩余范围
+
+界面（管理后台 + 文档页骨架）已完成 zh-CN / en-US 双语，扩展方式见
+[`docs/21 i18n.md`](../21%20i18n.md)。下列范围**有意未做**，需要时按表中方向推进：
+
+| 范围 | 状态 | 方向 |
+|---|---|---|
+| 后端 API 文案 | 单语言（`GatewayError` 框是英文，路由 detail 是中文） | `ApiErrorDetail` 已有 `code`，再加 `params` 后改为「服务端只回 code + 参数、客户端按目录翻译」，一份目录同时服务 UI 与服务端 |
+| CLI 输出（`doctor` / `bots` / `plugin`） | 中文 | 复用同一套 msgid 目录 + `EASYBOT_LANG` / `--lang` |
+| 文档正文（`docs/*.md`） | 中文（页面骨架已本地化） | 按语言分目录 `docs/<locale>/`，侧边栏按当前语言取标题 |
+| 适配器发给终端用户的消息 | 跟会话语言 | 需 bot 级 `locale` 配置（受众语言 ≠ 管理员语言） |
+
 | 项目 | 文件 | 原因 |
 |------|------|------|
 | **应用进程内 TLS** | `crates/easybot-api/src/server.rs` | 明确不作为生产 TLS 终止点；`deploy/Caddyfile`/云负载均衡负责证书、HSTS 与 WebSocket 代理 |

@@ -2,6 +2,25 @@
 
 ### Added
 
+- **管理后台 / 文档页国际化（zh-CN / en-US，可扩展）**（#243：此前界面是中英混排）。
+  - **msgid 模式**：源码里的中文原文即键，`templates/i18n/en-US.json` 只存「中文 → 译文」，
+    漏翻时回退中文原文（不会显示 key 或空白）。四个入口：`t()`（纯文本）、`tf`（句子夹变量）、
+    `th`（含 HTML 的模板，只翻文本节点与可见属性）、`thc`（拼接出来的 HTML 片段）；
+    布局用 `data-i18n` / `data-i18n-html` / `data-i18n-title|placeholder|aria-label|alt` 声明。
+  - **新增语言 = 放一个 JSON**：`build.rs` 在编译期内联 `templates/i18n/*.json`
+    （无额外请求），header 的语言下拉由目录自动生成；`__meta.name` 决定显示名。
+  - **探测与切换**：`?lang=`（可分享英文界面链接）→ `localStorage` → `navigator.languages`
+    （按主语言前缀匹配）→ 默认 `zh-CN`；切换后整页重载，避免局部重渲染造成的中英混排。
+  - **守门测试**（`templates/tests/i18n.test.js`）：源码 msgid ⊆ 英文目录、目录里无僵尸键、
+    `js/*.js` 不允许存在未包裹的中文字面量 / 动态 msgid / 名为 `t` 的局部变量、
+    布局不允许裸中文文本与未声明的可见属性，以及运行时语义（占位符、HTML 文本节点、
+    属性、探测与回退）。
+  - **工具**：`templates/i18n/extract.mjs`（键提取器，测试与工具共用）、
+    `templates/i18n/codemod.mjs`（批量包裹，`--write`）。
+  - **未覆盖范围与后续方向**（后端 API / CLI / 文档正文 / 适配器受众语言）
+    写在 `docs/21 i18n.md`「尚未覆盖」一节：后端建议改为「服务端只回 code + 参数、
+    客户端按目录翻译」，一份目录同时服务 UI 与服务端。
+
 - **测试环境凭据包：换机器/新设备一条命令重建整套测试环境**
   （`scripts/testenv.sh export|import|bootstrap`，设计见 `docs/other/test-env-sop.md` §2）。
   此前只能逐条交互录入（或每次一条 `--from-env`），换机器要重新问一遍所有 token。
