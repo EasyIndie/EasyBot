@@ -558,3 +558,5 @@ init(config) → connect() → send()/send_media()/... → disconnect()
 - [axum](https://github.com/tokio-rs/axum) — Web 框架
 - 各 IM 平台官方 Bot API / SDK
 - 所有贡献者 ❤️
+
+<!-- labeler probe 2026-12-14T07:11:31Z -->
