@@ -577,3 +577,16 @@ Bundle = store-only ZIP：`bundle.json`（版本化清单）+ `plugin.yaml` + `a
 - 校验：`easybot-core` 的 `rules::validate`（未知字段拒绝 + 语义白名单 + 范围）；
 - 热加载：文件变更 2s 内自动重载；**坏配置保留上一成功版本**；
 - 管理 API：`GET /api/v1/rules`、`GET /api/v1/rules/hits`、`POST /api/v1/rules/reload`。
+
+## 平台矩阵与发布门禁（E5 / E7）
+
+- **`targets.json` 单一真值**：官方插件模板默认 6 个 target（linux musl x64/arm64、macOS x64/arm64、
+  Windows msvc x64/arm64）；作者想裁剪平台——删 `.github/workflows/plugin-publish.yml` 里
+  `matrix.include` 的对应条目即可（市场只展示实际发布的 target，宿主安装前检查 triple 兼容）。
+- **发布门禁**：CI `conformance` job 跑 `cargo test --test conformance`（不通过不得发布）；
+  `native smoke` 在 4 个有原生 runner 的目标上真实启动一次（无原生 runner 的目标仅交叉构建，
+  视为「未完成原生验证」）。
+- **离线 Bundle**：发布产出 `{name}-{version}-bundle.zip`（清单签名 + 逐平台产物）；
+  本地可用 `easybot plugin pack <name> --out <zip>` 打当前平台（`--artifact <triple>=<path>` 追加平台）。
+- **已装插件复跑契约**：`easybot plugin conformance <name> [--write]`（`--write` 写 `conformance.json` 证据，
+  默认 `source: author`；`official` 仅官方 CI 用）。

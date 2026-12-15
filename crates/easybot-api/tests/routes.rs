@@ -485,3 +485,36 @@ async fn test_plugins_check_update_requires_plugin_system() {
         "unexpected status {status}"
     );
 }
+
+// ── 撤销列表 API（#279）──
+
+#[tokio::test]
+async fn test_plugin_revocations_require_auth() {
+    let (state, _key) = common::test_app_state().await;
+    let (status, _) = get(state.clone(), "/api/v1/plugins/revocations", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = post(state, "/api/v1/plugins/revocations/refresh", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[cfg(feature = "plugin-system")]
+#[tokio::test]
+async fn test_plugin_revocations_without_manager_is_error() {
+    let (state, key) = common::test_app_state().await;
+    let (status, _) = get(state.clone(), "/api/v1/plugins/revocations", Some(&key)).await;
+    assert!(
+        status == StatusCode::BAD_REQUEST || status == StatusCode::NOT_FOUND,
+        "unexpected status {status}"
+    );
+    let (status, _) = post(
+        state,
+        "/api/v1/plugins/revocations/refresh",
+        Some(&key),
+        None,
+    )
+    .await;
+    assert!(
+        status == StatusCode::BAD_REQUEST || status == StatusCode::NOT_FOUND,
+        "unexpected status {status}"
+    );
+}

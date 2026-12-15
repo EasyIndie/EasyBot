@@ -66,6 +66,11 @@ pub enum PluginManagerError {
     #[error("Publisher key is revoked: {0}")]
     RevokedKey(String),
 
+    #[error(
+        "Revocation list is stale/expired; refusing to install (refresh via `easybot plugin revocations-refresh`)"
+    )]
+    StaleRevocationList,
+
     #[error("Bundle error: {0}")]
     Bundle(String),
 

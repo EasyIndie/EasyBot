@@ -637,6 +637,38 @@ impl AdapterManager {
         Ok(())
     }
 
+    /// 出站管线（E10 / #278）：Guard/Transform + 发布 `message.outbound`（供 Observe）。
+    ///
+    /// 文本 / 媒体 / 媒体组 / 交互式消息共用；Guard 阻断 → [`GatewayError::Blocked`]；
+    /// Transform 输出反序列化失败 → 保留原参数（不丢消息）。
+    async fn apply_outbound_pipeline<T>(&self, platform: &str, params: T) -> Result<T, GatewayError>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        let mut payload =
+            serde_json::to_value(&params).map_err(|e| GatewayError::Internal(e.to_string()))?;
+        if let Some(bus) = &self.event_bus {
+            if let Some(pipeline) = bus.pipeline() {
+                pipeline
+                    .process_outbound_value(platform, &mut payload)
+                    .await?;
+            }
+            // 出站 Observe 数据源（B3/#278）：Transform 后的最终参数
+            bus.publish(GatewayEvent::new(
+                event_types::MESSAGE_OUTBOUND,
+                platform,
+                payload.clone(),
+            ));
+        }
+        match serde_json::from_value::<T>(payload) {
+            Ok(updated) => Ok(updated),
+            Err(e) => {
+                tracing::warn!(error = %e, "outbound transform produced invalid params; keeping original");
+                Ok(params)
+            }
+        }
+    }
+
     /// 发送消息（通过适配器读锁）
     ///
     /// **出站 Guard/Transform（E10）**：在调用适配器之前先经消息管线处理；
@@ -644,21 +676,9 @@ impl AdapterManager {
     pub async fn send_message(
         &self,
         platform: &str,
-        mut params: crate::types::message::SendTextParams,
+        params: crate::types::message::SendTextParams,
     ) -> Result<crate::types::message::SendResult, GatewayError> {
-        if let Some(bus) = &self.event_bus
-            && let Some(pipeline) = bus.pipeline()
-        {
-            pipeline.process_outbound(platform, &mut params).await?;
-        }
-        // 出站 Observe 数据源（B3）：最终参数（Transform 后）发布 message.outbound
-        if let Some(bus) = &self.event_bus {
-            bus.publish(GatewayEvent::new(
-                event_types::MESSAGE_OUTBOUND,
-                platform,
-                serde_json::to_value(&params).unwrap_or(serde_json::Value::Null),
-            ));
-        }
+        let params = self.apply_outbound_pipeline(platform, params).await?;
         let adapters = self.adapters.read().await;
         let adapter = adapters
             .get(platform)
@@ -666,12 +686,13 @@ impl AdapterManager {
         adapter.send(params).await
     }
 
-    /// 发送媒体消息
+    /// 发送媒体消息（#278：过出站 Guard/Transform）
     pub async fn send_media(
         &self,
         platform: &str,
         params: crate::types::message::SendMediaParams,
     ) -> Result<crate::types::message::SendResult, GatewayError> {
+        let params = self.apply_outbound_pipeline(platform, params).await?;
         let adapters = self.adapters.read().await;
         let adapter = adapters
             .get(platform)
@@ -679,12 +700,13 @@ impl AdapterManager {
         adapter.send_media(params).await
     }
 
-    /// 发送媒体组 / 相册（多图）
+    /// 发送媒体组 / 相册（多图；#278：过出站 Guard/Transform）
     pub async fn send_media_group(
         &self,
         platform: &str,
         params: crate::types::message::SendMediaGroupParams,
     ) -> Result<crate::types::message::SendResult, GatewayError> {
+        let params = self.apply_outbound_pipeline(platform, params).await?;
         let adapters = self.adapters.read().await;
         let adapter = adapters
             .get(platform)
@@ -692,12 +714,13 @@ impl AdapterManager {
         adapter.send_media_group(params).await
     }
 
-    /// 发送交互式消息（含行内键盘）
+    /// 发送交互式消息（含行内键盘；#278：过出站 Guard/Transform）
     pub async fn send_interactive(
         &self,
         platform: &str,
         params: crate::types::message::SendInteractiveParams,
     ) -> Result<crate::types::message::SendResult, GatewayError> {
+        let params = self.apply_outbound_pipeline(platform, params).await?;
         let adapters = self.adapters.read().await;
         let adapter = adapters
             .get(platform)

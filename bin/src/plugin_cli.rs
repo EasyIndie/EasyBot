@@ -102,6 +102,8 @@ pub enum PluginCmd {
         #[arg(long)]
         new_key: String,
     },
+    /// 刷新官方撤销列表（从 plugins.revocationListUrl 拉取并验签应用；#279）
+    RevocationsRefresh,
     /// 导入官方签名的撤销列表（验签 + 防回滚；E3）
     RevocationsImport {
         /// 撤销列表 JSON 文件
@@ -211,6 +213,7 @@ pub async fn run(cmd: &PluginCmd, dir: Option<String>) -> anyhow::Result<()> {
         PluginCmd::RevocationsImport { file, official_key } => {
             import_revocations(&manager, file, official_key).await
         }
+        PluginCmd::RevocationsRefresh => refresh_revocations(&manager).await,
         PluginCmd::Conformance {
             name,
             write,
@@ -785,5 +788,18 @@ async fn check_update(manager: &PluginManager) -> anyhow::Result<()> {
             Err(e) => println!("{name}: check failed: {e}"),
         }
     }
+    Ok(())
+}
+
+/// 刷新官方撤销列表（#279）
+async fn refresh_revocations(manager: &PluginManager) -> anyhow::Result<()> {
+    let outcome = manager.refresh_revocations().await?;
+    println!(
+        "撤销列表已刷新：序号 {}（新增 {} 条），expiresAt={}，stale={}",
+        outcome.accepted_sequence,
+        outcome.added,
+        outcome.expires_at.as_deref().unwrap_or("-"),
+        outcome.stale
+    );
     Ok(())
 }

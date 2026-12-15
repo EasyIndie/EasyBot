@@ -276,7 +276,17 @@ fn set_payload_text(msg: &mut FlowMessage, new_text: String) {
     match msg.direction {
         FlowDirection::Inbound => msg.payload["text"] = serde_json::Value::String(new_text),
         FlowDirection::Outbound => {
-            msg.payload["message"]["text"] = serde_json::Value::String(new_text)
+            // 文本发送：`message.text`；媒体/媒体组/交互式：顶层 `text`（#278）
+            if msg
+                .payload
+                .get("message")
+                .map(|m| m.is_object())
+                .unwrap_or(false)
+            {
+                msg.payload["message"]["text"] = serde_json::Value::String(new_text);
+            } else {
+                msg.payload["text"] = serde_json::Value::String(new_text);
+            }
         }
     }
 }
@@ -1160,6 +1170,53 @@ rules:
         assert!(
             hits.iter()
                 .any(|h| h.rule == "suffix" && h.direction == "outbound")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn outbound_media_caption_rewritten_by_rules() {
+        let dir = tmp_rules_dir_pub("outbound-media");
+        write_pack_pub(
+            &dir,
+            "media-tag",
+            "m.yaml",
+            r#"
+name: media-tag
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: transform
+rules:
+  - id: censor
+    on: outbound
+    when:
+      textContainsAny: ["secret"]
+    actions:
+      - type: rewrite
+        text: "[redacted]"
+"#,
+        );
+        let engine = Arc::new(RulesEngine::new(&dir));
+        let pipeline = Arc::new(MessagePipeline::new());
+        let bus = Arc::new(EventBus::new());
+        bus.set_pipeline(pipeline.clone());
+        engine.attach(pipeline.clone(), bus.clone(), None);
+        assert_eq!(engine.load_now().packs.len(), 1);
+
+        let mut media = serde_json::json!({
+            "chat_id": "c1",
+            "media": { "media_type": "image", "mime_type": "image/png" },
+            "text": "my secret caption",
+        });
+        pipeline
+            .process_outbound_value("test", &mut media)
+            .await
+            .unwrap();
+        assert_eq!(media["text"], "[redacted]");
+        let hits = engine.hits().recent(5);
+        assert!(
+            hits.iter()
+                .any(|h| h.rule == "censor" && h.direction == "outbound")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

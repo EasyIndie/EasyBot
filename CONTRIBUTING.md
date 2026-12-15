@@ -101,6 +101,22 @@ cargo test -p e2e-tests
 - **E2E tests**: In `tests/e2e/tests/`. These spawn the full gateway with mock servers.
 - **Integration tests**: In `tests/integration/`. These test the plugin system.
 
+### 本地验证与 Windows 限制
+
+发版前的完整门禁是 `bash scripts/release-preflight.sh`（CI 在 **ubuntu** 上执行，为权威结果）。
+它还能在本地补充以下两项，**以 CI 为准**：
+
+- `cargo check -p easybot-core --no-default-features`（core 在关掉 `plugin-system` 时必需可编译；
+  `--workspace` 下 `plugin-sign` 会统一开启该 feature，可能遮住问题）
+- 插件侧：`tests/conformance.rs`（任何改动后 `cargo test --test conformance` 必须通过）
+
+在 **Windows（Git Bash/MSYS）** 上本地跑 `release-preflight.sh` 会因 POSIX 语义差异失败，
+**不是代码问题**：`chmod 600` 在 NTFS 上不生效（`test-commercial-launch-gate.sh` 的权限校验）、
+`timeout` 属于 GNU coreutils（macOS 无）、环境常缺 `sqlite3` CLI 与 Python。
+本机可用等价替代验证：`cargo test --workspace --features "default,plugin-system" --locked`、
+`cargo clippy --workspace --features "default,plugin-system" --all-targets -- -D warnings`、
+`cargo fmt --all --check`，其余交给 PR CI。
+
 ## Pull Request Process
 
 1. Fork the repository and create a feature branch.

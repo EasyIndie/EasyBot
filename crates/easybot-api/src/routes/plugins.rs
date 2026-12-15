@@ -656,3 +656,96 @@ pub async fn check_update(
         .collect();
     Ok(Json(CheckUpdateResponse { plugins }))
 }
+
+/// 撤销列表状态（#279）
+#[derive(Serialize, ToSchema)]
+pub struct RevocationStatusResponse {
+    /// 已接受最高序号
+    pub accepted_sequence: u64,
+    /// 已接受列表生成时间（RFC 3339）
+    pub generated_at: Option<String>,
+    /// 已接受列表过期时间（RFC 3339）
+    pub expires_at: Option<String>,
+    /// 当前是否过期
+    pub stale: bool,
+    /// 已生效撤销记录数（本地 + 远端并集）
+    pub revoked_count: usize,
+}
+
+/// `POST /api/v1/plugins/revocations/refresh` 响应
+#[derive(Serialize, ToSchema)]
+pub struct RevocationRefreshResponse {
+    /// 已接受最高序号
+    pub accepted_sequence: u64,
+    /// 本次新增撤销记录数
+    pub added: usize,
+    /// 列表生成时间
+    pub generated_at: Option<String>,
+    /// 列表过期时间
+    pub expires_at: Option<String>,
+    /// 刷新后是否过期
+    pub stale: bool,
+}
+
+impl From<easybot_core::plugin::manager::RevocationStatus> for RevocationStatusResponse {
+    fn from(s: easybot_core::plugin::manager::RevocationStatus) -> Self {
+        Self {
+            accepted_sequence: s.accepted_sequence,
+            generated_at: s.generated_at,
+            expires_at: s.expires_at,
+            stale: s.stale,
+            revoked_count: s.revoked_count,
+        }
+    }
+}
+
+/// 当前撤销列表状态（#279）
+#[utoipa::path(
+    get,
+    path = "/api/v1/plugins/revocations",
+    tag = "Plugins",
+    responses(
+        (status = 200, description = "Current revocation list status", body = RevocationStatusResponse)
+    )
+)]
+pub async fn get_revocations(
+    State(state): State<AppState>,
+) -> Result<Json<RevocationStatusResponse>, ApiError> {
+    let manager = plugin_manager(&state)?;
+    Ok(Json(manager.revocation_status().into()))
+}
+
+/// 刷新官方签名撤销列表（拉取 plugins.revocationListUrl → 验签 → 防回滚应用；#279）
+#[utoipa::path(
+    post,
+    path = "/api/v1/plugins/revocations/refresh",
+    tag = "Plugins",
+    responses(
+        (status = 200, description = "Refreshed revocation list", body = RevocationRefreshResponse),
+        (status = 400, description = "Not configured / invalid URL / signature verification failed")
+    )
+)]
+pub async fn refresh_revocations(
+    State(state): State<AppState>,
+    Extension(actor): Extension<AuthInfo>,
+) -> Result<Json<RevocationRefreshResponse>, ApiError> {
+    let manager = plugin_manager(&state)?;
+    state
+        .auth_manager
+        .record_audit(
+            &actor.id,
+            "plugins.revocations.refresh",
+            "revocations",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(|error| ApiError(GatewayError::Internal(error)))?;
+    let outcome = manager.refresh_revocations().await.map_err(plugin_error)?;
+    Ok(Json(RevocationRefreshResponse {
+        accepted_sequence: outcome.accepted_sequence,
+        added: outcome.added,
+        generated_at: outcome.generated_at,
+        expires_at: outcome.expires_at,
+        stale: outcome.stale,
+    }))
+}

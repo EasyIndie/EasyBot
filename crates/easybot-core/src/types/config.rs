@@ -68,6 +68,24 @@ pub struct PluginConfig {
     /// 多源目录合并查询，`publisher/name` 唯一限定插件。
     #[serde(default = "default_registries")]
     pub registries: Vec<RegistryConfig>,
+
+    /// 官方签名撤销列表的 URL（#279）。为空 = 仅支持本地 `plugin revocations-import`。
+    /// 列表为 `RevocationList` JSON（签名 + 序号单调防回滚）。
+    #[serde(default)]
+    pub revocation_list_url: Option<String>,
+
+    /// 校验撤销列表签名的发布者（取其 `trustedPublishers` 公钥；默认 EasyIndie）
+    #[serde(default = "default_revocation_publisher")]
+    pub revocation_publisher: String,
+
+    /// 非生产模式下允许在撤销列表过期时继续安装（默认拒绝；生产模式始终拒绝，
+    /// 且任何模式都不能覆盖本地已确认的撤销记录）
+    #[serde(default)]
+    pub allow_stale_revocations: bool,
+}
+
+fn default_revocation_publisher() -> String {
+    "EasyIndie".to_string()
 }
 
 impl Default for PluginConfig {
@@ -79,6 +97,9 @@ impl Default for PluginConfig {
             allow_untrusted: false,
             trusted_publishers: default_trusted_publishers(),
             registries: default_registries(),
+            revocation_list_url: None,
+            revocation_publisher: default_revocation_publisher(),
+            allow_stale_revocations: false,
         }
     }
 }

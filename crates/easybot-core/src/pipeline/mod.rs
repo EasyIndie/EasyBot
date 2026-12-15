@@ -95,6 +95,7 @@ impl FlowMessage {
                 .payload
                 .get("message")
                 .and_then(|m| m.get("text"))
+                .or_else(|| self.payload.get("text"))
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string()),
         }
@@ -448,9 +449,7 @@ impl MessagePipeline {
         bus.publish(event)
     }
 
-    /// 出站处理：Guard → Transform（在 `AdapterManager::send_message` 内、调用适配器前）
-    ///
-    /// 阻断 → 返回 [`GatewayError::Blocked`]；改写在参数上原位生效。
+    /// 出站处理（文本参数便捷入口）：见 [`process_outbound_value`]
     pub async fn process_outbound(
         &self,
         platform: &str,
@@ -459,11 +458,36 @@ impl MessagePipeline {
         if self.is_empty() {
             return Ok(());
         }
+        let mut payload = serde_json::to_value(&*params).unwrap_or(serde_json::Value::Null);
+        self.process_outbound_value(platform, &mut payload).await?;
+        match serde_json::from_value::<SendTextParams>(payload) {
+            Ok(rewritten) => *params = rewritten,
+            Err(e) => {
+                self.metrics
+                    .transform_failures
+                    .fetch_add(1, Ordering::Relaxed);
+                warn!(error = %e, "outbound transform produced invalid params; keeping original");
+            }
+        }
+        Ok(())
+    }
+
+    /// 出站处理（泛型 JSON 入口，E10 / #278）：文本 / 媒体 / 媒体组 / 交互式消息共用。
+    ///
+    /// Guard 阻断 → [`GatewayError::Blocked`]；Transform 改写原地生效（反序列化校验由调用方做）。
+    pub async fn process_outbound_value(
+        &self,
+        platform: &str,
+        payload: &mut serde_json::Value,
+    ) -> Result<(), GatewayError> {
+        if self.is_empty() {
+            return Ok(());
+        }
         let mut msg = FlowMessage {
             direction: FlowDirection::Outbound,
             event_type: event_types::MESSAGE_OUTBOUND.to_string(),
             source: platform.to_string(),
-            payload: serde_json::to_value(&*params).unwrap_or(serde_json::Value::Null),
+            payload: payload.clone(),
         };
         let started = Instant::now();
         let guards = self.guards.read().unwrap().clone();
@@ -542,16 +566,7 @@ impl MessagePipeline {
             }
         }
 
-        // 写回改写后的参数（反序列化失败 → 保留原参数，不丢消息）
-        match serde_json::from_value::<SendTextParams>(msg.payload) {
-            Ok(rewritten) => *params = rewritten,
-            Err(e) => {
-                self.metrics
-                    .transform_failures
-                    .fetch_add(1, Ordering::Relaxed);
-                warn!(error = %e, "outbound transform produced invalid params; keeping original");
-            }
-        }
+        *payload = msg.payload;
         Ok(())
     }
 
@@ -874,6 +889,77 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(params.message.text, "HI");
+    }
+
+    #[tokio::test]
+    async fn outbound_value_media_guard_block_and_transform_rewrite() {
+        struct GuardByChat;
+        #[async_trait]
+        impl MessageHook for GuardByChat {
+            fn name(&self) -> &str {
+                "guard-chat"
+            }
+            async fn guard(&self, msg: &mut FlowMessage) -> HookDecision {
+                if msg.chat_id().as_deref() == Some("blocked-chat") {
+                    HookDecision::Block {
+                        reason: "chat blocked".into(),
+                    }
+                } else {
+                    HookDecision::Allow
+                }
+            }
+        }
+        struct UpperCaption;
+        #[async_trait]
+        impl MessageHook for UpperCaption {
+            fn name(&self) -> &str {
+                "upper-caption"
+            }
+            async fn transform(&self, msg: &mut FlowMessage) -> TransformOutcome {
+                if let Some(t) = msg.text() {
+                    // 媒体/交互式参数：文本在顶层 `text`
+                    if msg.payload.get("message").is_none() {
+                        msg.payload["text"] = serde_json::json!(t.to_uppercase());
+                        return TransformOutcome::Changed;
+                    }
+                }
+                TransformOutcome::Unchanged
+            }
+        }
+        let pipeline = MessagePipeline::new();
+        pipeline.set_hooks(vec![Arc::new(GuardByChat)], vec![Arc::new(UpperCaption)]);
+
+        // 媒体参数（SendMediaParams 形状）：Guard 阻断
+        let mut media = serde_json::json!({
+            "chat_id": "blocked-chat",
+            "media": { "media_type": "image", "mime_type": "image/png" },
+            "text": "caption",
+        });
+        let err = pipeline.process_outbound_value("test", &mut media).await;
+        assert!(matches!(err, Err(GatewayError::Blocked(_))), "{err:?}");
+
+        // 媒体组 / 交互式：放行 + Transform 改写顶层 text
+        let mut group = serde_json::json!({
+            "chat_id": "c1",
+            "media": [],
+            "text": "hello",
+        });
+        pipeline
+            .process_outbound_value("test", &mut group)
+            .await
+            .unwrap();
+        assert_eq!(group["text"], "HELLO");
+
+        let mut inter = serde_json::json!({
+            "chat_id": "c1",
+            "text": "ping",
+            "keyboard": { "rows": [] },
+        });
+        pipeline
+            .process_outbound_value("test", &mut inter)
+            .await
+            .unwrap();
+        assert_eq!(inter["text"], "PING");
     }
 
     #[test]

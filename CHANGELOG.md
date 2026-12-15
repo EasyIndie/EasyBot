@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Added
+
+- **插件生态后续（#276–#279）**：
+  - 规则管理页（`#276`）：管理后台「规则」页签——规则包列表/解析错误/快照代次、命中日志、重新加载按钮（`POST /api/v1/rules/reload`）
+  - Windows Job Object 超限实测（`#277`）：`ipc-mock-plugin` 支持 `IPC_MOCK_HOG_MB`；`tests/windows_job_object.rs` + CI `windows-job-object` job
+  - 出站媒体/媒体组/交互式消息过 Guard/Transform（`#278`）：`MessagePipeline::process_outbound_value`、
+    `AdapterManager::apply_outbound_pipeline` 统一四个发送入口；`FlowMessage::text` 支持顶层 `text`；
+    规则 `rewrite` 同步支持
+  - 官方撤销列表分发/刷新与过期策略（`#279`）：`plugins.revocationListUrl / revocationPublisher / allowStaleRevocations`；
+    `plugin revocations-refresh`；`GET /api/v1/plugins/revocations` + `POST /api/v1/plugins/revocations/refresh`；
+    生产模式过期列表拒绝安装（本地已确认撤销记录不受影响）
+- `plugin update` 支持 `publisher/name` 限定；`plugin info` 展示 targets/changelog；`plugin check-update`
+- 文档：`docs/15`、`docs/16`、`README`、`CONTRIBUTING` 同步新模板与 Windows 本地 preflight 限制
+
 ## [0.0.54] - 2026-12-15
 
 ### Fixed

@@ -723,6 +723,14 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/plugins/check-update",
             post(routes::plugins::check_update).layer(RequestBodyLimitLayer::new(4 * 1024)),
+        )
+        .route(
+            "/plugins/revocations",
+            get(routes::plugins::get_revocations),
+        )
+        .route(
+            "/plugins/revocations/refresh",
+            post(routes::plugins::refresh_revocations).layer(RequestBodyLimitLayer::new(4 * 1024)),
         );
 
     // ── 规则包（Rules）与命中日志（E13，不依赖 plugin-system 特性）──

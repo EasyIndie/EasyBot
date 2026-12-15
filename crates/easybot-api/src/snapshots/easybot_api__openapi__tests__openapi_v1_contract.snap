@@ -4077,6 +4077,151 @@ expression: "ApiDoc::openapi()"
         }
       }
     },
+    "/api/v1/plugins/revocations": {
+      "get": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "当前撤销列表状态（#279）",
+        "operationId": "get_revocations",
+        "responses": {
+          "200": {
+            "description": "Current revocation list status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevocationStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/revocations/refresh": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "刷新官方签名撤销列表（拉取 plugins.revocationListUrl → 验签 → 防回滚应用；#279）",
+        "operationId": "refresh_revocations",
+        "responses": {
+          "200": {
+            "description": "Refreshed revocation list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevocationRefreshResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not configured / invalid URL / signature verification failed"
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks the required permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global, IP, or subject quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable metering, quota, storage, or adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/plugins/{name}": {
       "delete": {
         "tags": [
@@ -8530,6 +8675,10 @@ expression: "ApiDoc::openapi()"
         "type": "object",
         "description": "插件系统配置（`plugins:` 段）",
         "properties": {
+          "allowStaleRevocations": {
+            "type": "boolean",
+            "description": "非生产模式下允许在撤销列表过期时继续安装（默认拒绝；生产模式始终拒绝，\n且任何模式都不能覆盖本地已确认的撤销记录）"
+          },
           "allowUntrusted": {
             "type": "boolean",
             "description": "允许未受信任发布者/未签名插件（生产门禁豁免；默认 false）。\n开启等同于信任全部插件，仅应在受控环境（离线部署/开发）使用。"
@@ -8548,6 +8697,17 @@ expression: "ApiDoc::openapi()"
               "$ref": "#/components/schemas/RegistryConfig"
             },
             "description": "插件注册源列表（Homebrew Taps 模型；官方市场为默认源）。\n多源目录合并查询，`publisher/name` 唯一限定插件。"
+          },
+          "revocationListUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "官方签名撤销列表的 URL（#279）。为空 = 仅支持本地 `plugin revocations-import`。\n列表为 `RevocationList` JSON（签名 + 序号单调防回滚）。"
+          },
+          "revocationPublisher": {
+            "type": "string",
+            "description": "校验撤销列表签名的发布者（取其 `trustedPublishers` 公钥；默认 EasyIndie）"
           },
           "trustedPublishers": {
             "type": "object",
@@ -8986,6 +9146,86 @@ expression: "ApiDoc::openapi()"
             "format": "int64",
             "description": "会话保留天数（默认 365）",
             "minimum": 0
+          }
+        }
+      },
+      "RevocationRefreshResponse": {
+        "type": "object",
+        "description": "`POST /api/v1/plugins/revocations/refresh` 响应",
+        "required": [
+          "accepted_sequence",
+          "added",
+          "stale"
+        ],
+        "properties": {
+          "accepted_sequence": {
+            "type": "integer",
+            "format": "int64",
+            "description": "已接受最高序号",
+            "minimum": 0
+          },
+          "added": {
+            "type": "integer",
+            "description": "本次新增撤销记录数",
+            "minimum": 0
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "列表过期时间"
+          },
+          "generated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "列表生成时间"
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "刷新后是否过期"
+          }
+        }
+      },
+      "RevocationStatusResponse": {
+        "type": "object",
+        "description": "撤销列表状态（#279）",
+        "required": [
+          "accepted_sequence",
+          "stale",
+          "revoked_count"
+        ],
+        "properties": {
+          "accepted_sequence": {
+            "type": "integer",
+            "format": "int64",
+            "description": "已接受最高序号",
+            "minimum": 0
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "已接受列表过期时间（RFC 3339）"
+          },
+          "generated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "已接受列表生成时间（RFC 3339）"
+          },
+          "revoked_count": {
+            "type": "integer",
+            "description": "已生效撤销记录数（本地 + 远端并集）",
+            "minimum": 0
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "当前是否过期"
           }
         }
       },
