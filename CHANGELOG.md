@@ -16,6 +16,7 @@
     `plugins_dir` 路径（不再暴露宿主绝对路径）
   - API 文档页：移除底部 OpenAPI 原始规格面板；顶部按钮改为「复制 OpenAPI 规格」/
     「下载 OpenAPI 规格」（en-US 同步）
+  - CLI：安装规则包（kind: rules）不再误报 "This install is signature-verified."
 - **第五类长期缺口推进**：
   - 内置 TLS termination：`server.tls.enabled + certFile/keyFile`（PEM 链+私钥、ALPN h2/http1.1、
     rustls 0.23；`TlsListener` + rate_limit 识别 TLS 连接 IP）；生产门禁/启动校验更新
