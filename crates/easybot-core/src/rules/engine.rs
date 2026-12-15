@@ -557,10 +557,16 @@ impl RulesEngine {
                 if !path.is_dir() || path == dir {
                     continue;
                 }
+                // 仅用 serde_yaml 读 kind 字段（不依赖 plugin-system 特性下的 plugin 模块，
+                // 保证 easybot-core --no-default-features 可编译）
                 let is_rules_pack = std::fs::read_to_string(path.join("plugin.yaml"))
                     .ok()
-                    .and_then(|t| crate::plugin::manifest::PluginManifest::from_yaml(&t).ok())
-                    .map(|m| m.is_rules())
+                    .and_then(|t| serde_yaml::from_str::<serde_json::Value>(&t).ok())
+                    .and_then(|v| {
+                        v.get("kind")
+                            .and_then(|k| k.as_str())
+                            .map(|k| k.eq_ignore_ascii_case("rules"))
+                    })
                     .unwrap_or(false);
                 if is_rules_pack && let Ok(sub) = std::fs::read_dir(path.join("rules")) {
                     for f in sub.flatten() {

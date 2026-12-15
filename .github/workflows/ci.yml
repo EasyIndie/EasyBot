@@ -136,6 +136,12 @@ jobs:
       - name: Check (${{ matrix.features }})
         run: bash scripts/ci-step.sh "feature check" cargo check --workspace ${{ matrix.features }} --locked
 
+      # --workspace 下 plugin-sign 会开启 easybot-core/plugin-system（feature 统一），
+      # 遮住「core 单独 --no-default-features 编不过」。（#281 回归）
+      - name: Check easybot-core standalone (no default features)
+        if: matrix.label == 'minimal'
+        run: bash scripts/ci-step.sh "core feature check" cargo check -p easybot-core --no-default-features --locked
+
   # ── Disaster recovery: backup integrity and restore drill ──────────
   disaster-recovery:
     runs-on: ubuntu-latest
