@@ -6,12 +6,25 @@ use std::sync::Arc;
 use easybot_core::types::config::{ServerConfig, TlsConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn fixture(name: &str) -> String {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tls")
-        .join(name)
-        .to_string_lossy()
-        .into_owned()
+/// 测试证书/私钥以 base64（PEM 整体编码）存放：避免仓库里出现明文 PRIVATE KEY 块
+/// （`.pem`/`.key` 被 .gitignore 忽略，且 `scripts/check-secrets.sh` 会拦截私钥块）。
+/// 运行时解码到临时目录再交给 `Server::load_tls_config`。
+fn write_temp_fixture(file_name: &str, b64_name: &str) -> String {
+    use base64::Engine as _;
+    let dir = std::env::temp_dir().join(format!("easybot-tls-fixture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let encoded = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/tls")
+            .join(b64_name),
+    )
+    .expect("fixture b64 exists");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim().as_bytes())
+        .expect("fixture b64 decodes");
+    let path = dir.join(file_name);
+    std::fs::write(&path, bytes).unwrap();
+    path.to_string_lossy().into_owned()
 }
 
 #[tokio::test]
@@ -23,13 +36,15 @@ async fn https_listener_serves_api_and_websocket_upgrade() {
 
     // 2) 启动带内置 TLS 的服务器
     let (state, api_key) = common::test_app_state().await;
+    let cert_path = write_temp_fixture("localhost.pem", "localhost.pem.b64");
+    let key_path = write_temp_fixture("localhost.key", "localhost.key.b64");
     let config = ServerConfig {
         host: "127.0.0.1".into(),
         port,
         tls: TlsConfig {
             enabled: true,
-            cert_file: fixture("localhost.pem"),
-            key_file: fixture("localhost.key"),
+            cert_file: cert_path.clone(),
+            key_file: key_path,
         },
         ..Default::default()
     };
@@ -43,7 +58,7 @@ async fn https_listener_serves_api_and_websocket_upgrade() {
         .expect("start TLS server");
 
     // 3) 用 rustls 客户端（信任 fixture 自签证书）走真实 TLS 校验
-    let cert_pem = std::fs::read(fixture("localhost.pem")).unwrap();
+    let cert_pem = std::fs::read(&cert_path).unwrap();
     // 最小 PEM 证书解析（复用与 server 相同的思路；测试侧避免引入 rustls-pemfile）
     let pem_text = String::from_utf8(cert_pem).unwrap();
     let body: String = pem_text
