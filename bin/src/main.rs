@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 mod bots_cli;
 mod doctor;
+mod i18n;
 mod logging;
 
 #[cfg(feature = "plugin-system")]
@@ -52,6 +53,10 @@ struct Cli {
     /// 强制执行生产环境安全门禁（也可设置 EASYBOT_ENV=production）
     #[arg(long)]
     production: bool,
+
+    /// 输出语言（zh-CN | en-US；也可用 EASYBOT_LANG；默认 zh-CN）
+    #[arg(long, global = true)]
+    lang: Option<String>,
 }
 
 /// EasyBot 子命令
@@ -179,6 +184,7 @@ fn cleanup_old_logs(
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    i18n::init(cli.lang.as_deref());
 
     // ── 处理更新相关子命令（独立运行，不启动网关）──
     match &cli.command {

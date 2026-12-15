@@ -7,6 +7,7 @@
 //! 写入 `.trust`；显式 `plugin trust <publisher>` 才加入。更新默认显式、
 //! 默认 pin 当前版本，`--latest`/`--channel` 才跨版本。
 
+use crate::tr;
 use clap::Subcommand;
 use easybot_core::plugin::registry::types::PluginChannel;
 use easybot_core::plugin::{InstallRequest, PluginManager, UpdateOptions};
@@ -622,7 +623,7 @@ async fn pack(
 
     let dir = manager.plugins_dir().join(name);
     if !dir.is_dir() {
-        anyhow::bail!("插件未安装：{name}（{} 不存在）", dir.display());
+        anyhow::bail!(tr!("插件未安装：{}（{} 不存在）", name, dir.display()));
     }
     let manifest_text = std::fs::read_to_string(dir.join("plugin.yaml"))?;
     let manifest: easybot_core::plugin::manifest::PluginManifest =
@@ -631,13 +632,17 @@ async fn pack(
     let key_b64 = key_b64
         .map(|s| s.to_string())
         .or_else(|| std::env::var("EASYBOT_BUNDLE_SIGNING_KEY").ok())
-        .ok_or_else(|| anyhow::anyhow!("缺少发布者私钥：--key 或 EASYBOT_BUNDLE_SIGNING_KEY"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(tr!("缺少发布者私钥：--key 或 EASYBOT_BUNDLE_SIGNING_KEY"))
+        })?;
     let signing_key = parse_signing_key(key_b64.trim())?;
 
     let publisher = match publisher {
         Some(p) => p.to_string(),
         None => manifest.author.clone().ok_or_else(|| {
-            anyhow::anyhow!("无法确定发布者：请用 --publisher 指定（plugin.yaml 无 author）")
+            anyhow::anyhow!(tr!(
+                "无法确定发布者：请用 --publisher 指定（plugin.yaml 无 author）"
+            ))
         })?,
     };
 
@@ -646,7 +651,7 @@ async fn pack(
     for spec in extras {
         let (t, p) = spec
             .split_once('=')
-            .ok_or_else(|| anyhow::anyhow!("--artifact 需为 <triple>=<path>：{spec}"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr!("--artifact 需为 <triple>=<path>：{}", spec)))?;
         extra_artifacts.push((t.to_string(), PathBuf::from(p)));
     }
 
@@ -657,19 +662,29 @@ async fn pack(
     std::fs::write(&out_path, &bytes)?;
 
     println!(
-        "已打包 Bundle: {} ({} 字节, {} 个平台)",
-        out_path.display(),
-        bytes.len(),
-        extra_artifacts.len() + 1
+        "{}",
+        tr!(
+            "已打包 Bundle: {} ({} 字节, {} 个平台)",
+            out_path.display(),
+            bytes.len(),
+            extra_artifacts.len() + 1
+        )
     );
-    println!("  发布者: {publisher}");
+    println!("{}", tr!("  发布者: {}", publisher));
     println!(
-        "  公钥: {}",
-        encode_public_key(&signing_key.verifying_key())
+        "{}",
+        tr!(
+            "  公钥: {}",
+            encode_public_key(&signing_key.verifying_key())
+        )
     );
     println!(
-        "  离线安装: easybot plugin install {name} --file {}",
-        out_path.display()
+        "{}",
+        tr!(
+            "  离线安装: easybot plugin install {} --file {}",
+            name,
+            out_path.display()
+        )
     );
     Ok(())
 }
@@ -691,7 +706,7 @@ async fn conformance(
 
     let dir = manager.plugins_dir().join(name);
     if !dir.is_dir() {
-        anyhow::bail!("插件未安装：{name}（{} 不存在）", dir.display());
+        anyhow::bail!(tr!("插件未安装：{}（{} 不存在）", name, dir.display()));
     }
     let manifest: PluginManifest =
         serde_yaml::from_str(&std::fs::read_to_string(dir.join("plugin.yaml"))?)?;
@@ -700,7 +715,7 @@ async fn conformance(
         .or_else(|_| manifest.library_path(&dir))
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     if !entry.exists() {
-        anyhow::bail!("入口不存在：{}", entry.display());
+        anyhow::bail!(tr!("入口不存在：{}", entry.display()));
     }
 
     let platform = manifest.name.clone();
@@ -774,17 +789,21 @@ async fn conformance(
         )?;
     }
     if !passed {
-        anyhow::bail!("conformance 未通过：{name}（见上方断言信息）");
+        anyhow::bail!(tr!("conformance 未通过：{}（见上方断言信息）", name));
     }
     println!(
-        "conformance 通过：{name}（{} 项能力，来源 {}）{}",
-        doc.results.len(),
-        source,
-        if write {
-            "；已写 conformance.json"
-        } else {
-            ""
-        }
+        "{}",
+        tr!(
+            "conformance 通过：{}（{} 项能力，来源 {}）{}",
+            name,
+            doc.results.len(),
+            source,
+            if write {
+                tr!("；已写 conformance.json")
+            } else {
+                String::new()
+            }
+        )
     );
     Ok(())
 }
@@ -792,7 +811,13 @@ async fn conformance(
 /// 撤销发布者公钥（E3）
 async fn revoke(manager: &PluginManager, publisher: &str, public_key: &str) -> anyhow::Result<()> {
     manager.revoke_key(publisher, public_key.trim()).await?;
-    println!("已撤销 {publisher} 的公钥（本地撤销记录 + .trust revoked）");
+    println!(
+        "{}",
+        tr!(
+            "已撤销 {} 的公钥（本地撤销记录 + .trust revoked）",
+            publisher
+        )
+    );
     Ok(())
 }
 
@@ -810,7 +835,10 @@ async fn rotate(
     manager
         .rotate_key(publisher, old_key.trim(), new_key.trim(), &stmt)
         .await?;
-    println!("轮换已应用：{publisher} 新钥生效，旧钥已标记撤销");
+    println!(
+        "{}",
+        tr!("轮换已应用：{} 新钥生效，旧钥已标记撤销", publisher)
+    );
     Ok(())
 }
 
@@ -825,8 +853,12 @@ async fn import_revocations(
         serde_json::from_str(&text)?;
     let outcome = manager.import_revocation_list(&list, official_key.trim())?;
     println!(
-        "撤销列表已导入：序号 {}，新增 {} 条撤销记录",
-        outcome.accepted_sequence, outcome.added
+        "{}",
+        tr!(
+            "撤销列表已导入：序号 {}，新增 {} 条撤销记录",
+            outcome.accepted_sequence,
+            outcome.added
+        )
     );
     Ok(())
 }
@@ -870,11 +902,14 @@ async fn check_update(manager: &PluginManager) -> anyhow::Result<()> {
 async fn refresh_revocations(manager: &PluginManager) -> anyhow::Result<()> {
     let outcome = manager.refresh_revocations().await?;
     println!(
-        "撤销列表已刷新：序号 {}（新增 {} 条），expiresAt={}，stale={}",
-        outcome.accepted_sequence,
-        outcome.added,
-        outcome.expires_at.as_deref().unwrap_or("-"),
-        outcome.stale
+        "{}",
+        tr!(
+            "撤销列表已刷新：序号 {}（新增 {} 条），expiresAt={}，stale={}",
+            outcome.accepted_sequence,
+            outcome.added,
+            outcome.expires_at.as_deref().unwrap_or("-"),
+            outcome.stale
+        )
     );
     Ok(())
 }

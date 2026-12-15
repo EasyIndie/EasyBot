@@ -4,6 +4,7 @@
 //!   一次性列出所有问题与修复建议；`--json` 供 CI。
 //! - `status`：**在线**读取运行中实例（`/health` + `/bots`），需要 API Key。
 
+use crate::tr;
 use easybot_core::config::{BotConfig, BotsFile, EasyBotPaths};
 use std::path::Path;
 
@@ -80,8 +81,8 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
     } else {
         Check::warn(
             "config_file",
-            format!("{} 不存在（将使用内置默认值）", paths.config_file.display()),
-            "运行 `easybot --init` 生成默认配置",
+            tr!("{} 不存在（将使用内置默认值）", paths.config_file.display()),
+            tr!("运行 `easybot --init` 生成默认配置"),
         )
     });
 
@@ -102,8 +103,11 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
     } else {
         Check::error(
             "legacy_adapters",
-            format!("gateway.yaml 仍包含 adapters:（{legacy:?}）—— 自 RFC-0002 起会拒绝启动"),
-            "运行 `easybot bots import` 后删除 adapters: 段",
+            tr!(
+                "gateway.yaml 仍包含 adapters:（{}）—— 自 RFC-0002 起会拒绝启动",
+                format!("{legacy:?}")
+            ),
+            tr!("运行 `easybot bots import` 后删除 adapters: 段"),
         )
     });
 
@@ -116,13 +120,13 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
             if file.bots.is_empty() {
                 Check::warn(
                     "bots_yaml",
-                    "bots.yaml 存在但没有 bot 定义",
-                    "在管理后台 Bots 页新建，或 `easybot bots add --id … --platform …`",
+                    tr!("bots.yaml 存在但没有 bot 定义"),
+                    tr!("在管理后台 Bots 页新建，或 `easybot bots add --id … --platform …`"),
                 )
             } else {
                 Check::ok(
                     "bots_yaml",
-                    format!("{} 个 bot（{} 启用）", file.bots.len(), enabled),
+                    tr!("{} 个 bot（{} 启用）", file.bots.len(), enabled),
                 )
             }
         }
@@ -131,14 +135,14 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
         {
             Check::warn(
                 "bots_yaml",
-                format!("{} 不存在", paths.bots_file.display()),
-                "在管理后台 Bots 页新建，或 `easybot bots import` / `easybot bots add …`",
+                tr!("{} 不存在", paths.bots_file.display()),
+                tr!("在管理后台 Bots 页新建，或 `easybot bots import` / `easybot bots add …`"),
             )
         }
         Err(error) => Check::error(
             "bots_yaml",
             error.to_string(),
-            "修复 bots.yaml（`easybot doctor` 会列出全部校验问题）",
+            tr!("修复 bots.yaml（`easybot doctor` 会列出全部校验问题）"),
         ),
     };
     checks.push(bots_check);
@@ -154,7 +158,7 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
             } else {
                 Check::error(
                     "bots_yaml_permissions",
-                    format!("权限 {mode:o} 过宽（可能含凭据）"),
+                    tr!("权限 {} 过宽（可能含凭据）", format!("{mode:o}")),
                     format!("chmod 600 {}", paths.bots_file.display()),
                 )
             });
@@ -189,12 +193,12 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
             })
             .unwrap_or(false);
     checks.push(if password_set {
-        Check::ok("admin_password", "已配置")
+        Check::ok("admin_password", tr!("已配置"))
     } else {
         Check::warn(
             "admin_password",
-            "未配置管理后台密码（/admin 登录会被拒绝）",
-            "设置 EASYBOT_ADMIN_PASSWORD 或 server.adminPassword",
+            tr!("未配置管理后台密码（/admin 登录会被拒绝）"),
+            tr!("设置 EASYBOT_ADMIN_PASSWORD 或 server.adminPassword"),
         )
     });
 
@@ -229,14 +233,19 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
                 c.detail
             );
             if let Some(hint) = &c.hint {
-                println!("        ↳ 修复：{hint}");
+                println!("{}", tr!("        ↳ 修复：{}", hint));
             }
         }
         let errors = checks.iter().filter(|c| c.level == Level::Error).count();
         let warns = checks.iter().filter(|c| c.level == Level::Warn).count();
         println!(
-            "\n{errors} 项错误 / {warns} 项警告 / {} 项检查",
-            checks.len()
+            "\n{}",
+            tr!(
+                "{} 项错误 / {} 项警告 / {} 项检查",
+                errors,
+                warns,
+                checks.len()
+            )
         );
     }
     Ok(has_error)
@@ -274,11 +283,12 @@ fn check_bot_platform(bot: &BotConfig, plugins: &[String]) -> Check {
     } else {
         Check::error(
             "bot.platform",
-            format!(
+            tr!(
                 "{}: 平台 '{}' 未注册（无内置支持/插件）",
-                bot.id, bot.platform
+                bot.id,
+                bot.platform
             ),
-            "安装对应插件，或修正 platform 拼写",
+            tr!("安装对应插件，或修正 platform 拼写"),
         )
     }
 }
@@ -286,12 +296,12 @@ fn check_bot_platform(bot: &BotConfig, plugins: &[String]) -> Check {
 fn check_bot_credential(bot: &BotConfig) -> Check {
     let credential_free = matches!(bot.platform.as_str(), "wechat");
     if bot.token.is_some() || bot.api_key.is_some() || bot.token_file.is_some() || credential_free {
-        Check::ok("bot.credential", format!("{}: 已配置", bot.id))
+        Check::ok("bot.credential", tr!("{}: 已配置", bot.id))
     } else {
         Check::warn(
             "bot.credential",
-            format!("{}: 未配置凭据（连接会失败）", bot.id),
-            "在 Bots 页填写 token，或 `easybot bots set … --token-env VAR`",
+            tr!("{}: 未配置凭据（连接会失败）", bot.id),
+            tr!("在 Bots 页填写 token，或 `easybot bots set … --token-env VAR`"),
         )
     }
 }
@@ -313,8 +323,8 @@ fn check_bot_data_dir(paths: &EasyBotPaths, bot: &BotConfig) -> Check {
         Ok(()) => Check::ok("bot.data_dir", format!("{}: {}", bot.id, dir.display())),
         Err(e) => Check::error(
             "bot.data_dir",
-            format!("{}: 无法创建 {}（{e}）", bot.id, dir.display()),
-            "检查目录权限，或在 bots.yaml 改 dataDir",
+            tr!("{}: 无法创建 {}（{}）", bot.id, dir.display(), e),
+            tr!("检查目录权限，或在 bots.yaml 改 dataDir"),
         ),
     }
 }
@@ -328,11 +338,16 @@ fn check_nofile(bot_count: usize) -> Check {
             return if limit < needed {
                 Check::warn(
                     "nofile",
-                    format!("ulimit -n = {limit}，{bot_count} 个 bot 建议 ≥ {needed}"),
-                    "提高 LimitNOFILE / ulimit -n（多 bot 场景常见瓶颈）",
+                    tr!(
+                        "ulimit -n = {}，{} 个 bot 建议 ≥ {}",
+                        limit,
+                        bot_count,
+                        needed
+                    ),
+                    tr!("提高 LimitNOFILE / ulimit -n（多 bot 场景常见瓶颈）"),
                 )
             } else {
-                Check::ok("nofile", format!("ulimit -n = {limit}（建议 ≥ {needed}）"))
+                Check::ok("nofile", tr!("ulimit -n = {}（建议 ≥ {}）", limit, needed))
             };
         }
     }
@@ -371,14 +386,14 @@ async fn check_storage(
                 Ok(version) => compare_schema(version),
                 Err(e) => Check::error(
                     "storage",
-                    format!("PostgreSQL 版本读取失败: {e}"),
-                    "检查 DATABASE_URL 权限",
+                    tr!("PostgreSQL 版本读取失败: {}", e),
+                    tr!("检查 DATABASE_URL 权限"),
                 ),
             },
             Err(e) => Check::error(
                 "storage",
-                format!("PostgreSQL 连接失败: {e}"),
-                "检查 DATABASE_URL / 网络 / 凭据",
+                tr!("PostgreSQL 连接失败: {}", e),
+                tr!("检查 DATABASE_URL / 网络 / 凭据"),
             ),
         };
     }
@@ -393,14 +408,14 @@ async fn check_storage(
             Ok(version) => compare_schema(version),
             Err(e) => Check::error(
                 "storage",
-                format!("SQLite 版本读取失败: {e}"),
-                "检查数据库文件权限",
+                tr!("SQLite 版本读取失败: {}", e),
+                tr!("检查数据库文件权限"),
             ),
         },
         Err(e) => Check::error(
             "storage",
-            format!("SQLite 无法打开 {}: {e}", db_path.display()),
-            "检查目录权限 / 磁盘空间",
+            tr!("SQLite 无法打开 {}: {}", db_path.display(), e),
+            tr!("检查目录权限 / 磁盘空间"),
         ),
     }
 }
@@ -412,14 +427,22 @@ fn compare_schema(version: i64) -> Check {
     } else if version < expected {
         Check::warn(
             "storage",
-            format!("schema v{version} < 二进制期望 v{expected}（启动时会自动迁移）"),
-            "备份后启动网关即可自动迁移",
+            tr!(
+                "schema v{} < 二进制期望 v{}（启动时会自动迁移）",
+                version,
+                expected
+            ),
+            tr!("备份后启动网关即可自动迁移"),
         )
     } else {
         Check::error(
             "storage",
-            format!("schema v{version} > 二进制期望 v{expected}（数据库比程序新）"),
-            "升级二进制，或从备份恢复数据库",
+            tr!(
+                "schema v{} > 二进制期望 v{}（数据库比程序新）",
+                version,
+                expected
+            ),
+            tr!("升级二进制，或从备份恢复数据库"),
         )
     }
 }
@@ -429,11 +452,11 @@ fn check_tls(tls: &easybot_core::types::config::TlsConfig) -> Check {
     if tls.enabled {
         Check::error(
             "tls",
-            "server.tls.enabled 不受支持（应用监听器仅 HTTP，配了证书也不会生效）",
-            "删除 server.tls.enabled，由 Caddy/nginx 终止 TLS 并反代到 127.0.0.1",
+            tr!("server.tls.enabled 不受支持（应用监听器仅 HTTP，配了证书也不会生效）"),
+            tr!("删除 server.tls.enabled，由 Caddy/nginx 终止 TLS 并反代到 127.0.0.1"),
         )
     } else {
-        Check::ok("tls", "HTTP 监听（TLS 由受信反向代理终止）")
+        Check::ok("tls", tr!("HTTP 监听（TLS 由受信反向代理终止）"))
     }
 }
 
@@ -446,17 +469,17 @@ fn check_port(host: &str, port: u16) -> Check {
     match std::net::TcpListener::bind((bind_host, port)) {
         Ok(listener) => {
             drop(listener);
-            Check::ok("port", format!("{bind_host}:{port} 可绑定"))
+            Check::ok("port", tr!("{}:{} 可绑定", bind_host, port))
         }
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Check::warn(
             "port",
-            format!("{bind_host}:{port} 已被占用"),
-            "若网关已在运行则正常；否则改 server.port",
+            tr!("{}:{} 已被占用", bind_host, port),
+            tr!("若网关已在运行则正常；否则改 server.port"),
         ),
         Err(e) => Check::error(
             "port",
-            format!("{bind_host}:{port} 绑定失败: {e}"),
-            "检查 server.host / 防火墙 / 权限（<1024 端口需 CAP_NET_BIND_SERVICE）",
+            tr!("{}:{} 绑定失败: {}", bind_host, port, e),
+            tr!("检查 server.host / 防火墙 / 权限（<1024 端口需 CAP_NET_BIND_SERVICE）"),
         ),
     }
 }
@@ -472,10 +495,9 @@ pub async fn run_status(
         .or_else(|| std::env::var("EASYBOT_API_KEY").ok())
         .filter(|k| !k.is_empty())
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "status 需要管理 API Key：--api-key <KEY> 或 EASYBOT_API_KEY\n\
-                 （`easybot api-key create --name ops --permissions adaptersread`）"
-            )
+            anyhow::anyhow!(tr!(
+                "status 需要管理 API Key：--api-key <KEY> 或 EASYBOT_API_KEY\n（`easybot api-key create --name ops --permissions adaptersread`）"
+            ))
         })?;
 
     let base = match api_url {
@@ -538,7 +560,7 @@ pub async fn run_status(
         .cloned()
         .unwrap_or_default();
     if list.is_empty() {
-        println!("（没有 bot 实例）");
+        println!("{}", tr!("（没有 bot 实例）"));
         return Ok(());
     }
     println!(
