@@ -562,11 +562,16 @@ mod example_pack_tests {
 
     #[test]
     fn repository_examples_are_valid_and_rule_plugin_covers_all_modes() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest_dir.join("../../examples");
+        let fixture = manifest_dir.join("../../tests/fixtures/rule-plugin");
         let mut modes = std::collections::BTreeSet::new();
-        for dir in ["rules/scenarios", "rules/rule-plugin/rules"] {
+        for (dir, record_modes) in [
+            (root.join("rules/scenarios"), false),
+            (fixture.join("rules"), true),
+        ] {
             let entries =
-                std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
+                std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
             let mut count = 0;
             for entry in entries.flatten() {
                 if entry.path().extension().and_then(|e| e.to_str()) != Some("yaml") {
@@ -576,11 +581,11 @@ mod example_pack_tests {
                 let text = std::fs::read_to_string(entry.path()).unwrap();
                 let pack = parse_and_validate(&text)
                     .unwrap_or_else(|e| panic!("{} must validate: {e}", entry.path().display()));
-                if dir == "rules/rule-plugin/rules" {
+                if record_modes {
                     modes.insert(format!("{:?}", pack.mode).to_lowercase());
                 }
             }
-            assert!(count > 0, "{dir} must contain YAML examples");
+            assert!(count > 0, "{} must contain YAML examples", dir.display());
         }
         assert!(modes.contains("guard"));
         assert!(modes.contains("transform"));

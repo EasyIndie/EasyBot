@@ -160,6 +160,22 @@ pub fn sign_rules_pack(
     })
 }
 
+/// 把规则包打成 store-only ZIP（供离线分发 / 市场规则包制品）：
+/// 包含 `plugin.yaml`、`rules/**/*.yaml` 及已存在的 `plugin.sig.json`。
+/// 条目路径均为相对路径并以 `/` 分隔（与包内 `pack_files` 一致）。
+pub fn build_rules_pack_zip(dir: &Path) -> Result<Vec<u8>, SigningError> {
+    let files = pack_files(dir)?;
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for (rel, path) in files {
+        entries.push((rel, std::fs::read(path)?));
+    }
+    let sig_path = dir.join("plugin.sig.json");
+    if sig_path.is_file() {
+        entries.push(("plugin.sig.json".to_string(), std::fs::read(sig_path)?));
+    }
+    Ok(crate::plugin::bundle::zip_write(&entries))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

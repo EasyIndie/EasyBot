@@ -274,17 +274,22 @@ easybot plugin install my-adapter --file my-adapter-0.1.0-bundle.zip
 
 ### 规则示例插件（`kind: rules`）
 
-仓库自带一个声明式规则示例插件 `examples/rules/rule-plugin/`（插件名 `easybot-hello-rules`），
-覆盖 Guard / Transform / Observe 三种模式与六类场景（敏感词拦截、消息过滤、命令别名、自动回复、
-关键词路由、群欢迎语、审计日志），可作为编写规则包的起点：
+官方规则示例插件已独立为仓库 [`EasyIndie/easybot-hello-rules`](https://github.com/EasyIndie/easybot-hello-rules)
+（插件名 `easybot-hello-rules`，7 个规则文件覆盖 Guard / Transform / Observe 与六类场景，已由 EasyIndie 密钥签名）：
 
 ```bash
-# 本地目录安装（示例已由 EasyIndie 签名 plugin.sig.json；自建规则包生产环境需用 easybot-plugin-sign rules-pack 签名）
-easybot plugin install easybot-hello-rules --file examples/rules/rule-plugin
-# 安装后在管理后台「规则」页查看/启停/查看命中日志；修改 rules/*.yaml 会热加载
+# 市场安装（需 EasyBot >= 0.0.57，支持 kind: rules 的 artifacts.rules ZIP 分发）
+easybot plugin install EasyIndie/easybot-hello-rules
+
+# 离线安装（GitHub Release 资产 easybot-hello-rules-1.0.0-rules.zip）
+easybot plugin install easybot-hello-rules --file easybot-hello-rules-1.0.0-rules.zip
+
+# 或从本仓库最小样例开始（examples/rules/rule-pack，单文件敏感词 Guard）
+easybot plugin install sensitive-words --file examples/rules/rule-pack
 ```
 
-规则包是声明式数据，无需编译、无可执行代码；详细 DSL 与签名见 `docs/16 plugin-guide.md`。
+安装后在管理后台「规则」页查看/启停/命中日志；修改 `rules/*.yaml` 会热加载。
+规则包是声明式数据，无需编译、无可执行代码；详细 DSL、签名与市场元数据格式见 `docs/16 plugin-guide.md`。
 
 ---
 

@@ -638,6 +638,22 @@ impl PluginManager {
                 .map(|e| e.eq_ignore_ascii_case("zip"))
                 .unwrap_or(false);
             if is_zip {
+                // 规则包 ZIP（市场/离线共用：plugin.yaml + rules/**/*.yaml + plugin.sig.json）
+                // 与适配器全平台 Bundle 共存：Bundle 的清单签名校验优先，失败且清单为 kind: rules 时按规则包处理。
+                let bytes = std::fs::read(file)?;
+                if super::bundle::verify_bundle_integrity(&bytes).is_err()
+                    && let Ok(entries) = super::bundle::zip_read(&bytes)
+                    && entries
+                        .get("plugin.yaml")
+                        .map(|b| {
+                            parse_manifest_yaml(&String::from_utf8_lossy(b))
+                                .map(|m| m.is_rules())
+                                .unwrap_or(false)
+                        })
+                        .unwrap_or(false)
+                {
+                    return self.install_rules_zip(&bytes, &req, None).await;
+                }
                 return self.install_from_bundle(file, &req).await;
             }
             return self.install_from_file(file, &req).await;
@@ -1192,6 +1208,158 @@ impl PluginManager {
         Ok(Some(parse_manifest_yaml(&content)?))
     }
 
+    /// 市场安装规则包（`easybot-plugin.json` 含 `kind: rules` / `artifacts.rules`）
+    ///
+    /// 制品是 store-only ZIP（`plugin.yaml` + `rules/**/*.yaml` + `plugin.sig.json`）。
+    /// 下载后校验 sha256（由 registry.download 完成），解包后复用 install_rules_pack：
+    /// DSL 校验 + RulePackSignature（摘要+验签+撤销+发布者信任）与离线安装完全一致。
+    async fn install_rules_pack_meta(
+        &self,
+        registry: Arc<dyn PluginRegistry>,
+        source: &PluginSource,
+        meta: &PluginVersionMeta,
+        trust: bool,
+        allow_downgrade: bool,
+        allow_same_version: bool,
+    ) -> Result<InstallOutcome, PluginManagerError> {
+        use super::registry::types::RULES_ARTIFACT_KEY;
+        let name = source.name.clone();
+        validate_name(&name)?;
+
+        if let Some(req) = &meta.requires
+            && let Some(range) = &req.easybot
+            && !check_easybot_range(range, env!("CARGO_PKG_VERSION"))
+        {
+            return Err(PluginManagerError::EasyBotVersionRequirement {
+                name: name.clone(),
+                range: range.clone(),
+                current: env!("CARGO_PKG_VERSION").to_string(),
+            });
+        }
+
+        let artifact = meta
+            .artifacts
+            .get(RULES_ARTIFACT_KEY)
+            .or_else(|| {
+                (meta.artifacts.len() == 1)
+                    .then(|| meta.artifacts.values().next())
+                    .flatten()
+            })
+            .ok_or_else(|| {
+                PluginManagerError::Other(format!(
+                    "rules pack '{name}' metadata has no '{RULES_ARTIFACT_KEY}' artifact"
+                ))
+            })?;
+
+        let installed = self.read_installed_manifest(&name).await?;
+        if let Some(inst) = &installed {
+            if inst.version == meta.version && !allow_same_version {
+                return Err(PluginManagerError::AlreadyInstalled(name.clone()));
+            }
+            if !allow_downgrade && is_newer_than(&inst.version, &meta.version) {
+                return Err(PluginManagerError::DowngradeNotAllowed {
+                    name: name.clone(),
+                    installed: inst.version.clone(),
+                    available: meta.version.clone(),
+                });
+            }
+        }
+
+        validate_artifact_url(&artifact.url)?;
+        let zip_name = artifact
+            .library
+            .clone()
+            .unwrap_or_else(|| format!("{name}-rules.zip"));
+        validate_library_name(&zip_name)?;
+
+        let staging = self.marketplace_tmp().await?;
+        let zip_path = staging.join(&zip_name);
+        let result = async {
+            registry
+                .download(artifact, &zip_path)
+                .await
+                .map_err(PluginManagerError::Registry)?;
+            let bytes = std::fs::read(&zip_path)?;
+            let req = InstallRequest {
+                qualified: name.clone(),
+                channel: meta.channel,
+                trust,
+                allow_downgrade,
+                file: None,
+            };
+            self.install_rules_zip(&bytes, &req, Some((&name, &meta.version)))
+                .await
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&staging);
+        let outcome = result?;
+
+        let mut targets: Vec<String> = meta.artifacts.keys().cloned().collect();
+        targets.sort();
+        let update_cache = super::update_cache::UpdateCache {
+            schema_version: 1,
+            latest_version: meta.version.clone(),
+            channel: meta.channel,
+            targets,
+            changelog: meta.changelog.clone(),
+            checked_at: chrono::Utc::now().timestamp_millis(),
+        };
+        let _ = update_cache.save(&self.plugins_dir.join(&name));
+        self.signature_cache.write().await.clear();
+        Ok(outcome)
+    }
+
+    /// 从规则包 ZIP 解包到临时目录并复用 install_rules_pack。
+    /// `expected` 为市场安装时元数据声明的 (name, version)，必须与包内 plugin.yaml 一致。
+    async fn install_rules_zip(
+        &self,
+        bytes: &[u8],
+        req: &InstallRequest,
+        expected: Option<(&str, &str)>,
+    ) -> Result<InstallOutcome, PluginManagerError> {
+        let entries = super::bundle::zip_read(bytes)
+            .map_err(|e| PluginManagerError::Bundle(e.to_string()))?;
+        let manifest_bytes = entries.get("plugin.yaml").ok_or_else(|| {
+            PluginManagerError::Other("rules pack zip missing plugin.yaml".into())
+        })?;
+        let manifest = parse_manifest_yaml(&String::from_utf8_lossy(manifest_bytes))?;
+        validate_name(&manifest.name)?;
+        if !manifest.is_rules() {
+            return Err(PluginManagerError::Other(format!(
+                "zip is not a rules pack (kind != rules): {}",
+                manifest.name
+            )));
+        }
+        if let Some((name, version)) = expected
+            && (manifest.name != name || manifest.version != version)
+        {
+            return Err(PluginManagerError::Other(format!(
+                "rules pack metadata mismatch: archive is {}/{} but registry says {name}/{version}",
+                manifest.name, manifest.version
+            )));
+        }
+        let tmp = self
+            .plugins_dir
+            .join(format!(".rules-zip-{}", uuid::Uuid::new_v4()));
+        if tmp.exists() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        std::fs::create_dir_all(&tmp)?;
+        let result = async {
+            for (rel, data) in &entries {
+                let dest = tmp.join(rel);
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&dest, data)?;
+            }
+            self.install_rules_pack(&tmp, &manifest, req).await
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&tmp);
+        result
+    }
+
     /// 离线安装规则包（`kind: rules`，E8/A4）
     ///
     /// 规则包是**声明式数据**（无可执行代码）：不跑 ABI/二进制校验，不动适配器；
@@ -1573,6 +1741,28 @@ impl PluginManager {
         allow_same_version: bool,
     ) -> Result<InstallOutcome, PluginManagerError> {
         let name = source.name.clone();
+
+        // 规则包（kind: rules 或无平台产物、使用保留键 artifacts.rules 的 ZIP 制品）：
+        // 不走 ABI / 平台 triple 选择，解包后复用离线规则包安装流水线（DSL 校验 + RulePackSignature + 信任）。
+        let is_rules = meta
+            .kind
+            .as_deref()
+            .is_some_and(|k| k.eq_ignore_ascii_case("rules"))
+            || meta
+                .artifacts
+                .contains_key(super::registry::types::RULES_ARTIFACT_KEY);
+        if is_rules {
+            return self
+                .install_rules_pack_meta(
+                    registry,
+                    source,
+                    meta,
+                    trust,
+                    allow_downgrade,
+                    allow_same_version,
+                )
+                .await;
+        }
 
         // 预检：ABI / requires.easybot / 平台产物
         check_abi(&name, meta.sdk_version)?;

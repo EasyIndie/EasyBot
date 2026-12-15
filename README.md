@@ -388,7 +388,7 @@ impl PlatformAdapter for MyAdapter {
 - **协议与能力**：协议 v2 区间/能力协商、能力三轴证据（Declared / Conformance / Runtime）
 - **信任**：发布者多钥/轮换双重证明/撤销防回滚；`plugin revoke|rotate|revocations-import`
 - **分发**：6 平台产物 + 全平台离线 `{name}-{version}-bundle.zip`（`plugin pack` / `install --file`）、`plugin check-update`
-- **声明式规则包**：`plugins/rules/<pack>/rules/*.yaml`（Guard/Transform/Observe；可安装示例插件见 `examples/rules/rule-plugin/`，单场景示例见 `examples/rules/scenarios/`），API `/api/v1/rules*`
+- **声明式规则包**：`plugins/rules/<pack>/rules/*.yaml`（Guard/Transform/Observe；官方规则示例插件独立仓库 [`EasyIndie/easybot-hello-rules`](https://github.com/EasyIndie/easybot-hello-rules)，单场景示例见 `examples/rules/scenarios/`），API `/api/v1/rules*`
 
 详见 [插件快速上手](docs/15 plugin-quickstart.md)、[插件开发完整指南](docs/16 plugin-guide.md) 与 [插件方法论](docs/17 plugin-methodology.md)。
 

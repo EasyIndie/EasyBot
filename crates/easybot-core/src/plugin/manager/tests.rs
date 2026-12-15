@@ -1194,7 +1194,7 @@ async fn rule_plugin_example_installs_and_engine_discovers_relative_sources() {
         },
     )
     .await;
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rules/rule-plugin");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/rule-plugin");
     let outcome = manager
         .install(InstallRequest {
             qualified: "easybot-hello-rules".into(),
@@ -1235,4 +1235,107 @@ async fn rule_plugin_example_installs_and_engine_discovers_relative_sources() {
         info.packs.iter().map(|p| p.mode.as_str()).collect();
     assert!(modes.contains("guard") && modes.contains("transform") && modes.contains("observe"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn rules_pack_market_install_from_zip_meta_and_offline_zip() {
+    use crate::plugin::registry::types::{PluginArtifact, RULES_ARTIFACT_KEY};
+    let dir = temp_home("rules-market");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rules/rule-pack");
+    let zip_bytes =
+        crate::plugin::signing::rulepack::build_rules_pack_zip(&src).expect("zip rules pack");
+    let sha = crate::updater::github::sha256_hex_bytes(&zip_bytes);
+    let size = zip_bytes.len() as u64;
+
+    let source = PluginSource {
+        name: "sensitive-words".into(),
+        publisher: "EasyIndie".into(),
+        owner: "EasyIndie".into(),
+        repo: "easybot-hello-rules".into(),
+        display_name: Some("Sensitive Words".into()),
+        description: None,
+        tags: vec!["rules".into()],
+        verified: true,
+    };
+    let meta = PluginVersionMeta {
+        schema_version: 1,
+        name: "sensitive-words".into(),
+        version: "1.0.0".into(),
+        sdk_version: 1,
+        publisher: "EasyIndie".into(),
+        tag: "v1.0.0".into(),
+        channel: PluginChannel::Stable,
+        requires: None,
+        kind: Some("rules".into()),
+        deprecated: false,
+        changelog: Some("initial rule example".into()),
+        artifacts: HashMap::from([(
+            RULES_ARTIFACT_KEY.to_string(),
+            PluginArtifact {
+                url: "https://github.com/EasyIndie/easybot-hello-rules/releases/download/v1.0.0/sensitive-words-rules.zip".into(),
+                size,
+                sha256: sha.clone(),
+                signature: None,
+                public_key: None,
+                library: Some("sensitive-words-rules.zip".into()),
+            },
+        )]),
+    };
+    let registry = TestRegistry {
+        catalog: PluginCatalog {
+            schema_version: 1,
+            plugins: vec![source],
+        },
+        versions: vec![meta],
+        artifact_bytes: zip_bytes.clone(),
+    };
+    let manager = manager_with(dir.clone(), registry).await;
+    let outcome = manager
+        .install(InstallRequest {
+            qualified: "sensitive-words".into(),
+            ..Default::default()
+        })
+        .await
+        .expect("market install rules pack from zip");
+    assert_eq!(outcome.name, "sensitive-words");
+    assert!(outcome.platform.is_none());
+    let installed = manager.list_installed().await;
+    let pack = installed
+        .iter()
+        .find(|p| p.name == "sensitive-words")
+        .expect("listed");
+    assert_eq!(pack.kind, "rules");
+    assert!(pack.enabled);
+    let engine = crate::rules::RulesEngine::new(dir.join("rules"));
+    let info = engine.load_now();
+    assert!(info.packs.iter().any(|p| p.name == "sensitive-words"));
+
+    // 离线 ZIP（install --file <rules.zip>）走同一流水线
+    let dir2 = temp_home("rules-offline-zip");
+    let zip_path = dir2.with_extension("rules.zip");
+    std::fs::write(&zip_path, &zip_bytes).unwrap();
+    let manager2 = manager_with(
+        dir2.clone(),
+        TestRegistry {
+            catalog: PluginCatalog {
+                schema_version: 1,
+                plugins: vec![],
+            },
+            versions: vec![],
+            artifact_bytes: vec![],
+        },
+    )
+    .await;
+    let outcome2 = manager2
+        .install(InstallRequest {
+            qualified: "sensitive-words".into(),
+            file: Some(zip_path.clone()),
+            ..Default::default()
+        })
+        .await
+        .expect("offline rules zip install");
+    assert_eq!(outcome2.name, "sensitive-words");
+    let _ = std::fs::remove_file(&zip_path);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
 }

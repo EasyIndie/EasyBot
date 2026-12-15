@@ -11,7 +11,8 @@ use axum::{
 };
 use prometheus::{CounterVec, Encoder, GaugeVec, HistogramVec, Opts, Registry, TextEncoder};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 use tracing::warn;
 
 use crate::AppState;
@@ -61,7 +62,6 @@ pub struct MetricsRegistry {
     pub pending_key_rotation_transitions: GaugeVec,
     /// Persistent outbound delivery backlog by bounded state.
     pub outbound_delivery_backlog: GaugeVec,
-    last_integrity_check_ms: Arc<AtomicI64>,
 }
 
 impl Default for MetricsRegistry {
@@ -296,7 +296,6 @@ impl MetricsRegistry {
             ledger_integrity,
             pending_key_rotation_transitions,
             outbound_delivery_backlog,
-            last_integrity_check_ms: Arc::new(AtomicI64::new(0)),
         }
     }
 
@@ -337,16 +336,6 @@ impl MetricsRegistry {
         self.pending_key_rotation_transitions
             .with_label_values::<&str>(&[])
             .set(count as f64);
-    }
-
-    fn should_refresh_integrity(&self, now_ms: i64) -> bool {
-        const REFRESH_MS: i64 = 5 * 60 * 1_000;
-        let previous = self.last_integrity_check_ms.load(Ordering::Acquire);
-        now_ms.saturating_sub(previous) >= REFRESH_MS
-            && self
-                .last_integrity_check_ms
-                .compare_exchange(previous, now_ms, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
     }
 
     pub fn set_outbound_delivery_backlog(
@@ -628,6 +617,39 @@ fn render_pipeline_metrics(metrics: &easybot_core::pipeline::PipelineMetrics) ->
     String::from_utf8(buf).unwrap_or_default()
 }
 
+/// 后台周期性刷新审计/账本完整性指标（默认 5 分钟一次；启动立即执行一次）。
+///
+/// 为什么要后台：完整性校验需要扫描审计链与用量/计费账本，在数据量增长后会耗时
+/// 1–2s；此前放在 metrics_handler 里同步执行（每 5 分钟首次抓取），会让 Prometheus
+/// 抓取出现长尾延迟。抓取端点现在只读 gauge，不再阻塞。
+pub fn start_integrity_metrics_refresher(
+    metrics: Arc<MetricsRegistry>,
+    auth_manager: Arc<easybot_core::auth::ApiKeyManager>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            metrics.set_audit_integrity(auth_manager.verify_audit_chain().await);
+            let usage_valid = auth_manager
+                .verify_usage_ledger_integrity()
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::error!(%error, "failed to verify usage ledger integrity");
+                    false
+                });
+            metrics.set_ledger_integrity("usage", usage_valid);
+            let billing_valid = auth_manager
+                .verify_billing_ledger_integrity()
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::error!(%error, "failed to verify billing ledger integrity");
+                    false
+                });
+            metrics.set_ledger_integrity("billing_events", billing_valid);
+            tokio::time::sleep(Duration::from_secs(5 * 60)).await;
+        }
+    })
+}
+
 /// 指标端点处理器（挂在 `{base_path}{metrics.path}`，默认 `/api/v1/metrics`）
 ///
 /// 从 AppState 中提取 MetricsRegistry 并渲染 Prometheus 格式。
@@ -643,28 +665,6 @@ pub async fn metrics_handler(
     }
     match state.metrics {
         Some(ref registry) => {
-            let now_ms = chrono::Utc::now().timestamp_millis();
-            if registry.should_refresh_integrity(now_ms) {
-                registry.set_audit_integrity(state.auth_manager.verify_audit_chain().await);
-                let usage_valid = state
-                    .auth_manager
-                    .verify_usage_ledger_integrity()
-                    .await
-                    .unwrap_or_else(|error| {
-                        tracing::error!(%error, "failed to verify usage ledger integrity");
-                        false
-                    });
-                registry.set_ledger_integrity("usage", usage_valid);
-                let billing_valid = state
-                    .auth_manager
-                    .verify_billing_ledger_integrity()
-                    .await
-                    .unwrap_or_else(|error| {
-                        tracing::error!(%error, "failed to verify billing ledger integrity");
-                        false
-                    });
-                registry.set_ledger_integrity("billing_events", billing_valid);
-            }
             match state.auth_manager.rotation_transition_count().await {
                 Ok(count) => registry.set_pending_key_rotations(count),
                 Err(error) => {
@@ -786,7 +786,7 @@ mod tests {
             {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let rendered = metrics.render();
         assert!(
@@ -872,17 +872,15 @@ mod tests {
     }
 
     #[test]
-    fn commercial_ledger_integrity_metrics_are_bounded_and_refresh_is_throttled() {
+    fn commercial_ledger_integrity_metrics_are_bounded() {
         let metrics = MetricsRegistry::new();
+        metrics.set_audit_integrity(true);
         metrics.set_ledger_integrity("usage", true);
         metrics.set_ledger_integrity("billing_events", false);
         let rendered = metrics.render();
+        assert!(rendered.contains("audit_chain_integrity 1"));
         assert!(rendered.contains("ledger_integrity{ledger=\"usage\"} 1"));
         assert!(rendered.contains("ledger_integrity{ledger=\"billing_events\"} 0"));
-
-        assert!(metrics.should_refresh_integrity(300_000));
-        assert!(!metrics.should_refresh_integrity(300_001));
-        assert!(metrics.should_refresh_integrity(600_000));
     }
 
     #[test]

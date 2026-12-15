@@ -16,6 +16,10 @@ pub const CATALOG_SCHEMA_VERSION: u32 = 1;
 /// 插件版本元数据（easybot-plugin.json）的 schema 版本
 pub const PLUGIN_META_SCHEMA_VERSION: u32 = 1;
 
+/// 规则包市场产物在 artifacts 中的保留键（无平台 triple；值为 store-only ZIP：
+/// plugin.yaml + rules/**/*.yaml + plugin.sig.json）
+pub const RULES_ARTIFACT_KEY: &str = "rules";
+
 /// 插件目录项（catalog.json 中的一条）
 ///
 /// 指向插件的源码仓库，版本信息由 `easybot-plugin.json`（Release asset）提供。

@@ -1,4 +1,6 @@
-# Hello Rules 示例规则插件（`kind: rules`）
+# Hello Rules 示例规则插件 fixture（`kind: rules`）
+
+> 本目录是 EasyBot 测试用 fixture（与独立仓库 [`EasyIndie/easybot-hello-rules`](https://github.com/EasyIndie/easybot-hello-rules) 同源，签名保持一致）。
 
 声明式规则包示例，演示 Guard / Transform / Observe 三种模式与六类常见场景。
 规则包**无可执行代码**，安装时通过 DSL 校验器，热加载即时生效。
@@ -17,7 +19,7 @@
 
 ```bash
 # 本地目录离线安装（本示例已由 EasyIndie 发布者密钥签名：plugin.sig.json）
-easybot plugin install easybot-hello-rules --file examples/rules/rule-plugin
+easybot plugin install easybot-hello-rules --file tests/fixtures/rule-plugin
 
 # 管理后台：插件页 / 规则页会自动发现并热加载（plugins/<name>/rules/*.yaml）
 # CLI 单独验证规则文件：

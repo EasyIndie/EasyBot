@@ -412,11 +412,13 @@ async fn test_rules_disabled_by_default() {
 #[tokio::test]
 async fn test_rules_list_hits_and_reload_with_engine() {
     let (mut state, key) = common::test_app_state().await;
-    let dir = std::env::temp_dir().join(format!(
+    let root = std::env::temp_dir().join(format!(
         "eb-api-rules-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
     ));
+    // 隔离基目录：RulesEngine 会扫描 rules_dir 父目录下的 kind: rules 插件包（避免并行测试在系统临时目录里留下的规则包被误加载）
+    let dir = root.join("rules");
     let pack_dir = dir.join("audit/rules");
     std::fs::create_dir_all(&pack_dir).unwrap();
     std::fs::write(
