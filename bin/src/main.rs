@@ -936,9 +936,10 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("Metrics event listener started");
     }
 
-    // ── 生产环境安全检查：release 构建必须显式确认前置 TLS 代理 ──
-    // The application listener is HTTP-only; server.tls does not terminate TLS.
-    if !cfg!(debug_assertions) {
+    // ── 生产环境安全检查：内置 TLS 或显式确认前置 TLS 代理 ──
+    if server_config.tls.enabled {
+        tracing::info!("内置 TLS 已启用：应用监听器将终止 HTTPS（server.tls.certFile/keyFile）");
+    } else if !cfg!(debug_assertions) {
         tracing::warn!(
             "EasyBot 应用监听器仅支持 HTTP。必须由可信反向代理终止 TLS，\n\
              并设置 EASYBOT_ALLOW_PLAINTEXT=true 确认仅私网代理到应用的 HTTP 跳转"

@@ -53,8 +53,6 @@
   "备份后启动网关即可自动迁移": "Back up, then start the gateway to auto-migrate",
   "schema v{} > 二进制期望 v{}（数据库比程序新）": "schema v{} > binary expects v{} (database is newer than the binary)",
   "升级二进制，或从备份恢复数据库": "Upgrade the binary, or restore the database from backup",
-  "server.tls.enabled 不受支持（应用监听器仅 HTTP，配了证书也不会生效）": "server.tls.enabled is not supported (the listener is HTTP-only; certificates have no effect)",
-  "删除 server.tls.enabled，由 Caddy/nginx 终止 TLS 并反代到 127.0.0.1": "Remove server.tls.enabled; terminate TLS at Caddy/nginx and reverse-proxy to 127.0.0.1",
   "HTTP 监听（TLS 由受信反向代理终止）": "HTTP listener (TLS terminated by a trusted reverse proxy)",
   "{}:{} 可绑定": "{}:{} is bindable",
   "{}:{} 已被占用": "{}:{} is already in use",
@@ -73,5 +71,10 @@
   "bot '{}' 已删除（热生效）": "bot '{}' deleted (live)",
   "管理 API 返回 {}: {}": "Admin API returned {}: {}",
   "status 需要管理 API Key：--api-key <KEY> 或 EASYBOT_API_KEY\n（`easybot api-key create --name ops --permissions adaptersread`）": "status requires an admin API key: --api-key <KEY> or EASYBOT_API_KEY\n(`easybot api-key create --name ops --permissions adaptersread`)",
-  "--hot 需要管理 API Key：--api-key <KEY> 或环境变量 EASYBOT_API_KEY\n（可在管理后台 API Key 页创建，或 `easybot api-key create`）": "--hot requires an admin API key: --api-key <KEY> or EASYBOT_API_KEY\n(create one on the admin API Keys page, or `easybot api-key create`)"
+  "--hot 需要管理 API Key：--api-key <KEY> 或环境变量 EASYBOT_API_KEY\n（可在管理后台 API Key 页创建，或 `easybot api-key create`）": "--hot requires an admin API key: --api-key <KEY> or EASYBOT_API_KEY\n(create one on the admin API Keys page, or `easybot api-key create`)",
+  "server.tls.enabled 需要 certFile 与 keyFile": "server.tls.enabled requires certFile and keyFile",
+  "在 gateway.yaml 配置 server.tls.certFile / keyFile": "Set server.tls.certFile / keyFile in gateway.yaml",
+  "HTTPS 监听（证书 {}）": "HTTPS listener (certificate {})",
+  "TLS 证书或私钥文件不存在": "TLS certificate or key file not found",
+  "检查 server.tls.certFile / keyFile 路径": "Check server.tls.certFile / keyFile paths"
 }

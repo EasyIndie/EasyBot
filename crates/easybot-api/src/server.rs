@@ -178,25 +178,69 @@ impl Server {
     /// 应用监听器仅支持 HTTP，TLS 终止由基础设施层完成（反向代理 Caddy/nginx，或
     /// 负载均衡器）。`server.tls.enabled=true` 会被**显式拒绝**（避免"配了证书以为生效"）；
     /// 生产门禁同样拒绝该配置（`validate_production_config`）。
-    /// 校验监听器配置：HTTP-only 监听器拒绝 `server.tls.enabled`。
-    fn ensure_listener_supported(
+    /// 加载 `server.tls` 证书并构建 rustls 配置（未启用返回 `None`）。
+    ///
+    /// 校验：certFile/keyFile 非空且可读；PEM 解析出 ≥1 张证书与私钥；
+    /// Unix 下 key 文件权限过宽（group/other 可读）时告警（不拒绝启动）。
+    fn load_tls_config(
         tls: &easybot_core::types::config::TlsConfig,
-    ) -> Result<(), std::io::Error> {
-        if tls.enabled {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "server.tls.enabled is not supported by the HTTP-only listener; terminate TLS at a \
-                 trusted reverse proxy (Caddy/nginx) and remove server.tls.enabled",
+    ) -> Result<Option<Arc<rustls::ServerConfig>>, std::io::Error> {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        if !tls.enabled {
+            return Ok(None);
+        }
+        let invalid = |msg: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg);
+        if tls.cert_file.trim().is_empty() || tls.key_file.trim().is_empty() {
+            return Err(invalid(
+                "server.tls.enabled requires non-empty certFile and keyFile".into(),
             ));
         }
-        Ok(())
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&tls.key_file) {
+                let mode = meta.permissions().mode() & 0o777;
+                if mode & 0o077 != 0 {
+                    tracing::warn!(
+                        path = %tls.key_file,
+                        mode = format!("{mode:o}"),
+                        "TLS private key file is readable by group/other; chmod 600 recommended"
+                    );
+                }
+            }
+        }
+        let cert_bytes = std::fs::read(&tls.cert_file)
+            .map_err(|e| invalid(format!("cannot read TLS certFile {}: {e}", tls.cert_file)))?;
+        let key_bytes = std::fs::read(&tls.key_file)
+            .map_err(|e| invalid(format!("cannot read TLS keyFile {}: {e}", tls.key_file)))?;
+        let certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cert_bytes.as_slice())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| invalid(format!("invalid PEM certificate {}: {e}", tls.cert_file)))?;
+        if certs.is_empty() {
+            return Err(invalid(format!(
+                "no certificate found in {}",
+                tls.cert_file
+            )));
+        }
+        let key: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut key_bytes.as_slice())
+            .map_err(|e| invalid(format!("invalid PEM private key {}: {e}", tls.key_file)))?
+            .ok_or_else(|| invalid(format!("no private key found in {}", tls.key_file)))?;
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| invalid(format!("TLS protocol config error: {e}")))?
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .map_err(|e| invalid(format!("TLS certificate/key mismatch: {e}")))?;
+        cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        Ok(Some(Arc::new(cfg)))
     }
 
     pub async fn start(
         &self,
         shutdown_signal: impl Future<Output = ()> + Send + 'static,
     ) -> Result<tokio::task::JoinHandle<()>, std::io::Error> {
-        Self::ensure_listener_supported(&self.config.tls)?;
+        let tls_config = Self::load_tls_config(&self.config.tls)?;
         let addr = format!("{}:{}", self.config.host, self.config.port);
 
         let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| {
@@ -216,19 +260,86 @@ impl Server {
         })?;
         let router = self.build_router();
 
-        info!("API server listening on http://{}", addr);
-
-        let handle = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .with_graceful_shutdown(shutdown_signal)
-            .await
-            .expect("API server failed");
-        });
+        let handle = match tls_config {
+            Some(cfg) => {
+                info!("API server listening on https://{}", addr);
+                let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
+                let tls_listener = TlsListener {
+                    inner: listener,
+                    acceptor,
+                };
+                tokio::spawn(async move {
+                    axum::serve(
+                        tls_listener,
+                        router.into_make_service_with_connect_info::<TlsConnectInfo>(),
+                    )
+                    .with_graceful_shutdown(shutdown_signal)
+                    .await
+                    .expect("API server failed");
+                })
+            }
+            None => {
+                info!("API server listening on http://{}", addr);
+                tokio::spawn(async move {
+                    axum::serve(
+                        listener,
+                        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                    )
+                    .with_graceful_shutdown(shutdown_signal)
+                    .await
+                    .expect("API server failed");
+                })
+            }
+        };
 
         Ok(handle)
+    }
+}
+
+/// TLS 监听器：在 TCP accept 后完成 rustls 握手，交给 axum 统一处理（REST/WS/管理后台）。
+///
+/// 握手失败的连接（扫描器/错误协议）仅记 debug 日志并忽略，不影响其它连接。
+struct TlsListener {
+    inner: tokio::net::TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+}
+
+/// TLS 分支的连接信息 newtype（孤儿规则要求本地类型实现 `Connected`；
+/// rate_limit 会同时识别 `ConnectInfo<SocketAddr>` 与本类型）。
+#[derive(Debug, Clone, Copy)]
+pub struct TlsConnectInfo(pub std::net::SocketAddr);
+
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TlsListener>>
+    for TlsConnectInfo
+{
+    fn connect_info(stream: axum::serve::IncomingStream<'_, TlsListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+impl axum::serve::Listener for TlsListener {
+    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.inner.accept().await {
+                Ok((stream, addr)) => match self.acceptor.accept(stream).await {
+                    Ok(tls_stream) => return (tls_stream, addr),
+                    Err(error) => {
+                        tracing::debug!(%error, "TLS handshake failed");
+                    }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, "TCP accept error");
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.inner.local_addr()
     }
 }
 
@@ -1001,14 +1112,32 @@ mod polling_path_tests {
     }
 
     #[test]
-    fn tls_enabled_is_rejected_by_http_listener() {
-        let tls = easybot_core::types::config::TlsConfig {
+    fn tls_config_validation_rejects_missing_or_broken_files() {
+        use easybot_core::types::config::TlsConfig;
+        // 默认（未启用）→ None
+        assert!(
+            super::Server::load_tls_config(&TlsConfig::default())
+                .unwrap()
+                .is_none()
+        );
+
+        // enabled 但路径为空 → InvalidInput
+        let tls = TlsConfig {
             enabled: true,
             ..Default::default()
         };
-        let err = super::Server::ensure_listener_supported(&tls).unwrap_err();
+        let err = super::Server::load_tls_config(&tls).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
-        assert!(err.to_string().contains("reverse proxy"));
-        assert!(super::Server::ensure_listener_supported(&Default::default()).is_ok());
+        assert!(err.to_string().contains("certFile"));
+
+        // 文件不存在 → InvalidInput
+        let tls = TlsConfig {
+            enabled: true,
+            cert_file: "/nonexistent/cert.pem".into(),
+            key_file: "/nonexistent/key.pem".into(),
+        };
+        let err = super::Server::load_tls_config(&tls).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("certFile"));
     }
 }

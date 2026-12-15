@@ -449,14 +449,26 @@ fn compare_schema(version: i64) -> Check {
 
 /// TLS 监听方式：应用监听器仅支持 HTTP，TLS 由受信反向代理终止。
 fn check_tls(tls: &easybot_core::types::config::TlsConfig) -> Check {
-    if tls.enabled {
+    if !tls.enabled {
+        return Check::ok("tls", tr!("HTTP 监听（TLS 由受信反向代理终止）"));
+    }
+    if tls.cert_file.trim().is_empty() || tls.key_file.trim().is_empty() {
+        return Check::error(
+            "tls",
+            tr!("server.tls.enabled 需要 certFile 与 keyFile"),
+            tr!("在 gateway.yaml 配置 server.tls.certFile / keyFile"),
+        );
+    }
+    let cert_ok = std::path::Path::new(&tls.cert_file).is_file();
+    let key_ok = std::path::Path::new(&tls.key_file).is_file();
+    if cert_ok && key_ok {
+        Check::ok("tls", tr!("HTTPS 监听（证书 {}）", tls.cert_file))
+    } else {
         Check::error(
             "tls",
-            tr!("server.tls.enabled 不受支持（应用监听器仅 HTTP，配了证书也不会生效）"),
-            tr!("删除 server.tls.enabled，由 Caddy/nginx 终止 TLS 并反代到 127.0.0.1"),
+            tr!("TLS 证书或私钥文件不存在"),
+            tr!("检查 server.tls.certFile / keyFile 路径"),
         )
-    } else {
-        Check::ok("tls", tr!("HTTP 监听（TLS 由受信反向代理终止）"))
     }
 }
 
