@@ -201,6 +201,7 @@ pub async fn run_doctor(paths: &EasyBotPaths, json: bool) -> anyhow::Result<bool
     // 8) 端口占用
     if let Some(cfg) = config.as_ref() {
         checks.push(check_port(&cfg.server.host, cfg.server.port));
+        checks.push(check_tls(&cfg.server.tls));
     }
 
     let has_error = checks.iter().any(|c| c.level == Level::Error);
@@ -420,6 +421,19 @@ fn compare_schema(version: i64) -> Check {
             format!("schema v{version} > 二进制期望 v{expected}（数据库比程序新）"),
             "升级二进制，或从备份恢复数据库",
         )
+    }
+}
+
+/// TLS 监听方式：应用监听器仅支持 HTTP，TLS 由受信反向代理终止。
+fn check_tls(tls: &easybot_core::types::config::TlsConfig) -> Check {
+    if tls.enabled {
+        Check::error(
+            "tls",
+            "server.tls.enabled 不受支持（应用监听器仅 HTTP，配了证书也不会生效）",
+            "删除 server.tls.enabled，由 Caddy/nginx 终止 TLS 并反代到 127.0.0.1",
+        )
+    } else {
+        Check::ok("tls", "HTTP 监听（TLS 由受信反向代理终止）")
     }
 }
 

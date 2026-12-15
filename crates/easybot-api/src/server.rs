@@ -175,21 +175,29 @@ impl Server {
     ///
     /// # TLS 说明
     ///
-    /// EasyBot 本身基于 TCP 提供服务，TLS 终止建议在基础设施层完成
-    /// （如反向代理 nginx/caddy/traefik，或负载均衡器）。
-    /// Docker 部署时可添加 TLS proxy sidecar。
-    /// `TlsConfig` 中的证书路径用于文档化证书位置，不在应用层处理。
+    /// 应用监听器仅支持 HTTP，TLS 终止由基础设施层完成（反向代理 Caddy/nginx，或
+    /// 负载均衡器）。`server.tls.enabled=true` 会被**显式拒绝**（避免"配了证书以为生效"）；
+    /// 生产门禁同样拒绝该配置（`validate_production_config`）。
+    /// 校验监听器配置：HTTP-only 监听器拒绝 `server.tls.enabled`。
+    fn ensure_listener_supported(
+        tls: &easybot_core::types::config::TlsConfig,
+    ) -> Result<(), std::io::Error> {
+        if tls.enabled {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "server.tls.enabled is not supported by the HTTP-only listener; terminate TLS at a \
+                 trusted reverse proxy (Caddy/nginx) and remove server.tls.enabled",
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn start(
         &self,
         shutdown_signal: impl Future<Output = ()> + Send + 'static,
     ) -> Result<tokio::task::JoinHandle<()>, std::io::Error> {
+        Self::ensure_listener_supported(&self.config.tls)?;
         let addr = format!("{}:{}", self.config.host, self.config.port);
-
-        if self.config.tls.enabled {
-            tracing::error!(
-                "server.tls.enabled does not enable TLS on the HTTP listener; use a trusted reverse proxy"
-            );
-        }
 
         let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| {
             // 端口占用是最常见的启动失败：裸 `os error 98` 无法指导用户操作。
@@ -990,5 +998,17 @@ mod polling_path_tests {
         assert!(is_polling_path("/live", "/", "/metrics"));
         // 默认配置下旧写法（顶层 /metrics）仍然安静
         assert!(quiet("/metrics"));
+    }
+
+    #[test]
+    fn tls_enabled_is_rejected_by_http_listener() {
+        let tls = easybot_core::types::config::TlsConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let err = super::Server::ensure_listener_supported(&tls).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("reverse proxy"));
+        assert!(super::Server::ensure_listener_supported(&Default::default()).is_ok());
     }
 }

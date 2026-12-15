@@ -19,7 +19,8 @@ server:
   adminPassword: ""
   # Windows NSSM 服务名（easybot update/rollback 的回滚保护检测用）。
   serviceName: "EasyBot"
-  # TLS 不由本监听器终止：请用受信反向代理；EASYBOT_ALLOW_PLAINTEXT=true 仅用于容器内网。
+  # TLS 不由本监听器终止（server.tls.enabled=true 会被拒绝）：请用受信反向代理；
+  # EASYBOT_ALLOW_PLAINTEXT=true 仅用于容器内网。
 
 api:
   basePath: "/api/v1"
