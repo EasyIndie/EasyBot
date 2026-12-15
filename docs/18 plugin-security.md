@@ -29,6 +29,8 @@ panic / 退出不会拖垮宿主，宿主可重连（重新 spawn）。但 **进
 
 1. **安装**（`easybot plugin install`）：下载后 `sha256` 比对 → `verify_artifact` 验签，双通过才原子落位。
 2. **加载**（启动）：读 `plugin.sig.json`，对磁盘上的入口可执行文件**重新验签**——防「安装后被替换」。
+   （规则包 `kind: rules` 无入口可执行文件：签名对象是 `plugin.yaml + rules/**/*.yaml` 的规范化内容摘要，
+   安装/扫描时按 `RulePackSignature` 校验，见 `docs/16 plugin-guide.md`「规则包签名」。）
 
 ### 生产模式门禁
 

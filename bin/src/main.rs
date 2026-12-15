@@ -871,6 +871,29 @@ async fn main() -> anyhow::Result<()> {
     // 注入插件管理器（/api/v1/plugins* 路由与市场管理用）
     #[cfg(feature = "plugin-system")]
     {
+        // 官方撤销列表后台刷新（#279 后续）：配置了 revocationListUrl 时启动即拉取一次，
+        // 之后每 6h 刷新；失败只告警（安装路径仍由 ensure_revocations_fresh 做过期门禁）。
+        if app_state.config.plugins.revocation_list_url.is_some()
+            && let Some(pm) = plugin_manager.clone()
+        {
+            tokio::spawn(async move {
+                let interval = std::time::Duration::from_secs(6 * 3600);
+                loop {
+                    match pm.refresh_revocations().await {
+                        Ok(outcome) => tracing::info!(
+                            accepted_sequence = outcome.accepted_sequence,
+                            added = outcome.added,
+                            "revocation list refreshed"
+                        ),
+                        Err(e) => {
+                            tracing::warn!(error = %e, "revocation list refresh failed")
+                        }
+                    }
+                    tokio::time::sleep(interval).await;
+                }
+            });
+            tracing::info!("Revocation list background refresh task started (interval: 6h)");
+        }
         app_state.plugin_manager = plugin_manager;
     }
 

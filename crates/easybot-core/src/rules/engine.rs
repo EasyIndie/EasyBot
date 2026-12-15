@@ -567,18 +567,27 @@ impl RulesEngine {
                 if !path.is_dir() || path == dir {
                     continue;
                 }
-                // 仅用 serde_yaml 读 kind 字段（不依赖 plugin-system 特性下的 plugin 模块，
-                // 保证 easybot-core --no-default-features 可编译）
-                let is_rules_pack = std::fs::read_to_string(path.join("plugin.yaml"))
+                // 仅用 serde_yaml 读 kind/enabled 字段（不依赖 plugin-system 特性下的
+                // plugin 模块，保证 easybot-core --no-default-features 可编译）
+                let manifest = std::fs::read_to_string(path.join("plugin.yaml"))
                     .ok()
-                    .and_then(|t| serde_yaml::from_str::<serde_json::Value>(&t).ok())
-                    .and_then(|v| {
-                        v.get("kind")
-                            .and_then(|k| k.as_str())
-                            .map(|k| k.eq_ignore_ascii_case("rules"))
-                    })
+                    .and_then(|t| serde_yaml::from_str::<serde_json::Value>(&t).ok());
+                let is_rules_pack = manifest
+                    .as_ref()
+                    .and_then(|v| v.get("kind"))
+                    .and_then(|k| k.as_str())
+                    .map(|k| k.eq_ignore_ascii_case("rules"))
                     .unwrap_or(false);
-                if is_rules_pack && let Ok(sub) = std::fs::read_dir(path.join("rules")) {
+                // enabled=false 的规则包不加载（管理后台/CLI 启停回写 plugin.yaml）
+                let enabled = manifest
+                    .as_ref()
+                    .and_then(|v| v.get("enabled"))
+                    .and_then(|e| e.as_bool())
+                    .unwrap_or(true);
+                if is_rules_pack
+                    && enabled
+                    && let Ok(sub) = std::fs::read_dir(path.join("rules"))
+                {
                     for f in sub.flatten() {
                         let p = f.path();
                         if p.extension().and_then(|e| e.to_str()) == Some("yaml") {
@@ -762,7 +771,8 @@ impl RulesEngine {
 
     /// 启动观察者任务（Observe 包：异步订阅 EventBus，默认观察**最终消息**）
     ///
-    /// 同时启动热加载轮询（每 [`WATCH_INTERVAL`] 一次 `reload_if_changed`）。
+    /// 同时启动热加载：文件系统事件（`notify`）去抖重载；watcher 不可用时回退
+    /// [`WATCH_INTERVAL`] 轮询（两者都带 10min 兜底对账）。
     pub fn start(self: &Arc<Self>) {
         let Some(bus) = self.bus.read().unwrap().clone() else {
             tracing::warn!("rules engine start() called without event bus; observer not spawned");
@@ -792,12 +802,99 @@ impl RulesEngine {
 
         let engine = self.clone();
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(WATCH_INTERVAL);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                ticker.tick().await;
-                let e = engine.clone();
-                let _ = tokio::task::spawn_blocking(move || e.reload_if_changed()).await;
+            use notify::{RecursiveMode, Watcher};
+
+            // 文件系统事件（notify）：改动后 ~150ms 去抖即重载；
+            // 监听失败（如网络盘不支持 inotify）自动回退 WATCH_INTERVAL 轮询。
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+            let watcher = {
+                let tx = tx.clone();
+                match notify::recommended_watcher(
+                    move |res: Result<notify::Event, notify::Error>| {
+                        if let Ok(event) = res {
+                            let relevant = event.kind.is_create()
+                                || event.kind.is_modify()
+                                || event.kind.is_remove()
+                                || matches!(
+                                    event.kind,
+                                    notify::EventKind::Any | notify::EventKind::Other
+                                );
+                            if relevant {
+                                let _ = tx.send(());
+                            }
+                        }
+                    },
+                ) {
+                    Ok(mut w) => {
+                        let mut ok = false;
+                        if let Some(plugins_dir) = engine.rules_dir.parent()
+                            && plugins_dir.exists()
+                        {
+                            ok |= w.watch(plugins_dir, RecursiveMode::Recursive).is_ok();
+                        }
+                        if engine.rules_dir.exists() {
+                            ok |= w.watch(&engine.rules_dir, RecursiveMode::Recursive).is_ok();
+                        }
+                        if ok {
+                            Some(w)
+                        } else {
+                            tracing::warn!(
+                                "rules watcher could not watch {}; falling back to polling",
+                                engine.rules_dir.display()
+                            );
+                            None
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            "rules watcher unavailable; falling back to polling"
+                        );
+                        None
+                    }
+                }
+            };
+            drop(tx);
+
+            match watcher {
+                Some(_w) => {
+                    // 兜底对账（10min）：事件丢失或平台不派发事件时仍能收敛
+                    let mut reconcile = tokio::time::interval(Duration::from_secs(600));
+                    reconcile.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    reconcile.tick().await;
+                    loop {
+                        tokio::select! {
+                            ev = rx.recv() => {
+                                if ev.is_none() {
+                                    break;
+                                }
+                                // 合并去抖：连续 150ms 无新事件才重载
+                                while tokio::time::timeout(
+                                    Duration::from_millis(150),
+                                    rx.recv(),
+                                )
+                                .await
+                                .is_ok()
+                                {}
+                                let e = engine.clone();
+                                let _ = tokio::task::spawn_blocking(move || e.reload_if_changed()).await;
+                            }
+                            _ = reconcile.tick() => {
+                                let e = engine.clone();
+                                let _ = tokio::task::spawn_blocking(move || e.reload_if_changed()).await;
+                            }
+                        }
+                    }
+                }
+                None => {
+                    let mut ticker = tokio::time::interval(WATCH_INTERVAL);
+                    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        ticker.tick().await;
+                        let e = engine.clone();
+                        let _ = tokio::task::spawn_blocking(move || e.reload_if_changed()).await;
+                    }
+                }
             }
         });
     }
@@ -1274,6 +1371,42 @@ rules:
                 .any(|h| h.rule == "log-in" && h.chat_id.as_deref() == Some("c2")),
             "{hits:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rule_pack_enabled_false_is_not_loaded() {
+        let dir = std::env::temp_dir().join(format!("rules-enabled-{}", uuid::Uuid::new_v4()));
+        let plugins_dir = dir.join("plugins");
+        let pack = plugins_dir.join("gated");
+        std::fs::create_dir_all(pack.join("rules")).unwrap();
+        std::fs::write(
+            pack.join("plugin.yaml"),
+            "name: gated\nversion: 1.0.0\nkind: rules\nsdk_version: 1\nenabled: false\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pack.join("rules/x.yaml"),
+            "name: gated\nversion: 1.0.0\nrulesSchemaVersion: 1\nmode: observe\nrules:\n  - id: r1\n    actions:\n      - type: log\n",
+        )
+        .unwrap();
+        let engine = RulesEngine::new(plugins_dir.join("rules"));
+        let info = engine.load_now();
+        assert!(
+            info.packs.is_empty(),
+            "disabled pack must not load: {:?}",
+            info.packs
+        );
+        assert!(info.errors.is_empty(), "{:?}", info.errors);
+
+        // 管理后台/CLI 启用后（回写 plugin.yaml enabled: true）重新加载
+        std::fs::write(
+            pack.join("plugin.yaml"),
+            "name: gated\nversion: 1.0.0\nkind: rules\nsdk_version: 1\nenabled: true\n",
+        )
+        .unwrap();
+        let info = engine.load_now();
+        assert_eq!(info.packs.len(), 1, "{:?}", info.errors);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

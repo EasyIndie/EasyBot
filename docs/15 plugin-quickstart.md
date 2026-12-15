@@ -246,11 +246,13 @@ easybot plugin install EasyIndie/my-adapter    # 支持 publisher/name 限定（
 easybot plugin check-update                  # 刷新更新缓存并列出可更新插件（也可 POST /api/v1/plugins/check-update）
 easybot plugin update my-adapter             # 更新默认 pin 当前版本；--latest 才跨版本
 easybot plugin list                          # 展示 update/targets/changelog
+easybot plugin list --json                   # 机读 JSON（含能力三轴证据/协商/更新/targets）
+easybot plugin inspect my-adapter            # 清单/签名/加载状态 + 能力三轴证据与协议协商
 easybot plugin conformance my-adapter --write  # 对已装插件复跑契约测试（写 conformance.json 证据）
 easybot plugin trust <publisher> --public-key <PUBLIC_KEY>   # 显式信任发布者
 ```
 
-> 信任体系还支持密钥轮换与撤销：`easybot plugin rotate <pub> --statement … --old-key … --new-key …`（双重证明）、`easybot plugin revoke <pub> --public-key <k>`（本地撤销）、`easybot plugin revocations-import <file> --official-key <k>`（官方签名撤销列表，防回滚）。
+> 信任体系还支持密钥轮换与撤销：`easybot plugin rotate <pub> --statement … --old-key … --new-key …`（双重证明）、`easybot plugin revoke <pub> --public-key <k>`（本地撤销）、`easybot plugin revocations-import <file> --official-key <k>`（官方签名撤销列表，防回滚）、`easybot plugin revocations-refresh`（从 `plugins.revocationListUrl` 拉取验签并应用；配置了 URL 时宿主启动后也会每 6h 后台刷新）。
 
 > **签名 ≠ 安全**：签名只证明「代码来自该发布者、未被篡改」，不证明代码无害。插件是**独立子进程**（stdio JSON 协议，非 dlopen），有调用超时/输出上限/事件限速/内存上限（Unix RLIMIT_AS / Windows Job Object），但 v1 只做崩溃隔离、无完整沙箱。安装第三方发布者插件前请自行评估；生产环境建议把 EasyBot 跑在容器里（见 `docs/18 plugin-security.md`）。
 

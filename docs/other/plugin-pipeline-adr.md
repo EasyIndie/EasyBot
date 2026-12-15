@@ -114,7 +114,7 @@ adapter.send(params) → Platform
 | 场景 | 行为 |
 |---|---|
 | **并发** | 管线本身无可变共享状态（hook 集合使用 `RwLock<Arc<Vec<..>>>` 原子替换），每条消息独立经过；hook 实现须为 `Send + Sync` |
-| **批量发送** | `send_message` 逐条处理；`send_media_group` / `send_media` / `send_interactive` 在 v1 **不经出站管线**（记录的边界，后续需要再扩展） |
+| **批量发送** | `send_message` 逐条处理；`send_media` / `send_media_group` / `send_interactive` 已统一经出站管线（Guard/Transform，`AdapterManager::apply_outbound_pipeline`，见 #278）；批量接口 `send_batch` 仍逐条调用单条发送 |
 | **媒体消息（入站）** | 入站只处理事件载荷 JSON（媒体为元数据/路径），不内联字节 |
 | **广播语义** | `publish_inbound` 最终只 `publish` 一次；`broadcast` 的 `Lagged` 丢失问题不再影响 Guard 执行（Guard 在 publish 之前完成） |
 | **Observe** | 不在管线内：规则引擎订阅 EventBus，默认看到最终消息；异步、失败不影响主流程 |

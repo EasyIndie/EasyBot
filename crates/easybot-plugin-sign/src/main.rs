@@ -53,6 +53,54 @@ enum Command {
     Sign(Box<SignArgs>),
     /// 组装全平台离线 Bundle（.zip，含清单签名与逐平台产物；E4/A6）
     Bundle(Box<BundleArgs>),
+    /// 签名规则包目录（kind: rules）：写出 plugin.sig.json（覆盖 plugin.yaml + rules/**/*.yaml）
+    RulesPack(Box<RulesPackArgs>),
+    /// 签发官方撤销列表（revocations.json）：填充字段并 ed25519 签名
+    RevocationsSign(Box<RevocationsSignArgs>),
+}
+
+#[derive(Parser)]
+struct RulesPackArgs {
+    /// 发布者私钥（base64；缺省读 PUBLISHER_PRIVATE_KEY）
+    #[arg(long)]
+    key: Option<String>,
+    /// 发布者标识
+    #[arg(long)]
+    publisher: String,
+    /// 规则包目录（含 plugin.yaml 与 rules/）
+    #[arg(long)]
+    dir: PathBuf,
+    /// 规则包名（默认取 plugin.yaml 的 name）
+    #[arg(long)]
+    name: Option<String>,
+    /// 规则包版本（默认取 plugin.yaml 的 version）
+    #[arg(long)]
+    version: Option<String>,
+    /// 输出签名文件（默认 <dir>/plugin.sig.json）
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(Parser)]
+struct RevocationsSignArgs {
+    /// 官方私钥（base64；缺省读 PUBLISHER_PRIVATE_KEY）
+    #[arg(long)]
+    key: Option<String>,
+    /// 输入撤销列表 JSON（字段可留空，由 CLI 填充/覆盖）
+    #[arg(long)]
+    input: PathBuf,
+    /// 输出已签名 JSON（默认覆盖 input）
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// 覆盖 generatedAt（RFC 3339，默认当前时间）
+    #[arg(long)]
+    generated_at: Option<String>,
+    /// 覆盖 expiresAt（RFC 3339，默认 90 天后）
+    #[arg(long)]
+    expires_at: Option<String>,
+    /// 覆盖 sequenceNumber（默认沿用输入或 1）
+    #[arg(long)]
+    sequence_number: Option<u64>,
 }
 
 #[derive(Parser)]
@@ -156,6 +204,80 @@ fn main() -> anyhow::Result<()> {
                 "⚠ 私钥仅显示这一次。请保存到 GitHub Actions secret `PUBLISHER_PRIVATE_KEY`，\
                  公钥（PUBLIC_KEY）提交给 EasyBot 官方登记 trusted_publishers。"
             );
+        }
+        Command::RulesPack(args) => {
+            use easybot_core::plugin::signing::rulepack::sign_rules_pack;
+            let key_b64 = match args.key.clone() {
+                Some(k) => k,
+                None => std::env::var("PUBLISHER_PRIVATE_KEY").map_err(|_| {
+                    anyhow::anyhow!("--key 未提供且 PUBLISHER_PRIVATE_KEY 环境变量未设置")
+                })?,
+            };
+            let key = parse_signing_key(&key_b64)?;
+            let yaml = std::fs::read(args.dir.join("plugin.yaml"))?;
+            let manifest = easybot_core::plugin::manifest::PluginManifest::from_yaml(
+                &String::from_utf8_lossy(&yaml),
+            )
+            .map_err(|e| anyhow::anyhow!("parse plugin.yaml: {e}"))?;
+            let name = args.name.clone().unwrap_or(manifest.name);
+            let version = args.version.clone().unwrap_or(manifest.version);
+            let sig = sign_rules_pack(&args.dir, &name, &version, &args.publisher, &key)?;
+            let out = args
+                .out
+                .clone()
+                .unwrap_or_else(|| args.dir.join("plugin.sig.json"));
+            sig.write_to(&out)?;
+            println!("rules pack signed: {}", out.display());
+            println!("  name: {}", sig.name);
+            println!("  version: {}", sig.version);
+            println!("  publisher: {}", sig.publisher);
+            println!("  pack_digest: {}", sig.pack_digest);
+            println!("  public_key: {}", sig.public_key);
+        }
+        Command::RevocationsSign(args) => {
+            use easybot_core::plugin::signing::revocation::{
+                REVOCATION_SCHEMA_VERSION, RevocationList,
+            };
+            let key_b64 = match args.key.clone() {
+                Some(k) => k,
+                None => std::env::var("PUBLISHER_PRIVATE_KEY").map_err(|_| {
+                    anyhow::anyhow!("--key 未提供且 PUBLISHER_PRIVATE_KEY 环境变量未设置")
+                })?,
+            };
+            let key = parse_signing_key(&key_b64)?;
+            let text = std::fs::read_to_string(&args.input)?;
+            let mut list: RevocationList = serde_json::from_str(&text)?;
+            if list.schema_version == 0 {
+                list.schema_version = REVOCATION_SCHEMA_VERSION;
+            }
+            let now = chrono::Utc::now();
+            if let Some(g) = &args.generated_at {
+                list.generated_at = g.clone();
+            } else if list.generated_at.is_empty() {
+                list.generated_at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            }
+            if let Some(e) = &args.expires_at {
+                list.expires_at = e.clone();
+            } else if list.expires_at.is_empty() {
+                list.expires_at = (now + chrono::Duration::days(90))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            }
+            if let Some(n) = args.sequence_number {
+                list.sequence_number = n;
+            }
+            if list.sequence_number == 0 {
+                list.sequence_number = 1;
+            }
+            list.sign(&key);
+            let out = args.out.clone().unwrap_or_else(|| args.input.clone());
+            std::fs::write(&out, serde_json::to_string_pretty(&list)? + "\n")?;
+            println!("revocations list signed: {}", out.display());
+            println!("  sequenceNumber: {}", list.sequence_number);
+            println!("  generatedAt: {}", list.generated_at);
+            println!("  expiresAt: {}", list.expires_at);
+            println!("  records: {}", list.records.len());
+            println!("  digest: {}", list.content_digest());
+            println!("  public_key: {}", encode_public_key(&key.verifying_key()));
         }
         Command::Bundle(args) => {
             use easybot_core::plugin::bundle::{BundleArtifact, BundleManifest, build_bundle};

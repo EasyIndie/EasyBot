@@ -772,10 +772,6 @@ async fn rules_pack_installed_through_plugin_manager() {
     assert_eq!(pack.kind, "rules");
     assert!(pack.enabled);
 
-    // enabled 开关对规则包可用（无适配器启停）
-    let enabled = manager.set_enabled("sensitive-words", false).await.unwrap();
-    assert!(!enabled);
-
     // RulesEngine 能发现 plugins/<pack>/rules/*.yaml（kind: rules）
     let engine = crate::rules::RulesEngine::new(dir.join("rules"));
     let info = engine.load_now();
@@ -784,6 +780,20 @@ async fn rules_pack_installed_through_plugin_manager() {
         "engine must discover rule pack installed via plugin manager: {:?}",
         info
     );
+
+    // enabled 开关对规则包可用（无适配器启停）：禁用后引擎不再加载该包，启用后恢复
+    let enabled = manager.set_enabled("sensitive-words", false).await.unwrap();
+    assert!(!enabled);
+    let info = engine.load_now();
+    assert!(
+        !info.packs.iter().any(|p| p.name == "sensitive-words"),
+        "disabled rule pack must not be loaded: {:?}",
+        info.packs
+    );
+    let enabled = manager.set_enabled("sensitive-words", true).await.unwrap();
+    assert!(enabled);
+    let info = engine.load_now();
+    assert!(info.packs.iter().any(|p| p.name == "sensitive-words"));
 
     // 非法规则包（rules 校验失败）必须被拒绝
     let bad = dir.join("bad-pack");
@@ -1018,4 +1028,153 @@ async fn stale_revocation_list_blocks_install_by_mode() {
     assert_eq!(outcome.version, "1.0.0");
 
     let _ = std::fs::remove_dir_all(&home);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 规则包签名（声明式规则包完整性 / 生产门禁）
+// ══════════════════════════════════════════════════════════════════
+
+fn write_rules_pack(base: &Path, name: &str, rule_text: &str) -> PathBuf {
+    let pack = base.join(name);
+    std::fs::create_dir_all(pack.join("rules")).unwrap();
+    std::fs::write(
+        pack.join("plugin.yaml"),
+        format!("name: {name}\nversion: 1.0.0\nkind: rules\nsdk_version: 1\nauthor: pub-r\n"),
+    )
+    .unwrap();
+    std::fs::write(pack.join("rules/x.yaml"), rule_text).unwrap();
+    pack
+}
+
+const VALID_RULE: &str = "name: pack-signed\nversion: 1.0.0\nrulesSchemaVersion: 1\nmode: observe\nrules:\n  - id: r1\n    actions:\n      - type: log\n";
+
+#[tokio::test]
+async fn rules_pack_signature_verifies_trust_and_tamper() {
+    let dir = temp_home("rules-sig");
+    let manager = manager_with(
+        dir.clone(),
+        TestRegistry {
+            catalog: PluginCatalog {
+                schema_version: 1,
+                plugins: vec![],
+            },
+            versions: vec![],
+            artifact_bytes: vec![],
+        },
+    )
+    .await;
+
+    let src_root = dir.join("src-packs");
+    std::fs::create_dir_all(&src_root).unwrap();
+    let pack = write_rules_pack(&src_root, "pack-signed", VALID_RULE);
+    let (sk, _vk) = generate_keypair();
+    let sig = crate::plugin::signing::rulepack::sign_rules_pack(
+        &pack,
+        "pack-signed",
+        "1.0.0",
+        "pub-r",
+        &sk,
+    )
+    .unwrap();
+    sig.write_to(&pack.join("plugin.sig.json")).unwrap();
+
+    // 未受信任发布者 + 未确认 → needs_trust（不落盘）
+    let req = InstallRequest {
+        qualified: "pack-signed".into(),
+        file: Some(pack.clone()),
+        ..Default::default()
+    };
+    let outcome = manager.install(req.clone()).await.expect("needs_trust");
+    assert!(
+        outcome.needs_trust,
+        "signed untrusted rules pack must ask confirmation"
+    );
+    assert!(
+        !dir.join("pack-signed").exists(),
+        "must not install before confirm"
+    );
+
+    // 显式信任发布者后安装成功
+    manager
+        .trust_publisher("pub-r", &sig.public_key)
+        .await
+        .unwrap();
+    let outcome = manager.install(req.clone()).await.expect("install signed");
+    assert!(!outcome.needs_trust);
+    assert_eq!(outcome.publisher, "pub-r");
+    let installed = manager.list_installed().await;
+    let p = installed
+        .iter()
+        .find(|p| p.name == "pack-signed")
+        .expect("listed");
+    assert_eq!(p.kind, "rules");
+    assert_eq!(p.signature_valid, Some(true));
+
+    // 篡改规则内容（仍合法 DSL）但保留原签名 → 摘要不匹配被拒
+    std::fs::write(
+        pack.join("rules/x.yaml"),
+        VALID_RULE.replace("id: r1", "id: r2"),
+    )
+    .unwrap();
+    let err = manager.install(req).await.unwrap_err();
+    assert!(
+        matches!(err, PluginManagerError::Signing(_)),
+        "tampered pack must fail digest/signature verification: {err:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn rules_pack_unsigned_requires_allow_untrusted_in_production() {
+    let dir = temp_home("rules-prod");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rule-pack");
+    let prod = Arc::new(
+        PluginManager::new(
+            dir.clone(),
+            Arc::new(RwLock::new(PluginConfig::default())),
+            Arc::new(AdapterManager::new()),
+            Arc::new(EventBus::new()),
+            true,
+        )
+        .await,
+    );
+    let err = prod
+        .install(InstallRequest {
+            qualified: "sensitive-words".into(),
+            file: Some(src.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, PluginManagerError::SignatureRequired(_)),
+        "production must require rule pack signature: {err:?}"
+    );
+
+    // allowUntrusted=true 显式放行（生产门禁豁免）
+    let cfg = PluginConfig {
+        allow_untrusted: true,
+        ..Default::default()
+    };
+    let prod_allow = Arc::new(
+        PluginManager::new(
+            dir.clone(),
+            Arc::new(RwLock::new(cfg)),
+            Arc::new(AdapterManager::new()),
+            Arc::new(EventBus::new()),
+            true,
+        )
+        .await,
+    );
+    prod_allow
+        .install(InstallRequest {
+            qualified: "sensitive-words".into(),
+            file: Some(src),
+            ..Default::default()
+        })
+        .await
+        .expect("allowUntrusted bypasses signature requirement");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

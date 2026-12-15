@@ -707,7 +707,7 @@ plugins:
   verifySignatures: true
   allowUntrusted: false
   # 官方撤销列表（#279）：签名 JSON（generatedAt/expiresAt/sequenceNumber/records/signature）；
-  # 刷新：easybot plugin revocations-refresh
+  # 刷新：easybot plugin revocations-refresh（配置 URL 后宿主启动也会每 6h 后台刷新）
   # revocationListUrl: "https://raw.githubusercontent.com/EasyIndie/EasyBot-Registry/main/revocations.json"
   revocationPublisher: "EasyIndie"
   allowStaleRevocations: false   # 非生产模式下允许过期列表继续安装（生产模式始终拒绝）

@@ -42,7 +42,7 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 
 /// 已安装插件（API/UI 展示用）
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct InstalledPlugin {
     pub name: String,
     /// 插件类型：`adapter`（缺省）| `rules`（声明式规则包）
@@ -327,19 +327,31 @@ impl PluginManager {
         manifest: &PluginManifest,
     ) -> SignatureStatus {
         let entry = manifest.command_path(dir).ok();
-        let fingerprint = entry
-            .as_deref()
-            .and_then(|path| std::fs::metadata(path).ok())
-            .map(|meta| {
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_nanos() as u64)
-                    .unwrap_or(0);
-                (mtime, meta.len())
-            })
-            .unwrap_or((0, 0));
+        let fingerprint = if manifest.is_rules() {
+            // 规则包签名覆盖内容摘要：指纹取内容摘要哈希 + 签名文件长度
+            let digest = super::signing::rulepack::rules_pack_digest(dir).unwrap_or_default();
+            let h = digest
+                .bytes()
+                .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
+            let sig_len = std::fs::metadata(dir.join("plugin.sig.json"))
+                .map(|m| m.len())
+                .unwrap_or(0);
+            (h, sig_len)
+        } else {
+            entry
+                .as_deref()
+                .and_then(|path| std::fs::metadata(path).ok())
+                .map(|meta| {
+                    let mtime = meta
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos() as u64)
+                        .unwrap_or(0);
+                    (mtime, meta.len())
+                })
+                .unwrap_or((0, 0))
+        };
 
         if let Some((mtime, size, status)) = self.signature_cache.read().await.get(dir).cloned()
             && (mtime, size) == fingerprint
@@ -1218,6 +1230,46 @@ impl PluginManager {
             })?;
         }
 
+        // 签名与发布者信任（规则包签名覆盖 plugin.yaml + rules/**/*.yaml 的规范化摘要）
+        //
+        // - 有 plugin.sig.json：验签（摘要 + ed25519）→ 撤销 → 信任确认（与适配器插件同语义）
+        // - 无签名：生产模式必须显式允许未信任（plugins.allowUntrusted=true）才放行；
+        //   开发/非生产模式允许（规则包是声明式数据，安装时已过 DSL 校验器）
+        let cfg = self.config.read().await.clone();
+        let sig_path = dir.join("plugin.sig.json");
+        let mut publisher = manifest.author.clone().unwrap_or_default();
+        if sig_path.exists() {
+            let sig = crate::plugin::signing::rulepack::RulePackSignature::from_file(&sig_path)?;
+            if sig.name != manifest.name || sig.version != manifest.version {
+                return Err(PluginManagerError::Other(format!(
+                    "rules pack signature metadata mismatch: signed {}/{} but manifest is {}/{}",
+                    sig.name, sig.version, manifest.name, manifest.version
+                )));
+            }
+            sig.verify_pack(dir)?;
+            if self.is_key_revoked(&sig.publisher, &sig.public_key) {
+                return Err(PluginManagerError::RevokedKey(sig.publisher.clone()));
+            }
+            let trusted = self
+                .is_publisher_trusted(&sig.publisher, &sig.public_key)
+                .await;
+            if !trusted && !req.trust {
+                return Ok(InstallOutcome {
+                    name: manifest.name.clone(),
+                    publisher: sig.publisher.clone(),
+                    version: manifest.version.clone(),
+                    needs_trust: true,
+                    upgraded: false,
+                    platform: None,
+                    load_error: None,
+                });
+            }
+            publisher = sig.publisher.clone();
+        } else if self.production && !cfg.allow_untrusted {
+            return Err(PluginManagerError::SignatureRequired(manifest.name.clone()));
+        }
+        self.ensure_revocations_fresh(&cfg)?;
+
         // 已安装 → 降级/同版本保护
         let installed = self.read_installed_manifest(&manifest.name).await?;
         if let Some(inst) = &installed
@@ -1247,7 +1299,7 @@ impl PluginManager {
 
         Ok(InstallOutcome {
             name: manifest.name.clone(),
-            publisher: manifest.author.clone().unwrap_or_default(),
+            publisher,
             version: manifest.version.clone(),
             needs_trust: false,
             upgraded: installed.is_some(),
@@ -1806,6 +1858,16 @@ fn inspect_signature(
     if !sig_path.exists() {
         return (false, None, None);
     }
+    if manifest.is_rules() {
+        let sig = match super::signing::rulepack::RulePackSignature::from_file(&sig_path) {
+            Ok(s) => s,
+            Err(_) => return (true, Some(false), None),
+        };
+        let valid = sig.name == manifest.name
+            && sig.version == manifest.version
+            && sig.verify_pack(path).is_ok();
+        return (true, Some(valid), Some(sig.publisher));
+    }
     let sig = match PluginSignature::from_file(&sig_path) {
         Ok(s) => s,
         Err(_) => return (true, Some(false), None),
@@ -1859,6 +1921,41 @@ pub fn scan_unverified(
         };
         // 禁用插件不加载 → 无需验签（否则生产启动会因故意禁用的未签名插件误拒）
         if !manifest.is_enabled() {
+            continue;
+        }
+        // 规则包（kind: rules）：签名覆盖内容摘要（plugin.yaml + rules/**/*.yaml），
+        // 不走入口可执行文件路径。
+        if manifest.is_rules() {
+            let sig = match super::signing::rulepack::RulePackSignature::from_file(
+                &dir.join("plugin.sig.json"),
+            )
+            .map_err(|_| "missing or invalid plugin.sig.json".to_string())
+            {
+                Ok(s) => s,
+                Err(reason) => {
+                    unverified.push((name, reason));
+                    continue;
+                }
+            };
+            if sig.name != manifest.name || sig.version != manifest.version {
+                unverified.push((name, "rules pack signature metadata mismatch".to_string()));
+                continue;
+            }
+            if let Err(e) = sig.verify_pack(&dir) {
+                unverified.push((name, format!("signature verification failed: {e}")));
+                continue;
+            }
+            let trusted = config
+                .trusted_publishers
+                .get(&sig.publisher)
+                .is_some_and(|pk| pk == &sig.public_key)
+                || trust_store.is_trusted(&sig.publisher, &sig.public_key);
+            if !trusted {
+                unverified.push((
+                    name,
+                    format!("publisher '{}' is not trusted", sig.publisher),
+                ));
+            }
             continue;
         }
         let entry_path = match manifest.command_path(&dir) {

@@ -31,8 +31,12 @@ pub enum PluginCmd {
         #[arg(long)]
         author: Option<String>,
     },
-    /// 列出已安装插件
-    List,
+    /// 列出已安装插件（--json 输出机读 JSON：含能力证据与协商结果）
+    List {
+        /// 以 JSON 输出全部字段（版本/签名/能力三轴证据/协商/更新/targets）
+        #[arg(long)]
+        json: bool,
+    },
     /// 检查插件更新（刷新 .update.json 缓存；E6）
     CheckUpdate,
     /// 搜索市场目录（catalog.json，多注册源合并去重）
@@ -177,7 +181,7 @@ pub async fn run(cmd: &PluginCmd, dir: Option<String>) -> anyhow::Result<()> {
 
     match cmd {
         PluginCmd::New { .. } => unreachable!("handled before manager construction"),
-        PluginCmd::List => list_plugins(&manager).await,
+        PluginCmd::List { json } => list_plugins(&manager, *json).await,
         PluginCmd::CheckUpdate => check_update(&manager).await,
         PluginCmd::Search { query } => search_catalog(&manager, query.as_deref()).await,
         PluginCmd::Info { name } => show_info(&manager, name).await,
@@ -243,8 +247,69 @@ pub async fn run(cmd: &PluginCmd, dir: Option<String>) -> anyhow::Result<()> {
 // 子命令实现
 // ══════════════════════════════════════════════════════════════════
 
-async fn list_plugins(manager: &PluginManager) -> anyhow::Result<()> {
+/// 能力三轴证据 + 协商结果的文本输出（inspect / info 共用）
+fn print_evidence(p: &easybot_core::plugin::manager::InstalledPlugin) {
+    use easybot_core::plugin::capability::{ConformanceSource, ConformanceStatus, RuntimeStatus};
+    if let Some(n) = &p.negotiation {
+        println!(
+            "  negotiation: protocol v{} (host {}..{}, plugin {}..{}){}",
+            n.negotiated_protocol,
+            n.host_min,
+            n.host_max,
+            n.plugin_min,
+            n.plugin_max,
+            if n.is_ok() { "" } else { " — FAILED" }
+        );
+        if !n.missing_required.is_empty() {
+            println!(
+                "    missing required capabilities: {}",
+                n.missing_required.join(", ")
+            );
+        }
+        if !n.degraded_optional.is_empty() {
+            println!(
+                "    degraded optional capabilities: {}",
+                n.degraded_optional.join(", ")
+            );
+        }
+    }
+    if p.capabilities.is_empty() {
+        return;
+    }
+    println!("  capabilities (declared / conformance / runtime):");
+    for c in &p.capabilities {
+        let conf = match c.conformance {
+            ConformanceStatus::Passed => "passed",
+            ConformanceStatus::Failed => "failed",
+            ConformanceStatus::Untested => "untested",
+        };
+        let src = match c.conformance_source {
+            ConformanceSource::Official => "official",
+            ConformanceSource::Author => "author",
+            ConformanceSource::None => "none",
+        };
+        let rt = match c.runtime {
+            RuntimeStatus::Verified => "verified",
+            RuntimeStatus::Failed => "failed",
+            RuntimeStatus::Unknown => "unknown",
+        };
+        println!(
+            "    {:<18} declared={:<5} conformance={}({}) runtime={}",
+            c.name,
+            if c.declared { "yes" } else { "no" },
+            conf,
+            src,
+            rt
+        );
+    }
+}
+
+async fn list_plugins(manager: &PluginManager, json: bool) -> anyhow::Result<()> {
     let installed = manager.list_installed().await;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&installed)?);
+        return Ok(());
+    }
     if installed.is_empty() {
         println!("No plugins installed.");
         println!("  Run `easybot plugin search <query>` to browse the marketplace.");
@@ -360,6 +425,15 @@ async fn show_info(manager: &PluginManager, name: &str) -> anyhow::Result<()> {
     match &info.installed_version {
         Some(v) => println!("  installed: v{v}"),
         None => println!("  installed: (not installed)"),
+    }
+    if info.installed_version.is_some()
+        && let Some(p) = manager
+            .list_installed()
+            .await
+            .into_iter()
+            .find(|p| p.name == s.name)
+    {
+        print_evidence(&p);
     }
     println!("  releases:");
     for v in &info.versions {
@@ -493,6 +567,7 @@ async fn inspect(manager: &PluginManager, name: &str) -> anyhow::Result<()> {
     } else {
         println!("  loaded: no");
     }
+    print_evidence(&p);
     Ok(())
 }
 
