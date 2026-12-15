@@ -751,7 +751,7 @@ async fn rules_pack_installed_through_plugin_manager() {
     )
     .await;
 
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rule-pack");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rules/rule-pack");
     let req = InstallRequest {
         qualified: "sensitive-words".into(),
         file: Some(src),
@@ -1128,7 +1128,7 @@ async fn rules_pack_signature_verifies_trust_and_tamper() {
 #[tokio::test]
 async fn rules_pack_unsigned_requires_allow_untrusted_in_production() {
     let dir = temp_home("rules-prod");
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rule-pack");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rules/rule-pack");
     let prod = Arc::new(
         PluginManager::new(
             dir.clone(),
@@ -1194,7 +1194,7 @@ async fn rule_plugin_example_installs_and_engine_discovers_relative_sources() {
         },
     )
     .await;
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rule-plugin");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rules/rule-plugin");
     let outcome = manager
         .install(InstallRequest {
             qualified: "easybot-hello-rules".into(),

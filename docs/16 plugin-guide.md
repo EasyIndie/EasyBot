@@ -528,7 +528,7 @@ run --dir ~/.easybot
 ## 完整示例
 
 - 入门（教程对照）：独立样例仓库 [`EasyIndie/easybot-hello-adapter`](https://github.com/EasyIndie/easybot-hello-adapter) —— echo 适配器 + PluginTestHost 测试 + 插件开发指南
-- 高级参考（真实 HTTP + 鉴权 + 媒体/交互 + wiremock）：`plugins/example-slack-plugin/`
+- 高级参考（真实 HTTP + 鉴权 + 媒体/交互 + wiremock）：`examples/adapters/example-slack-plugin/`
 - 内置适配器：`crates/easybot-adapter-{telegram,discord,feishu,qq,wechat}/` 是最好的一手参考
 - 进程外测试插件源码：`tests/plugins/ipc-mock-plugin/src/main.rs`
 
@@ -572,8 +572,10 @@ Bundle = store-only ZIP：`bundle.json`（版本化清单）+ `plugin.yaml` + `a
 规则包布局：通过插件管理安装的规则包为 `{plugins_dir}/<pack>/{plugin.yaml, rules/*.yaml}`（`plugin.yaml` 声明 `kind: rules`）；
 也兼容裸布局 `{plugins_dir}/rules/<pack>/rules/*.yaml`。仓库示例：
 
-- `examples/rule-plugin/` — 可安装的规则示例插件 `easybot-hello-rules`（7 个规则文件：Guard/Transform/Observe + 六类场景）；
-- `examples/rules/` — 六个独立的单场景 YAML 示例。
+- `examples/rules/rule-plugin/` — 可安装的规则示例插件 `easybot-hello-rules`（7 个规则文件：Guard/Transform/Observe + 六类场景，已签名）；
+- `examples/rules/rule-pack/` — 最小单规则样例（敏感词 Guard）；
+- `examples/rules/scenarios/` — 六个独立的单场景 YAML 示例。
+- 总览：`examples/README.md`。
 六类场景：自动回复、敏感词拦截、关键词路由、群欢迎语、命令别名、消息过滤。
 
 - `mode`：`guard`（可 `block`，可声明 `failPolicy: closed`，需官方/受信发布者授权）/

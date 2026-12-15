@@ -175,7 +175,7 @@ make ui-smoke    # 端到端冒烟：0 bot 建 bot / 下拉数据源 / 热模板
 | `crates/easybot-plugin-sdk` | Re-exports core types for plugins + `run_plugin!` 服务端运行时；`testing` feature（PluginTestHost / ProcessPluginTestHost） |
 | `crates/easybot-plugin-protocol` | 进程外插件协议类型（Request/Response/Notification + 方法常量 + 生命周期类型） |
 | `crates/easybot-plugin-sign` | 发布者 ed25519 密钥对/签名工具（gen-keypair / sign，仅发布者 CI 用，主程序不持私钥） |
-| `plugins/` | 官方入门样例已独立为 [`EasyIndie/easybot-hello-adapter`](https://github.com/EasyIndie/easybot-hello-adapter)（教学样例仓库，含插件开发指南，与主仓仅文档/链接互引）；本仓库仅保留 `example-slack-plugin` 高级参考（非 workspace 成员） |
+| `examples/` | 示例统一目录（**均非 workspace 成员**）：`examples/adapters/example-slack-plugin/` 高级参考适配器；`examples/rules/{rule-plugin,rule-pack,scenarios}/` 规则示例（rule-plugin 已签名）；入门适配器样例独立为 [`EasyIndie/easybot-hello-adapter`](https://github.com/EasyIndie/easybot-hello-adapter) |
 | `tests/` | Integration, e2e, `ipc-mock-plugin`（进程外插件测试宿主）, fixtures |
 
 ### Core Types (`easybot-core/src/types/`)

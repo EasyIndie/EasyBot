@@ -550,7 +550,7 @@ mod example_pack_tests {
         ];
         for (file, expected_name) in files {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../examples/rules")
+                .join("../../examples/rules/scenarios")
                 .join(file);
             let yaml = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
@@ -564,7 +564,7 @@ mod example_pack_tests {
     fn repository_examples_are_valid_and_rule_plugin_covers_all_modes() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         let mut modes = std::collections::BTreeSet::new();
-        for dir in ["rules", "rule-plugin/rules"] {
+        for dir in ["rules/scenarios", "rules/rule-plugin/rules"] {
             let entries =
                 std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
             let mut count = 0;
@@ -576,7 +576,7 @@ mod example_pack_tests {
                 let text = std::fs::read_to_string(entry.path()).unwrap();
                 let pack = parse_and_validate(&text)
                     .unwrap_or_else(|e| panic!("{} must validate: {e}", entry.path().display()));
-                if dir == "rule-plugin/rules" {
+                if dir == "rules/rule-plugin/rules" {
                     modes.insert(format!("{:?}", pack.mode).to_lowercase());
                 }
             }

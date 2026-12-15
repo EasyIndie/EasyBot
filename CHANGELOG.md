@@ -2,6 +2,8 @@
 
 ### Added
 
+- **示例目录统一整理**：示例集中到 `examples/`（`examples/adapters/example-slack-plugin/`、`examples/rules/{rule-plugin,rule-pack,scenarios}/`），
+  删除顶层 `plugins/` 示例目录；更新 Cargo exclude / Docker build context / labeler / 文档与测试路径；新增 `examples/README.md` 索引
 - **验收反馈修复与打磨**：
   - 修复概览 CPU 恒 100%：`system.rs` 改用进程级持久 sysinfo 采样器（首次基线 + 最小采样间隔）、
     进程 CPU 归一化、OS 名称去重（Windows/Linux）；前端 `osDisplayLabel`
@@ -9,7 +11,7 @@
   - dev 热模板轮询在非 dev 服务返回 404 时自动停止（避免旧页面刷 404 探针指标）
   - 概览页数据获取优化：`/system` 轮询 30s（与注释一致）、去掉重复 `/system` 请求与概览页多余的
     metrics 拉取，复用系统信息补齐 version/uptime
-  - 新增规则示例插件 `examples/rule-plugin/`（`easybot-hello-rules`：7 个规则文件覆盖
+  - 新增规则示例插件 `examples/rules/rule-plugin/`（`easybot-hello-rules`：7 个规则文件覆盖
     Guard/Transform/Observe 与六类场景），附 README、示例校验与安装测试
   - 「规则」页 UI 打磨：统计卡（规则包/已启用/规则总数/快照代次）、模式/失败策略/签名/状态徽标、
     「所属插件」列、命中日志徽标与筛选、安装示例提示；RulesEngine `source` 改为相对
@@ -18,7 +20,7 @@
     「下载 OpenAPI 规格」（en-US 同步）
   - CLI：安装规则包（kind: rules）不再误报 "This install is signature-verified."
   - 插件页：规则包（kind: rules）启用状态下显示「已加载」（不再误显示「未加载」）
-  - 规则示例插件 `examples/rule-plugin` 已由 EasyIndie 发布者密钥签名（`plugin.sig.json`），
+  - 规则示例插件 `examples/rules/rule-plugin` 已由 EasyIndie 发布者密钥签名（`plugin.sig.json`），
     安装后显示「已验证」
 - **第五类长期缺口推进**：
   - 内置 TLS termination：`server.tls.enabled + certFile/keyFile`（PEM 链+私钥、ALPN h2/http1.1、

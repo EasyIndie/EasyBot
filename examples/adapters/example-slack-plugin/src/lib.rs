@@ -7,7 +7,7 @@
 //! 经 stdin/stdout JSON 协议通信（入口见 `src/main.rs` 的 `run_plugin!`）。
 //!
 //! Build:
-//!   cd plugins/example-slack-plugin
+//!   cd examples/adapters/example-slack-plugin
 //!   cargo build --release
 //!
 //! Install:
