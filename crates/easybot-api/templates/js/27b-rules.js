@@ -223,7 +223,7 @@ function renderRules(snapshot, hits) {
       <div class="rules-callout">
         <div class="rules-callout-copy">
           <strong>${escapeHtml(t('安装规则包'))}</strong>：
-          ${escapeHtml(t('在「插件」页安装 kind: rules 规则包，或在终端执行 easybot plugin install <目录> --file；仓库自带示例 examples/rule-plugin（easybot-hello-rules）。'))}
+          ${escapeHtml(t('在「插件」页安装 kind: rules 规则包，或在终端执行 easybot plugin install <目录> --file；仓库自带示例 examples/rules/rule-plugin（easybot-hello-rules）。'))}
         </div>
         <button class="btn btn-sm btn-primary" id="rules-goto-plugins">${icon('package', { size: 12 })} ${escapeHtml(t('打开插件页'))}</button>
       </div>

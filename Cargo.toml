@@ -19,7 +19,7 @@ members = [
     "tests/fixtures",
 ]
 # 高级参考样例（独立构建、不在 workspace 内——避免其自有依赖版本影响主仓依赖图）
-exclude = ["plugins/example-slack-plugin"]
+exclude = ["examples/adapters/example-slack-plugin"]
 
 [workspace.package]
 # 只保留被成员 crate 通过 `field.workspace = true` 继承的字段：

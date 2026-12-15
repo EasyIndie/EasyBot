@@ -30,7 +30,7 @@ plugin-system:
   - changed-files:
       - any-glob-to-any-file:
           - crates/easybot-plugin-sdk/**/*
-          - plugins/**/*
+          - examples/**/*
 
 ci:
   - changed-files:

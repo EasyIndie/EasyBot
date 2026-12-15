@@ -228,7 +228,7 @@
   "回复该会话": "Reply to this session",
   "图片": "Image",
   "在 Telegram 里找": "In Telegram, look for",
-  "在「插件」页安装 kind: rules 规则包，或在终端执行 easybot plugin install <目录> --file；仓库自带示例 examples/rule-plugin（easybot-hello-rules）。": "Install a kind: rules pack on the Plugins tab, or run easybot plugin install <dir> --file in a terminal; the repository ships examples/rule-plugin (easybot-hello-rules).",
+  "在「插件」页安装 kind: rules 规则包，或在终端执行 easybot plugin install <目录> --file；仓库自带示例 examples/rules/rule-plugin（easybot-hello-rules）。": "Install a kind: rules pack on the Plugins tab, or run easybot plugin install <dir> --file in a terminal; the repository ships examples/rules/rule-plugin (easybot-hello-rules).",
   "在线": "Online",
   "在网页上显示登录二维码": "Show the login QR code on this page",
   "填充五个平台示例": "Fill in the five-platform sample",

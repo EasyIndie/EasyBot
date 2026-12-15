@@ -15,6 +15,6 @@ path = "src/main.rs"
 
 [dependencies]
 # 只需要 SDK：`run_plugin!` 内部自带 tokio 运行时，插件无需直接依赖 tokio
-easybot-plugin-sdk = { path = "../../crates/easybot-plugin-sdk" }
+easybot-plugin-sdk = { path = "../../../crates/easybot-plugin-sdk" }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
