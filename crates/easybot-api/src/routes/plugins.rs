@@ -738,7 +738,8 @@ pub async fn refresh_revocations(
             "revocations",
             serde_json::json!({}),
         )
-        .await;
+        .await
+        .map_err(|error| ApiError(GatewayError::Internal(error)))?;
     let outcome = manager.refresh_revocations().await.map_err(plugin_error)?;
     Ok(Json(RevocationRefreshResponse {
         accepted_sequence: outcome.accepted_sequence,

@@ -300,7 +300,7 @@ async fn test_send_media_and_interactive_go_through_pipeline() {
             }
         }
     }
-    let bus = Arc::new(crate::bus::EventBus::new());
+    let bus = Arc::new(EventBus::new());
     let pipeline = Arc::new(MessagePipeline::new());
     pipeline.set_hooks(vec![Arc::new(BlockingChat)], vec![]);
     bus.set_pipeline(pipeline);

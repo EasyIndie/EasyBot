@@ -11,6 +11,7 @@ const tabRegistry = {
   sessions:  { load: loadSessions,        refresh: () => loadSessions(true), cleanup: null },
   messages:  { load: loadMessages,        refresh: loadMessages,        cleanup: null },
   plugins:   { load: loadPlugins,         refresh: loadPlugins,        cleanup: null },
+  rules:     { load: loadRules,           refresh: loadRules,          cleanup: null },
   apikeys:   { load: loadApiKeys,         refresh: loadApiKeys,        cleanup: closeDebugPanel },
   apidocs:   { load: loadApiDocs,         refresh: loadApiDocs,        cleanup: null },
 };
