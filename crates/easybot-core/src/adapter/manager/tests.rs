@@ -282,6 +282,77 @@ async fn test_has_connected_after_start() {
 }
 
 #[tokio::test]
+async fn test_send_media_and_interactive_go_through_pipeline() {
+    use crate::pipeline::{FlowMessage, HookDecision, MessageHook, MessagePipeline};
+    struct BlockingChat;
+    #[async_trait]
+    impl MessageHook for BlockingChat {
+        fn name(&self) -> &str {
+            "block-chat"
+        }
+        async fn guard(&self, msg: &mut FlowMessage) -> HookDecision {
+            if msg.chat_id().as_deref() == Some("blocked") {
+                HookDecision::Block {
+                    reason: "blocked chat".into(),
+                }
+            } else {
+                HookDecision::Allow
+            }
+        }
+    }
+    let bus = Arc::new(crate::bus::EventBus::new());
+    let pipeline = Arc::new(MessagePipeline::new());
+    pipeline.set_hooks(vec![Arc::new(BlockingChat)], vec![]);
+    bus.set_pipeline(pipeline);
+    let manager = Arc::new(AdapterManager::new().with_event_bus(bus));
+    manager.init_self_ref().await;
+    register_mock_adapter(&manager).await;
+
+    let config = AdapterConfig {
+        enabled: Some(true),
+        token: Some("t".into()),
+        api_key: None,
+        base_url: None,
+        extra: serde_json::json!({}),
+    };
+    manager.start("test-mock", config).await.unwrap();
+    wait_connected(&manager, "test-mock").await;
+
+    // 媒体消息：Guard 阻断发生在调用适配器之前
+    let media = crate::types::message::SendMediaParams {
+        chat_id: "blocked".into(),
+        media: crate::types::message::MediaAttachment {
+            media_type: crate::types::message::MediaType::Image,
+            url: Some("https://example.com/a.png".into()),
+            data: None,
+            mime_type: "image/png".into(),
+            filename: None,
+            caption: None,
+            thumbnail_url: None,
+            file_size: None,
+            duration: None,
+        },
+        text: Some("caption".into()),
+        reply_to: None,
+    };
+    let err = manager.send_media("test-mock", media).await.unwrap_err();
+    assert!(matches!(err, GatewayError::Blocked(_)), "{err:?}");
+
+    // 交互式消息：Guard 阻断同样生效
+    let interactive = crate::types::message::SendInteractiveParams {
+        chat_id: "blocked".into(),
+        text: "hi".into(),
+        keyboard: crate::types::message::InlineKeyboard { rows: vec![] },
+        reply_to: None,
+    };
+    let err = manager
+        .send_interactive("test-mock", interactive)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, GatewayError::Blocked(_)), "{err:?}");
+}
+
+#[tokio::test]
 async fn test_send_message_delegation() {
     let manager = new_manager().await;
     register_mock_adapter(&manager).await;
