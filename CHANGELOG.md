@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+## [0.0.54] - 2026-12-15
+
+### Fixed
+
+- **v0.0.53 市场链路验证发现（插件/宿主）**：
+  - `IpcPluginAdapter` 满足 conformance 契约：未连接 `health` / `status_summary.health` 为 `Down`、
+    `runtime_config().enabled` init 前 `false`；`new()` 预读 `.handshake.json`（未 spawn 也可查能力/协商）
+  - 离线 Bundle：`easybot-plugin-sign bundle` 入口名取自 `plugin.yaml.command`（Windows 补 `.exe`）；
+    `install --file bundle.zip` 回写 `command` 为本平台产物名；`install_from_file` 落位文件名优先
+    `manifest.command`（此前漏掉 → 自定义 command 的插件验签显示 invalid）
+  - loader：Windows 下 `command` 无扩展名时回退尝试 `.exe`
+  - CLI：新增 `plugin check-update`；`plugin info` 显示 targets/changelog；
+    `plugin conformance` 先预热握手缓存（capabilities 在 init 后才可知）
+
 ## [0.0.53] - 2026-12-15
 
 ### Added
