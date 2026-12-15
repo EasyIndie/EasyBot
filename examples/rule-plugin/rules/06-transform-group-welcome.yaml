@@ -1,0 +1,16 @@
+# 场景 4：群欢迎语（transform：命中群聊「加入/欢迎」类消息时回复）
+name: group-welcome
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: transform
+rules:
+  - id: welcome
+    description: 群聊欢迎
+    on: inbound
+    priority: 30
+    when:
+      chatTypes: ["group"]
+      textContainsAny: ["加入了群聊", "欢迎"]
+    actions:
+      - type: reply
+        text: "欢迎新成员 {sender_id}！请先查看群公告。"

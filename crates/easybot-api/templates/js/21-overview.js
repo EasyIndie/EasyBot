@@ -62,28 +62,30 @@ async function loadOverview() {
   try {
     loading.style.display = 'block';
     content.style.display = 'none';
-    await refreshOverviewStats();
-    await refreshSystemInfo();
+    // 先取系统信息，再取统计：生产默认 probe_details=false 时 /health 不含 version/uptime，
+    // 统计需要用系统信息补齐；只请求一次 /system，避免重复阻塞（原实现请求两次）。
+    const sys = await refreshSystemInfo();
+    await refreshOverviewStats(sys);
     loading.style.display = 'none';
     content.style.display = 'block';
-    loadMetrics();
   } catch (e) {
     loading.innerHTML = t('加载失败: ') + escapeHtml(e.message);
   }
 }
 
 // 事件驱动：仅刷新统计（bot 在线数、会话数等）
-async function refreshOverviewStats() {
+async function refreshOverviewStats(systemHint = null) {
   try {
     const fleet = await fetchFleetSnapshot();
     const health = fleet.health;
     if (!health) return;
     // `/health` 默认不返回 version/uptime（`api.probe_details: false`，见 #240）。
-    // 管理后台是已认证页面，用 `/system` 补齐这两项，避免生产默认配置下显示空白。
+    // 管理后台是已认证页面，用 `/system` 补齐这两项，避免生产默认配置下显示空白；
+    // 若调用方已取过系统信息（systemHint），直接复用，不重复请求。
     let version = health.version;
     let uptimeSeconds = health.uptime;
     if (version === undefined || typeof uptimeSeconds !== 'number') {
-      const system = await refreshSystemInfo().catch(() => null);
+      const system = systemHint || await refreshSystemInfo().catch(() => null);
       version = version ?? system?.binary?.version;
       if (typeof uptimeSeconds !== 'number' && typeof system?.process?.uptime === 'number') {
         uptimeSeconds = system.process.uptime;
@@ -137,15 +139,15 @@ async function refreshSystemInfo() {
   } catch (e) { /* 静默忽略 */ }
   return null;
 }
-setInterval(() => { if (apiKey && document.getElementById('tab-overview').classList.contains('active')) refreshSystemInfo(); }, 5000);
+// 系统信息（CPU/内存/磁盘）无事件推送，30s 一次（与上方注释一致；过密会造成不必要的 sysinfo 采样）
+setInterval(() => { if (apiKey && document.getElementById('tab-overview').classList.contains('active')) refreshSystemInfo(); }, 30000);
 /// 页头「刷新」：统计 + 系统信息 + 指标一起重取
 document.getElementById('overview-refresh')?.addEventListener('click', async event => {
   const button = event.currentTarget;
   if (!beginAction('overview-refresh', button, t('刷新中...'))) return;
   try {
-    await refreshOverviewStats();
-    await refreshSystemInfo();
-    if (currentTab === 'metrics') loadMetrics(true);
+    const sys = await refreshSystemInfo();
+    await refreshOverviewStats(sys);
   } finally {
     endAction('overview-refresh', button);
   }

@@ -965,3 +965,36 @@ select.toolbar-select { width: auto; min-width: 132px; max-width: 280px; flex: 0
   .header-label { display: none; }
   .header .right { gap: 6px; }
 }
+
+/* ── Rules 页 ─────────────────────────────────────────────── */
+.rules-stats { margin-bottom: 16px; }
+.rules-errors-card { border-color: rgba(248, 81, 73, 0.45); }
+.rules-error-list { margin: 8px 0 0; padding-left: 18px; }
+.rules-error-list li { margin: 6px 0; font-size: 12px; color: var(--text-secondary); word-break: break-word; }
+.rules-error-list li strong { font-family: var(--font-mono); color: var(--text-primary); font-weight: 500; }
+.rule-source {
+  margin-top: 2px;
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+}
+.rules-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-muted);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.rules-callout-copy { font-size: 12px; color: var(--text-muted); line-height: 1.6; }
+.rules-callout-copy strong { color: var(--text-secondary); font-weight: 600; }
+#tab-rules .toolbar-row { align-items: center; }
+#tab-rules .toolbar-row label { margin-right: -6px; }

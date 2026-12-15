@@ -1,0 +1,13 @@
+# Observe 模式：只读观察最终消息并记录命中日志（异步，不影响主流程）
+name: audit-log
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: observe
+rules:
+  - id: log-inbound
+    description: 记录入站消息（演示模版变量 {platform}/{chat_id}/{sender_id}/{text}）
+    on: inbound
+    priority: 100
+    actions:
+      - type: log
+        message: "inbound {platform}/{chat_id} from {sender_id}: {text}"

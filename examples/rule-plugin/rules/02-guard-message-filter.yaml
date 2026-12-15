@@ -1,0 +1,16 @@
+# 场景 6：消息过滤（guard：群内禁止视频）
+name: message-filter
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: guard
+rules:
+  - id: block-video-in-group
+    description: 群聊里的视频消息一律阻断
+    on: inbound
+    priority: 50
+    when:
+      chatTypes: ["group"]
+      msgTypes: ["video"]
+    actions:
+      - type: block
+        reason: "video not allowed in group"

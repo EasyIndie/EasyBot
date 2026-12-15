@@ -1,0 +1,15 @@
+# 场景 5：命令别名（transform：/h → /help；先于自动回复执行）
+name: command-alias
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: transform
+rules:
+  - id: h-to-help
+    description: /h 改写为 /help
+    on: inbound
+    priority: 5
+    when:
+      textPrefix: "/h"
+    actions:
+      - type: rewrite
+        text: "/help"

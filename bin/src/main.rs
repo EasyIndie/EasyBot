@@ -932,6 +932,11 @@ async fn main() -> anyhow::Result<()> {
 
     // ── 启动指标事件监听器（自动更新消息计数和适配器状态）──
     if let Some(ref metrics) = app_state.metrics {
+        // 先用配置里的全部 bot 零初始化 adapter_status：失败的 bot 不会发 connected/disconnected
+        // 事件，零初始化保证 Prometheus 仍有 bot="<id>" 0 的序列（否则整条消失，sum 也不准）。
+        for bot in &bots_for_start.bots {
+            metrics.set_adapter_connected(&bot.platform, &bot.id, false);
+        }
         easybot_api::metrics::start_metrics_event_listener(metrics.clone(), event_bus.clone());
         tracing::info!("Metrics event listener started");
     }

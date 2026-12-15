@@ -2,6 +2,21 @@
 
 ### Added
 
+- **验收反馈修复与打磨**：
+  - 修复概览 CPU 恒 100%：`system.rs` 改用进程级持久 sysinfo 采样器（首次基线 + 最小采样间隔）、
+    进程 CPU 归一化、OS 名称去重（Windows/Linux）；前端 `osDisplayLabel`
+  - `adapter_status` 指标补齐失败实例：监听 `adapter.error` 置 0、启动时按 bots.yaml 全部实例零初始化
+  - dev 热模板轮询在非 dev 服务返回 404 时自动停止（避免旧页面刷 404 探针指标）
+  - 概览页数据获取优化：`/system` 轮询 30s（与注释一致）、去掉重复 `/system` 请求与概览页多余的
+    metrics 拉取，复用系统信息补齐 version/uptime
+  - 新增规则示例插件 `examples/rule-plugin/`（`easybot-hello-rules`：7 个规则文件覆盖
+    Guard/Transform/Observe 与六类场景），附 README、示例校验与安装测试
+  - 「规则」页 UI 打磨：统计卡（规则包/已启用/规则总数/快照代次）、模式/失败策略/签名/状态徽标、
+    「所属插件」列、命中日志徽标与筛选、安装示例提示；RulesEngine `source` 改为相对
+    `plugins_dir` 路径（不再暴露宿主绝对路径）
+  - API 文档页：移除底部 OpenAPI 原始规格面板；顶部按钮改为「复制 OpenAPI 规格」/
+    「下载 OpenAPI 规格」（en-US 同步）
+  - CLI：安装规则包（kind: rules）不再误报 "This install is signature-verified."
 - **第五类长期缺口推进**：
   - 内置 TLS termination：`server.tls.enabled + certFile/keyFile`（PEM 链+私钥、ALPN h2/http1.1、
     rustls 0.23；`TlsListener` + rate_limit 识别 TLS 连接 IP）；生产门禁/启动校验更新

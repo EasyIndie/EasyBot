@@ -43,12 +43,11 @@ describe('API 文档页提供 OpenAPI Spec', () => {
     expect(layout).toContain('data-action="download-spec"');
   });
 
-  it('底部有规格面板，正文懒加载（展开时填充）', () => {
-    expect(apidocs).toContain('function renderSpecPanel');
-    expect(apidocs).toContain('function hydrateSpecPanel');
-    const hydrate = apidocs.slice(apidocs.indexOf('function hydrateSpecPanel'), apidocs.indexOf('function apiDocsSpecText'));
-    expect(hydrate).toContain('if (body.textContent) return;');
-    expect(apidocs).toContain("specPanel.addEventListener('toggle'");
+  it('页面底部不再展示 OpenAPI 原始规格（仅顶部复制/下载）', () => {
+    expect(layout).not.toContain('apidocs-spec-panel');
+    expect(apidocs).not.toContain('renderSpecPanel');
+    expect(apidocs).not.toContain('hydrateSpecPanel');
+    expect(apidocs).not.toContain('swagger-spec');
   });
 
   it('复制与下载共用同一份规格文本（不会两处格式不一致）', () => {
@@ -59,7 +58,8 @@ describe('API 文档页提供 OpenAPI Spec', () => {
     expect(download).toContain("download = 'easybot-openapi.json'");
   });
 
-  it('提示如何用它生成 SDK', () => {
-    expect(apidocs).toContain('openapi-generator-cli generate');
+  it('按钮标题清晰（中文文案，不混用缩写/文件名）', () => {
+    expect(layout).toContain('复制 OpenAPI 规格');
+    expect(layout).toContain('下载 OpenAPI 规格');
   });
 });

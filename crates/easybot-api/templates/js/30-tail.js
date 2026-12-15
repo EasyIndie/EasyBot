@@ -3,7 +3,7 @@
 let currentTab = 'overview';
 
 const tabRegistry = {
-  overview:  { load: loadOverview,        refresh: () => { refreshOverviewStats(); refreshSystemInfo(); }, cleanup: null },
+  overview:  { load: loadOverview,        refresh: async () => { const sys = await refreshSystemInfo(); await refreshOverviewStats(sys); }, cleanup: null },
   metrics:   { load: loadMetrics,         refresh: () => loadMetrics(true), cleanup: null },
   logs:      { load: startLogPolling,     refresh: null,               cleanup: stopLogPolling },
   bots:      { load: loadBots,            refresh: loadBots,            cleanup: null },

@@ -1178,3 +1178,48 @@ async fn rules_pack_unsigned_requires_allow_untrusted_in_production() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn rule_plugin_example_installs_and_engine_discovers_relative_sources() {
+    let dir = temp_home("rule-plugin-example");
+    let manager = manager_with(
+        dir.clone(),
+        TestRegistry {
+            catalog: PluginCatalog {
+                schema_version: 1,
+                plugins: vec![],
+            },
+            versions: vec![],
+            artifact_bytes: vec![],
+        },
+    )
+    .await;
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rule-plugin");
+    let outcome = manager
+        .install(InstallRequest {
+            qualified: "easybot-hello-rules".into(),
+            file: Some(src),
+            ..Default::default()
+        })
+        .await
+        .expect("install rule example plugin");
+    assert_eq!(outcome.name, "easybot-hello-rules");
+
+    let engine = crate::rules::RulesEngine::new(dir.join("rules"));
+    let info = engine.load_now();
+    assert!(info.errors.is_empty(), "{:?}", info.errors);
+    assert_eq!(info.packs.len(), 7, "example pack has 7 rule files");
+    // source 必须是相对 plugins_dir 的路径（不应暴露宿主绝对路径）
+    for pack in &info.packs {
+        assert!(
+            pack.source.starts_with("easybot-hello-rules/rules/"),
+            "unexpected source: {}",
+            pack.source
+        );
+    }
+    // 三种模式都被加载
+    let modes: std::collections::BTreeSet<&str> =
+        info.packs.iter().map(|p| p.mode.as_str()).collect();
+    assert!(modes.contains("guard") && modes.contains("transform") && modes.contains("observe"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -490,7 +490,10 @@ async fn install(
         "Installed"
     };
     println!("✓ {verb} {} v{}", outcome.name, outcome.version);
-    println!("  This install is signature-verified.");
+    // 规则包（kind: rules）是非生产允许未签名的声明式数据，不能一律宣称已验签
+    if outcome.platform.is_some() {
+        println!("  This install is signature-verified.");
+    }
     Ok(())
 }
 

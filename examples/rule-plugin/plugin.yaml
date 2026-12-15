@@ -1,0 +1,8 @@
+name: easybot-hello-rules
+display_name: Hello Rules 示例规则插件
+description: 声明式规则包示例插件 — 覆盖 Guard / Transform / Observe 三种模式与六类常见场景（自动回复、敏感词拦截、关键词路由、群欢迎语、命令别名、消息过滤）
+version: 1.0.0
+kind: rules
+sdk_version: 1
+author: EasyIndie
+enabled: true

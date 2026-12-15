@@ -713,6 +713,7 @@ pub fn start_metrics_event_listener(
         event_types::MESSAGE_INBOUND,
         event_types::ADAPTER_CONNECTED,
         event_types::ADAPTER_DISCONNECTED,
+        event_types::ADAPTER_ERROR,
     ]);
 
     tokio::spawn(async move {
@@ -739,7 +740,9 @@ pub fn start_metrics_event_listener(
                         metrics.set_adapter_connected(platform, bot, true);
                     }
                 }
-                event_types::ADAPTER_DISCONNECTED => {
+                event_types::ADAPTER_DISCONNECTED | event_types::ADAPTER_ERROR => {
+                    // 连接失败/初始化失败只发 adapter.error（不会补发 disconnected）：
+                    // 若这里不置 0，失败的 bot 会从 adapter_status 里整条消失（而非 0）。
                     if let Some(platform) = event.data.get("platform").and_then(|v| v.as_str()) {
                         let bot = event
                             .data
@@ -758,6 +761,40 @@ pub fn start_metrics_event_listener(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn adapter_error_event_marks_adapter_disconnected_metric() {
+        let metrics = Arc::new(MetricsRegistry::new());
+        let bus = Arc::new(easybot_core::bus::EventBus::new());
+        let handle = start_metrics_event_listener(metrics.clone(), bus.clone());
+        // 初始化为 1（已连接），随后一条 adapter.error 应把状态置 0
+        metrics.set_adapter_connected("telegram", "telegram-test1", true);
+        bus.publish(easybot_core::types::event::GatewayEvent::new(
+            easybot_core::types::event::event_types::ADAPTER_ERROR,
+            "telegram",
+            serde_json::json!({
+                "platform": "telegram",
+                "botId": "telegram-test1",
+                "error": "Unauthorized"
+            }),
+        ));
+        // 给监听器任务一点调度时间
+        for _ in 0..50 {
+            if metrics
+                .render()
+                .contains(r#"adapter_status{bot="telegram-test1",platform="telegram"} 0"#)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let rendered = metrics.render();
+        assert!(
+            rendered.contains(r#"adapter_status{bot="telegram-test1",platform="telegram"} 0"#),
+            "failed adapter must be exported as 0: {rendered}"
+        );
+        handle.abort();
+    }
 
     #[test]
     fn api_key_usage_metrics_are_bounded_and_do_not_expose_secrets() {
