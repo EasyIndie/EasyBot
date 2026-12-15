@@ -201,6 +201,7 @@ jobs:
     needs: [guard, build]
     if: needs.guard.outputs.is_plugin == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -225,8 +226,16 @@ jobs:
           cd smoke
           suffixed=$(jq -r .suffixed metadata.json)
           chmod +x "$suffixed" 2>/dev/null || true
-          # 插件进程读 stdin 逐行 JSON：空输入立即 EOF → 进程应退出 0
-          printf '' | timeout 10 "./$suffixed"
+          # 插件进程读 stdin 逐行 JSON：空输入立即 EOF → 进程应退出 0。
+          # 不用 GNU `timeout`（macOS 没有）：后台 + 10s 看门狗（超时 kill → 非 0 退出）
+          "./$suffixed" < /dev/null &
+          pid=$!
+          ( sleep 10; kill "$pid" 2>/dev/null ) &
+          watchdog=$!
+          rc=0
+          wait "$pid" || rc=$?
+          kill "$watchdog" 2>/dev/null || true
+          exit "$rc"
 
   # ── 1.8 Conformance 门禁（E7）──
   # 插件必须通过共享契约测试（adapter-kit::conformance）才能发布。
