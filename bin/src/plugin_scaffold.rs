@@ -273,6 +273,24 @@ mod tests {
         let unit = std::fs::read_to_string(generated.join("tests/unit.rs")).unwrap();
         assert!(unit.contains("use hello_adapter::HelloAdapter;"));
 
+        // 共享契约（E7/#260）：新脚手架必须可以通过 tests/conformance.rs
+        assert!(
+            lib_rs.contains("bot_id: None"),
+            "status_summary must include bot_id"
+        );
+        assert!(
+            lib_rs.contains("enabled: self.state != AdapterState::Created"),
+            "runtime_config().enabled must be false before init (conformance contract)"
+        );
+        assert!(
+            lib_rs.contains("health: Some(if self.state == AdapterState::Connected"),
+            "status_summary().health must be Some(...) (conformance contract)"
+        );
+        assert!(
+            tpl::TARGETS_JSON.contains("x86_64-unknown-linux-musl"),
+            "targets.json must carry the platform matrix (E5 single source)"
+        );
+
         // plugin-publish.yml 与主仓模板一致（include_str! 保证）
         let ci = std::fs::read_to_string(generated.join(".github/workflows/plugin-publish.yml"))
             .unwrap();
