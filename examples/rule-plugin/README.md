@@ -16,7 +16,7 @@
 ## 安装
 
 ```bash
-# 本地目录离线安装（开发/非生产允许未签名规则包；生产需先用 easybot-plugin-sign rules-pack 签名）
+# 本地目录离线安装（本示例已由 EasyIndie 发布者密钥签名：plugin.sig.json）
 easybot plugin install easybot-hello-rules --file examples/rule-plugin
 
 # 管理后台：插件页 / 规则页会自动发现并热加载（plugins/<name>/rules/*.yaml）
