@@ -123,9 +123,15 @@ pub fn render_admin(inject_reload: bool) -> Result<String, String> {
 /* EasyBot dev assets: 轮询 revision，源码变更后自动刷新 */
 (function () {
   let current = '';
-  setInterval(function () {
+  let stopped = false;
+  const timer = setInterval(function () {
+    if (stopped) return;
     fetch('/admin/_dev/revision', { cache: 'no-store' })
-      .then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (r) {
+        // 服务器未启用 dev assets（404）时停止轮询：避免旧开发页在新实例上每秒刷 404
+        if (r.status === 404) { stopped = true; clearInterval(timer); return null; }
+        return r.ok ? r.text() : null;
+      })
       .then(function (rev) {
         if (!rev) return;
         if (current && rev !== current) location.reload();

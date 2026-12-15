@@ -1,0 +1,15 @@
+# 场景 1：自动回复（transform：收到「帮助/help」时回复提示）
+name: auto-reply
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: transform
+rules:
+  - id: help-hint
+    description: 收到「帮助/help」时自动回复提示
+    on: inbound
+    priority: 10
+    when:
+      textContainsAny: ["帮助", "help"]
+    actions:
+      - type: reply
+        text: "可用命令：/help 查看帮助；/status 查看状态"

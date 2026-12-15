@@ -622,6 +622,19 @@ impl RulesEngine {
         out
     }
 
+    /// 规则文件的展示/标识名：优先相对 `plugins_dir`（兼容旧布局 `rules/<pack>/...` 与
+    /// 插件布局 `<pack>/rules/...`），避免把宿主绝对路径暴露到 Rules API / UI。
+    fn display_source(&self, file: &Path) -> String {
+        let relative = if let Some(plugins_dir) = self.rules_dir.parent()
+            && let Ok(relative) = file.strip_prefix(plugins_dir)
+        {
+            relative
+        } else {
+            file.strip_prefix(&self.rules_dir).unwrap_or(file)
+        };
+        relative.display().to_string().replace('\\', "/")
+    }
+
     /// 立即加载/重载（解析 → 校验 → 原子替换快照 / `set_hooks`）
     ///
     /// 单个包失败：**保留其上一个成功版本**（若曾成功），错误记入 `errors`；不影响其它包。
@@ -634,11 +647,7 @@ impl RulesEngine {
         let mut new_mtimes = BTreeMap::new();
 
         for file in &files {
-            let key = file
-                .strip_prefix(&self.rules_dir)
-                .unwrap_or(file)
-                .display()
-                .to_string();
+            let key = self.display_source(file);
             seen.insert(key.clone());
             if let Ok(meta) = std::fs::metadata(file)
                 && let Ok(m) = meta.modified()
@@ -683,12 +692,7 @@ impl RulesEngine {
         for c in &compiled_all {
             let arc = Arc::new(c.clone());
             let info = PackInfo {
-                source: c
-                    .source
-                    .strip_prefix(&self.rules_dir)
-                    .unwrap_or(&c.source)
-                    .display()
-                    .to_string(),
+                source: self.display_source(&c.source),
                 name: c.pack.name.clone(),
                 version: c.pack.version.clone(),
                 mode: mode_str(c.pack.mode).to_string(),

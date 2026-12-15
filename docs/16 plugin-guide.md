@@ -569,7 +569,11 @@ Bundle = store-only ZIP：`bundle.json`（版本化清单）+ `plugin.yaml` + `a
 
 ## 规则包（Rules，声明式 DSL）
 
-规则包目录：`{plugins_dir}/rules/<pack>/{plugin.yaml, rules/*.yaml}`（示例见仓库 `examples/rules/`）。
+规则包布局：通过插件管理安装的规则包为 `{plugins_dir}/<pack>/{plugin.yaml, rules/*.yaml}`（`plugin.yaml` 声明 `kind: rules`）；
+也兼容裸布局 `{plugins_dir}/rules/<pack>/rules/*.yaml`。仓库示例：
+
+- `examples/rule-plugin/` — 可安装的规则示例插件 `easybot-hello-rules`（7 个规则文件：Guard/Transform/Observe + 六类场景）；
+- `examples/rules/` — 六个独立的单场景 YAML 示例。
 六类场景：自动回复、敏感词拦截、关键词路由、群欢迎语、命令别名、消息过滤。
 
 - `mode`：`guard`（可 `block`，可声明 `failPolicy: closed`，需官方/受信发布者授权）/

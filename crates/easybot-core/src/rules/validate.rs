@@ -559,4 +559,31 @@ mod example_pack_tests {
             assert!(!pack.rules.is_empty());
         }
     }
+
+    #[test]
+    fn repository_examples_are_valid_and_rule_plugin_covers_all_modes() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut modes = std::collections::BTreeSet::new();
+        for dir in ["rules", "rule-plugin/rules"] {
+            let entries =
+                std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
+            let mut count = 0;
+            for entry in entries.flatten() {
+                if entry.path().extension().and_then(|e| e.to_str()) != Some("yaml") {
+                    continue;
+                }
+                count += 1;
+                let text = std::fs::read_to_string(entry.path()).unwrap();
+                let pack = parse_and_validate(&text)
+                    .unwrap_or_else(|e| panic!("{} must validate: {e}", entry.path().display()));
+                if dir == "rule-plugin/rules" {
+                    modes.insert(format!("{:?}", pack.mode).to_lowercase());
+                }
+            }
+            assert!(count > 0, "{dir} must contain YAML examples");
+        }
+        assert!(modes.contains("guard"));
+        assert!(modes.contains("transform"));
+        assert!(modes.contains("observe"));
+    }
 }

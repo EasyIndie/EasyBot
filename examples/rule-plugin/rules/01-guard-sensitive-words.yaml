@@ -1,0 +1,17 @@
+# 场景 2：敏感词拦截（guard，failPolicy: closed 需官方/受信发布者授权）
+name: sensitive-words
+version: 1.0.0
+rulesSchemaVersion: 1
+mode: guard
+failPolicy: closed
+publisher: EasyIndie
+rules:
+  - id: block-sensitive
+    description: 命中敏感词直接阻断
+    on: inbound
+    priority: 1
+    when:
+      textContainsAny: ["badword", "spam-link", "违规词"]
+    actions:
+      - type: block
+        reason: "sensitive word blocked"
