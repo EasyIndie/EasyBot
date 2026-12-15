@@ -570,12 +570,18 @@ Bundle = store-only ZIP：`bundle.json`（版本化清单）+ `plugin.yaml` + `a
 ## 规则包（Rules，声明式 DSL）
 
 规则包布局：通过插件管理安装的规则包为 `{plugins_dir}/<pack>/{plugin.yaml, rules/*.yaml}`（`plugin.yaml` 声明 `kind: rules`）；
-也兼容裸布局 `{plugins_dir}/rules/<pack>/rules/*.yaml`。仓库示例：
+也兼容裸布局 `{plugins_dir}/rules/<pack>/rules/*.yaml`。示例：
 
-- `examples/rules/rule-plugin/` — 可安装的规则示例插件 `easybot-hello-rules`（7 个规则文件：Guard/Transform/Observe + 六类场景，已签名）；
+- 独立示例仓库 [`EasyIndie/easybot-hello-rules`](https://github.com/EasyIndie/easybot-hello-rules)（`easybot-hello-rules`：7 个规则文件覆盖 Guard/Transform/Observe + 六类场景，已签名，可市场安装/离线 ZIP）；
 - `examples/rules/rule-pack/` — 最小单规则样例（敏感词 Guard）；
-- `examples/rules/scenarios/` — 六个独立的单场景 YAML 示例。
-- 总览：`examples/README.md`。
+- `examples/rules/scenarios/` — 六个独立的单场景 YAML 示例；
+- 签名回归 fixture：`tests/fixtures/rule-plugin/`；总览：`examples/README.md`。
+
+**规则包市场分发**：`easybot-plugin.json` 写 `"kind": "rules"`，`artifacts` 用保留键 `"rules"`
+指向 store-only ZIP（`plugin.yaml` + `rules/**/*.yaml` + `plugin.sig.json`，可用
+`easybot-plugin-sign rules-pack --zip <out.zip>` 生成），`requires.easybot` 需 `>=0.0.57`；
+安装时下载校验 sha256、解包并走离线规则包流水线（DSL 校验 + RulePackSignature + 信任），
+`easybot plugin install --file <rules.zip>` 离线 ZIP 同样支持。
 六类场景：自动回复、敏感词拦截、关键词路由、群欢迎语、命令别名、消息过滤。
 
 - `mode`：`guard`（可 `block`，可声明 `failPolicy: closed`，需官方/受信发布者授权）/

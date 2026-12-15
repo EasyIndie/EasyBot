@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+### Added
+
+- **规则包市场分发 + 示例外迁（P2）**：
+  - 市场元数据支持 `kind: rules` / `artifacts.rules`（store-only ZIP：`plugin.yaml` + `rules/**/*.yaml` + `plugin.sig.json`）；
+    `PluginManager::install_meta` 识别规则包后下载校验 sha256、解包并复用离线流水线（DSL 校验 + RulePackSignature + 信任）
+  - `easybot plugin install --file <rules.zip>` 离线规则包 ZIP 安装；`easybot-plugin-sign rules-pack --zip <out>` 生成制品
+  - 官方规则示例插件独立为仓库 [`EasyIndie/easybot-hello-rules`](https://github.com/EasyIndie/easybot-hello-rules)（v1.0.0 已签名 Release）；
+    主仓示例删除 `examples/rules/rule-plugin`，签名回归 fixture 移至 `tests/fixtures/rule-plugin`；EasyBot-Registry 登记该插件
+- **指标后台完整性刷新**：`metrics_handler` 不再同步执行 audit/usage/billing 完整性校验（每 5 分钟一次、
+  大数据量下 1–2s 长尾）；改为后台任务启动即刷新并每 5 分钟更新 gauge，抓取端点只读指标
+
 ## [0.0.56] - 2026-12-16
 
 ### Added

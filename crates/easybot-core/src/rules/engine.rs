@@ -559,7 +559,11 @@ impl RulesEngine {
     /// 2) `{plugins_dir}/<pack>/rules/*.yaml` 且该目录 `plugin.yaml` 声明 `kind: rules`（A4：走插件管理安装）
     fn collect_yaml_files(dir: &Path) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        if let Some(plugins_dir) = dir.parent()
+        // 仅当 rules_dir 以 `rules` 结尾（约定的 {plugins_dir}/rules）时，
+        // 才把父目录视为 plugins_dir 扫描插件布局 <pack>/rules；避免自定义目录/测试
+        // 传入临时根目录时误扫整个系统临时目录里的规则包。
+        if dir.file_name().and_then(|n| n.to_str()) == Some("rules")
+            && let Some(plugins_dir) = dir.parent()
             && let Ok(entries) = std::fs::read_dir(plugins_dir)
         {
             for entry in entries.flatten() {

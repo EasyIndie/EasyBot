@@ -938,7 +938,11 @@ async fn main() -> anyhow::Result<()> {
             metrics.set_adapter_connected(&bot.platform, &bot.id, false);
         }
         easybot_api::metrics::start_metrics_event_listener(metrics.clone(), event_bus.clone());
-        tracing::info!("Metrics event listener started");
+        easybot_api::metrics::start_integrity_metrics_refresher(
+            metrics.clone(),
+            app_state.auth_manager.clone(),
+        );
+        tracing::info!("Metrics event listener + integrity refresher started");
     }
 
     // ── 生产环境安全检查：内置 TLS 或显式确认前置 TLS 代理 ──

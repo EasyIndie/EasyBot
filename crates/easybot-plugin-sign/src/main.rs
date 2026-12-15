@@ -79,6 +79,10 @@ struct RulesPackArgs {
     /// 输出签名文件（默认 <dir>/plugin.sig.json）
     #[arg(long)]
     out: Option<PathBuf>,
+    /// 可选：输出 store-only ZIP（plugin.yaml + rules/**/*.yaml + plugin.sig.json），
+    /// 用于规则包市场制品/离线分发
+    #[arg(long)]
+    zip: Option<PathBuf>,
 }
 
 #[derive(Parser)]
@@ -233,6 +237,22 @@ fn main() -> anyhow::Result<()> {
             println!("  publisher: {}", sig.publisher);
             println!("  pack_digest: {}", sig.pack_digest);
             println!("  public_key: {}", sig.public_key);
+            if let Some(zip_out) = &args.zip {
+                let bytes =
+                    easybot_core::plugin::signing::rulepack::build_rules_pack_zip(&args.dir)?;
+                std::fs::write(zip_out, &bytes)?;
+                let sha256: String = {
+                    let mut h = sha2::Sha256::new();
+                    h.update(&bytes);
+                    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+                };
+                println!(
+                    "rules pack zip: {} ({} bytes, sha256 {})",
+                    zip_out.display(),
+                    bytes.len(),
+                    sha256
+                );
+            }
         }
         Command::RevocationsSign(args) => {
             use easybot_core::plugin::signing::revocation::{
