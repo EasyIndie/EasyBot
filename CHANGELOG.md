@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.0.53] - 2026-12-15
+
 ### Added
 
 - **插件生态与扩展契约（Epic #260，v4.2 冻结基线）**：
@@ -17,6 +19,14 @@
   - 发布门禁（E7）：`plugin conformance` CLI + 脚手架契约测试 + CI conformance job。
   - Windows Job Object 插件内存上限（#274）；管理后台插件页展示能力证据/协商/可更新/更新说明；
     `/api/v1/metrics` 暴露 `easybot_pipeline_*`。
+
+
+### Fixed
+
+- **脚手架模板满足 conformance 契约（#280）**：`runtime_config().enabled` init 前为
+  `false`（init 后 `true`）、`status_summary().health` 未连接为 `Some(Down)`；
+  `tpl::FILES` 补 `tests/conformance.rs` 与 `targets.json`（否则新建插件会被
+  自己的 conformance 发布门禁拦下）。
 
 ## [0.0.52] - 2026-12-14
 
