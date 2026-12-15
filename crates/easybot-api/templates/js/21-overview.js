@@ -1,4 +1,13 @@
 // ─── Overview Tab ──────────────────────────────
+// OS 展示文案：version 已包含 name（如 Linux 的 "Linux (Ubuntu 26.04)" + "Ubuntu"）时不再重复拼接
+function osDisplayLabel(os) {
+  const name = String(os?.name || "");
+  const version = String(os?.version || "");
+  if (!version) return name;
+  if (!name) return version;
+  return version.includes(name) ? version : (name + " " + version).trim();
+}
+
 let uptimeBase = 0;     // 服务端 uptime（秒），上次刷新时获取
 let uptimeRef = 0;      // 本地时间戳（ms），与 uptimeBase 对应
 
@@ -102,7 +111,7 @@ async function refreshSystemInfo() {
     document.getElementById('ov-system').innerHTML = th`
       <div class="card card-flat">
         <h3 class="card-title">${icon('monitor')} OS</h3>
-        <p class="system-value">${escapeHtml(String(sys.os.name))} ${escapeHtml(String(sys.os.version))}</p>
+        <p class="system-value">${escapeHtml(osDisplayLabel(sys.os))}</p>
         <p class="system-sub">${escapeHtml(String(sys.os.hostname))} · ${escapeHtml(String(sys.os.kernel || ''))}</p>
       </div>
       <div class="card card-flat">
