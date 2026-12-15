@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- CLI：`plugin inspect` 对规则包显示 `loaded: yes (rules pack; managed by RulesEngine)`（不再误报 `loaded: no`）
+
 ## [0.0.57] - 2026-12-16
 
 ### Added
