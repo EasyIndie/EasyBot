@@ -1153,17 +1153,27 @@ impl PluginManager {
         std::fs::create_dir_all(&tmp)?;
         let result = async {
             // plugin.yaml（优先取包内原文，否则由清单合成）
-            let yaml = verified
-                .entries
-                .get("plugin.yaml")
-                .cloned()
-                .unwrap_or_else(|| {
-                    format!(
-                        "name: {}\nversion: {}\nsdk_version: 1\ncommand: {}\n",
-                        manifest.name, manifest.version, artifact.command
-                    )
-                    .into_bytes()
-                });
+            // **command 以本平台产物名为准**（与市场安装的 `default_command_name` 语义一致：
+            // Windows 是 `{name}.exe`；bundle 里手写 plugin.yaml 的 command 可能不含 .exe）
+            let yaml = match verified.entries.get("plugin.yaml") {
+                Some(raw) => {
+                    let text = String::from_utf8_lossy(raw);
+                    match parse_manifest_yaml(&text) {
+                        Ok(mut m) => {
+                            m.command = Some(artifact.command.clone());
+                            serde_yaml::to_string(&m)
+                                .map(String::into_bytes)
+                                .unwrap_or_else(|_| raw.clone())
+                        }
+                        Err(_) => raw.clone(),
+                    }
+                }
+                None => format!(
+                    "name: {}\nversion: {}\nsdk_version: 1\ncommand: {}\n",
+                    manifest.name, manifest.version, artifact.command
+                )
+                .into_bytes(),
+            };
             std::fs::write(tmp.join("plugin.yaml"), yaml)?;
             std::fs::write(tmp.join(&artifact.command), artifact_bytes)?;
             if let Some(c) = verified.entries.get("conformance.json") {
@@ -1284,12 +1294,20 @@ impl PluginManager {
         // 缺省入口名按**宿主 triple** 推导：进程外插件是 `{name}`（Windows `{name}.exe`），
         // 与 `PluginManifest::command_path()` 的缺省推导一致，否则加载期
         // （入口定位 + 入口字节验签）找不到文件。
-        let library_file = manifest.library.clone().unwrap_or_else(|| {
-            let triple = current_target_triple()
-                .map(|s| s.to_string())
-                .unwrap_or_else(|_| "unknown".to_string());
-            default_command_name(&manifest.name, &triple)
-        });
+        // 落位文件名：优先 manifest.library（旧式）/ manifest.command（进程外插件，
+        // 可能带平台后缀，如 bundle 安装的 `{name}-{triple}[.exe]`），否则按宿主 triple 缺省推导。
+        // 之前漏掉 manifest.command → bundle/自定义 command 的插件落位成缺省名，
+        // 与 plugin.yaml command / plugin.sig.json artifact 不一致（验签显示 invalid）。
+        let library_file = manifest
+            .library
+            .clone()
+            .or_else(|| manifest.command.clone())
+            .unwrap_or_else(|| {
+                let triple = current_target_triple()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|_| "unknown".to_string());
+                default_command_name(&manifest.name, &triple)
+            });
         validate_library_name(&library_file)?;
         let staging = self.marketplace_tmp().await?;
         let staging_lib = staging.join(&library_file);

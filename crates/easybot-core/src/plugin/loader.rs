@@ -312,6 +312,21 @@ impl PluginLoader {
                     path: manifest_path.clone(),
                     detail: e,
                 })?;
+        // Windows 兼容：plugin.yaml 的 command 常按 Unix 习惯写成无扩展名（如 `my-adapter`），
+        // 实际产物是 `my-adapter.exe` → 尝试补 .exe 再判存在（与 default_command_name 一致）
+        let command_path = if !command_path.exists()
+            && cfg!(target_os = "windows")
+            && command_path.extension().is_none()
+        {
+            let with_exe = command_path.with_extension("exe");
+            if with_exe.exists() {
+                with_exe
+            } else {
+                command_path
+            }
+        } else {
+            command_path
+        };
         if !command_path.exists() {
             return Err(PluginError::EntryNotFound(command_path));
         }

@@ -33,6 +33,8 @@ pub enum PluginCmd {
     },
     /// 列出已安装插件
     List,
+    /// 检查插件更新（刷新 .update.json 缓存；E6）
+    CheckUpdate,
     /// 搜索市场目录（catalog.json，多注册源合并去重）
     Search {
         /// 关键字（缺省列出全部）
@@ -174,6 +176,7 @@ pub async fn run(cmd: &PluginCmd, dir: Option<String>) -> anyhow::Result<()> {
     match cmd {
         PluginCmd::New { .. } => unreachable!("handled before manager construction"),
         PluginCmd::List => list_plugins(&manager).await,
+        PluginCmd::CheckUpdate => check_update(&manager).await,
         PluginCmd::Search { query } => search_catalog(&manager, query.as_deref()).await,
         PluginCmd::Info { name } => show_info(&manager, name).await,
         PluginCmd::Install {
@@ -362,13 +365,21 @@ async fn show_info(manager: &PluginManager, name: &str) -> anyhow::Result<()> {
         } else {
             ""
         };
+        let mut targets: Vec<String> = v.artifacts.keys().cloned().collect();
+        targets.sort();
         println!(
-            "    v{}  [{}]  sdk={}{}",
+            "    v{}  [{}]  sdk={}  targets={}{}",
             v.version,
             channel_label(v.channel),
             v.sdk_version,
+            targets.join(","),
             marker
         );
+        if let Some(c) = &v.changelog {
+            for line in c.lines().take(3) {
+                println!("      changelog: {line}");
+            }
+        }
     }
     Ok(())
 }
@@ -619,6 +630,20 @@ async fn conformance(
         .display_name
         .clone()
         .unwrap_or_else(|| manifest.name.clone());
+    // 预热：spawn 一次完成握手并写 .handshake.json（capabilities 在 init 后才可知；
+    // conformance 的 `capabilities` 检查在 init 前运行，依赖该缓存预热）
+    {
+        use easybot_core::types::adapter::PlatformAdapter;
+        let mut warm = Box::new(IpcPluginAdapter::new(
+            entry.clone(),
+            platform.clone(),
+            display.clone(),
+            None,
+        ));
+        if warm.init(sample_config()).await.is_ok() {
+            let _ = warm.disconnect().await;
+        }
+    }
     let entry_for_factory = entry.clone();
     let platform_for_factory = platform.clone();
     let display_for_factory = display.clone();
@@ -725,5 +750,40 @@ async fn import_revocations(
         "撤销列表已导入：序号 {}，新增 {} 条撤销记录",
         outcome.accepted_sequence, outcome.added
     );
+    Ok(())
+}
+
+/// 检查插件更新（E6）：刷新 .update.json 缓存并打印每个插件的更新状态
+async fn check_update(manager: &PluginManager) -> anyhow::Result<()> {
+    let results = manager.refresh_update_cache(None).await;
+    if results.is_empty() {
+        println!("No plugins installed.");
+        return Ok(());
+    }
+    let installed = manager.list_installed().await;
+    let map: std::collections::HashMap<String, _> =
+        installed.into_iter().map(|p| (p.name.clone(), p)).collect();
+    for (name, res) in results {
+        match res {
+            Ok(cache) => {
+                let has_update = map.get(&name).map(|p| p.has_update).unwrap_or(false);
+                if has_update {
+                    println!(
+                        "{name}: update available v{} (installed v{})",
+                        cache.latest_version,
+                        map.get(&name).map(|p| p.version.as_str()).unwrap_or("?")
+                    );
+                } else {
+                    println!("{name}: up to date (latest v{})", cache.latest_version);
+                }
+                if let Some(c) = &cache.changelog {
+                    for line in c.lines().take(3) {
+                        println!("    changelog: {line}");
+                    }
+                }
+            }
+            Err(e) => println!("{name}: check failed: {e}"),
+        }
+    }
     Ok(())
 }

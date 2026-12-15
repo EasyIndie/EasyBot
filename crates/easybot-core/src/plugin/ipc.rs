@@ -217,15 +217,35 @@ impl IpcPluginAdapter {
     ) -> Self {
         let plugin_path = plugin_path.into();
         let plugin_dir = plugin_path.parent().map(Path::to_path_buf);
+        let mut display = display.into();
+        // 预热握手缓存（E1/E2）：从 `.handshake.json` 取能力/协商结果，
+        // 未 spawn 前 `capabilities()` / `display_name()` 也可用（列表、UI、conformance）
+        let (capabilities, declared_capabilities, negotiation) = match plugin_dir
+            .as_ref()
+            .and_then(|d| super::capability::HandshakeCache::load(d))
+        {
+            Some(cache) => {
+                let (known, _) = super::capability::parse_capabilities(&cache.capabilities);
+                if !cache.display_name.is_empty() {
+                    display = cache.display_name.clone();
+                }
+                (
+                    super::capability::to_capability_list(&known),
+                    cache.capabilities.clone(),
+                    cache.negotiation.clone(),
+                )
+            }
+            None => (Vec::new(), Vec::new(), None),
+        };
         Self {
             plugin_path,
             plugin_dir,
             home,
             platform: platform.into(),
-            display: display.into(),
-            capabilities: Vec::new(),
-            declared_capabilities: Vec::new(),
-            negotiation: Mutex::new(None),
+            display,
+            capabilities,
+            declared_capabilities,
+            negotiation: Mutex::new(negotiation),
             state: Mutex::new(AdapterState::Created),
             child: tokio::sync::Mutex::new(None),
             stdin: tokio::sync::Mutex::new(None),
@@ -809,6 +829,18 @@ impl PlatformAdapter for IpcPluginAdapter {
     /// 子进程存活时进一步参考插件的心跳上报（见 [`plugin_health_status`]）：
     /// 插件内部轮询失败、正在退避重试时应为 `Degraded`，而不是永远 `Healthy`。
     fn health_status(&self) -> HealthStatus {
+        // conformance 契约：未连接（Created/Starting/Connecting/Stopped/Failed）必须报 Down；
+        // 前端与健康监测依赖 health 语义与连接态一致。
+        if matches!(
+            self.state(),
+            AdapterState::Created
+                | AdapterState::Starting
+                | AdapterState::Connecting
+                | AdapterState::Stopped
+                | AdapterState::Failed
+        ) {
+            return HealthStatus::Down;
+        }
         if self.child_exited() {
             return HealthStatus::Down;
         }
@@ -869,7 +901,8 @@ impl PlatformAdapter for IpcPluginAdapter {
 
     fn runtime_config(&self) -> AdapterRuntimeConfig {
         AdapterRuntimeConfig {
-            enabled: true,
+            // init 之前必须为 false（conformance 契约）
+            enabled: self.state() != AdapterState::Created,
             token_configured: false,
             extra: Value::Null,
         }
@@ -882,7 +915,8 @@ impl PlatformAdapter for IpcPluginAdapter {
             display_name: self.display.clone(),
             state: self.state(),
             connected: self.is_connected(),
-            health: None,
+            // conformance 契约：未连接时必须为 Some(Down)（前端依赖非 None）
+            health: Some(self.health_status()),
             last_error: None,
             uptime: None,
             messages_in: 0,
@@ -1046,6 +1080,19 @@ mod tests {
     fn media_type_mapping() {
         assert_eq!(media_type_str(MediaType::Image), "image");
         assert_eq!(media_type_str(MediaType::Animation), "animation");
+    }
+
+    /// 契约回归（E1/conformance）：IpcPluginAdapter 在 init 前必须满足
+    /// status_summary.health = Some(Down) / runtime_config.enabled = false / health Down。
+    #[tokio::test]
+    async fn ipc_adapter_pre_init_satisfies_conformance_contract() {
+        use crate::types::adapter::{HealthStatus, PlatformAdapter};
+        let adapter = IpcPluginAdapter::new("/nonexistent/plugin-bin", "demo", "Demo", None);
+        assert_eq!(adapter.state(), AdapterState::Created);
+        assert_eq!(adapter.health_status(), HealthStatus::Down);
+        assert_eq!(adapter.health().await.status, HealthStatus::Down);
+        assert!(!adapter.runtime_config().enabled);
+        assert_eq!(adapter.status_summary().health, Some(HealthStatus::Down));
     }
 
     #[tokio::test]

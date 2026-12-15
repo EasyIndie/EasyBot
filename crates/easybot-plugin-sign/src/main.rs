@@ -177,16 +177,27 @@ fn main() -> anyhow::Result<()> {
                 examples: Vec::new(),
                 signature: None,
             };
+            // 入口名以 plugin.yaml 的 `command` 为准（Windows 产物补 `.exe`）：
+            // bundle 安装端按此名写文件并回写 plugin.yaml，不能从 release 资产名
+            // （`{name}-{triple}[.exe]`）推导。
+            let yaml = std::fs::read(&args.plugin_yaml)?;
+            let pm = easybot_core::plugin::manifest::PluginManifest::from_yaml(
+                &String::from_utf8_lossy(&yaml),
+            )
+            .map_err(|e| anyhow::anyhow!("parse plugin.yaml: {e}"))?;
+            let base_command = pm.command.clone().unwrap_or_else(|| pm.name.clone());
             let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
             for spec in &args.artifacts {
                 let (triple, path) = spec
                     .split_once('=')
                     .ok_or_else(|| anyhow::anyhow!("--artifact 需为 <triple>=<path>：{spec}"))?;
                 let bytes = std::fs::read(path)?;
-                let command = PathBuf::from(path)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .ok_or_else(|| anyhow::anyhow!("artifact 无文件名：{path}"))?;
+                let is_exe = path.to_ascii_lowercase().ends_with(".exe");
+                let command = if is_exe && !base_command.to_ascii_lowercase().ends_with(".exe") {
+                    format!("{base_command}.exe")
+                } else {
+                    base_command.clone()
+                };
                 let entry = format!("artifacts/{triple}/{command}");
                 let mut h = sha2::Sha256::new();
                 h.update(&bytes);
@@ -204,7 +215,6 @@ fn main() -> anyhow::Result<()> {
                 );
                 entries.push((entry, bytes));
             }
-            let yaml = std::fs::read(&args.plugin_yaml)?;
             entries.push(("plugin.yaml".to_string(), yaml));
             if let Some(c) = &args.conformance {
                 entries.push(("conformance.json".to_string(), std::fs::read(c)?));
