@@ -66,6 +66,17 @@ pub enum GatewayError {
     /// 消息被消息管线的 Guard 阻断（E10 / Epic #260）。
     #[error("Message blocked: {0}")]
     Blocked(String),
+
+    /// 结构化用户错误（API i18n）：`code` 为稳定机器码，`message_key` 为客户端
+    /// 翻译键（ASCII），`params` 为占位符参数；`message` 为英文回退文本。
+    #[error("{message}")]
+    Localized {
+        status: u16,
+        code: &'static str,
+        message: String,
+        message_key: &'static str,
+        params: serde_json::Value,
+    },
 }
 
 impl GatewayError {
@@ -75,6 +86,23 @@ impl GatewayError {
     }
 
     /// 获取标准错误码
+    /// 构造结构化用户错误（HTTP 4xx 语义；英文 `message` 作未知语言回退文本）。
+    pub fn localized(
+        status: u16,
+        code: &'static str,
+        message_key: &'static str,
+        message: impl Into<String>,
+        params: serde_json::Value,
+    ) -> Self {
+        Self::Localized {
+            status,
+            code,
+            message: message.into(),
+            message_key,
+            params,
+        }
+    }
+
     pub fn error_code(&self) -> &'static str {
         match self {
             GatewayError::InvalidRequest(_) => "INVALID_REQUEST",
@@ -95,6 +123,7 @@ impl GatewayError {
             GatewayError::RequestTimeout(_) => "REQUEST_TIMEOUT",
             GatewayError::Transient(_) => "TRANSIENT_ERROR",
             GatewayError::Blocked(_) => "BLOCKED",
+            GatewayError::Localized { code, .. } => code,
         }
     }
 
@@ -116,6 +145,7 @@ impl GatewayError {
             | GatewayError::Internal(_) => 500,
             GatewayError::RequestTimeout(_) => 504,
             GatewayError::Blocked(_) => 403,
+            GatewayError::Localized { status, .. } => *status,
         }
     }
 
@@ -149,6 +179,7 @@ impl GatewayError {
             Self::Forbidden(msg) => format!("Forbidden: {msg}"),
             Self::RequestTimeout(msg) => format!("Request timed out: {msg}"),
             Self::Blocked(msg) => format!("Message blocked: {msg}"),
+            Self::Localized { message, .. } => message.clone(),
         }
     }
 
@@ -172,11 +203,25 @@ impl GatewayError {
             tracing::error!(code = self.error_code(), detail = %self, "内部错误已脱敏返回");
         }
 
+        let details = match self {
+            Self::Localized {
+                message_key,
+                params,
+                ..
+            } => {
+                if params.is_null() {
+                    Some(serde_json::json!({ "messageKey": message_key }))
+                } else {
+                    Some(serde_json::json!({ "messageKey": message_key, "params": params }))
+                }
+            }
+            _ => None,
+        };
         ApiErrorResponse {
             error: ApiErrorDetail {
                 code: self.error_code().to_string(),
                 message,
-                details: None,
+                details,
             },
         }
     }

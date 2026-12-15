@@ -397,8 +397,12 @@ pub async fn install_plugin(
     {
         Ok(result) => result,
         Err(_) => {
-            return Err(ApiError(GatewayError::Internal(
-                "插件安装超时（180s）：请检查网络或查看日志".into(),
+            return Err(ApiError(GatewayError::localized(
+                500,
+                "PLUGIN_INSTALL_TIMEOUT",
+                "plugin_install_timeout",
+                "Plugin installation timed out (180s): check network or logs",
+                serde_json::Value::Null,
             )));
         }
     };
@@ -457,8 +461,12 @@ pub async fn uninstall_plugin(
     match tokio::time::timeout(std::time::Duration::from_secs(30), manager.uninstall(&name)).await {
         Ok(result) => result.map_err(plugin_error)?,
         Err(_) => {
-            return Err(ApiError(GatewayError::Internal(
-                "插件卸载超时（30s）：插件进程可能未响应，请查看日志".into(),
+            return Err(ApiError(GatewayError::localized(
+                500,
+                "PLUGIN_UNINSTALL_TIMEOUT",
+                "plugin_uninstall_timeout",
+                "Plugin uninstall timed out (30s): plugin process may not respond, check logs",
+                serde_json::Value::Null,
             )));
         }
     }
@@ -540,10 +548,26 @@ async fn set_enabled(
             result.map_err(plugin_error)?;
         }
         Err(_) => {
-            return Err(ApiError(GatewayError::Internal(format!(
-                "插件{}超时（60s）：请查看日志",
-                if enabled { "启用" } else { "禁用" }
-            ))));
+            let (key, message, code) = if enabled {
+                (
+                    "plugin_enable_timeout",
+                    "Plugin enable timed out (60s): check logs",
+                    "PLUGIN_ENABLE_TIMEOUT",
+                )
+            } else {
+                (
+                    "plugin_disable_timeout",
+                    "Plugin disable timed out (60s): check logs",
+                    "PLUGIN_DISABLE_TIMEOUT",
+                )
+            };
+            return Err(ApiError(GatewayError::localized(
+                500,
+                code,
+                key,
+                message,
+                serde_json::Value::Null,
+            )));
         }
     }
     state

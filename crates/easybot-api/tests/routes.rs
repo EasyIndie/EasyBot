@@ -518,3 +518,40 @@ async fn test_plugin_revocations_without_manager_is_error() {
         "unexpected status {status}"
     );
 }
+
+#[tokio::test]
+async fn test_structured_api_error_exposes_code_message_key_and_params() {
+    let (state, key) = common::test_app_state().await;
+
+    // 1) 空 name → 400 + 稳定 code + details.messageKey
+    let (status, json) = send_request(
+        state.clone(),
+        "POST",
+        "/api/v1/api-keys",
+        Some(&key),
+        Some(r#"{"name":"","permissions":[]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["error"]["code"], "API_KEY_NAME_EMPTY");
+    assert_eq!(json["error"]["details"]["messageKey"], "api_key_name_empty");
+    // 英文 fallback message 仍保留（兼容旧客户端）
+    assert!(json["error"]["message"].as_str().unwrap().contains("name"));
+
+    // 2) 未知权限 → code + params.permission
+    let (status, json) = send_request(
+        state,
+        "POST",
+        "/api/v1/api-keys",
+        Some(&key),
+        Some(r#"{"name":"demo","permissions":["bogus"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["error"]["code"], "API_KEY_PERMISSION_UNKNOWN");
+    assert_eq!(
+        json["error"]["details"]["messageKey"],
+        "api_key_permission_unknown"
+    );
+    assert_eq!(json["error"]["details"]["params"]["permission"], "bogus");
+}
