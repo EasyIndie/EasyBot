@@ -24,9 +24,10 @@ MIGRATION_RS="crates/easybot-core/src/storage/migration.rs"
 PLUGIN_SDK_RS="crates/easybot-plugin-sdk/src/lib.rs"
 
 SCHEMA_VERSION=$(sed -nE 's/^pub const SCHEMA_VERSION: i64 = ([0-9]+);$/\1/p' "$MIGRATION_RS")
-PLUGIN_ABI_VERSION=$(sed -nE 's/^pub const EASYBOT_PLUGIN_ABI_VERSION: u32 = ([0-9]+);$/\1/p' "$PLUGIN_SDK_RS")
+# SDK 兼容性版本：v0.0.53 起规范名为 SDK_COMPATIBILITY_VERSION（EASYBOT_PLUGIN_ABI_VERSION 为兼容别名）
+PLUGIN_ABI_VERSION=$(sed -nE 's/^pub const (EASYBOT_PLUGIN_ABI_VERSION|SDK_COMPATIBILITY_VERSION): u32 = ([0-9]+);$/\2/p' "$PLUGIN_SDK_RS" | head -1)
 [ -n "$SCHEMA_VERSION" ] || { echo "无法从 $MIGRATION_RS 解析 SCHEMA_VERSION" >&2; exit 1; }
-[ -n "$PLUGIN_ABI_VERSION" ] || { echo "无法从 $PLUGIN_SDK_RS 解析 EASYBOT_PLUGIN_ABI_VERSION" >&2; exit 1; }
+[ -n "$PLUGIN_ABI_VERSION" ] || { echo "无法从 $PLUGIN_SDK_RS 解析 EASYBOT_PLUGIN_ABI_VERSION / SDK_COMPATIBILITY_VERSION" >&2; exit 1; }
 
 # 上一版本 tag：显式传入 > 当前提交之前最近的 tag
 if [ "${2:-}" != "" ]; then
