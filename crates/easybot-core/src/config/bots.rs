@@ -131,6 +131,10 @@ pub struct BotConfig {
     /// 用于微信凭据/游标、插件状态等需要按实例隔离的磁盘状态（I3）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_dir: Option<String>,
+    /// 终端用户语言（适配器发给用户的消息，如 `zh-CN` / `en-US`；缺省 `zh-CN`）。
+    /// 独立于管理界面语言（受众语言 ≠ 管理员语言，见 docs/21）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
     /// 标签（D3 的 C 方案预留：按标签批量授权；M1 不参与授权判定）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -147,16 +151,27 @@ impl BotConfig {
     /// `AdapterManager` 通过 `PlatformAdapter::set_instance` 注入，目录由
     /// manager 按配置根目录解析（RFC-0002 §4.2）。
     pub fn to_adapter_config(&self) -> crate::types::adapter::AdapterConfig {
+        let mut extra = if self.extra.is_null() {
+            serde_json::Value::Object(serde_json::Map::new())
+        } else {
+            self.extra.clone()
+        };
+        // 终端用户 locale 随 `extra.locale` 传入适配器（含插件适配器的 InitParams.config）；
+        // 不覆盖平台自定义 extra 键（仅追加保留键 `locale`）。
+        if let Some(locale) = self.locale.as_deref()
+            && let Some(obj) = extra.as_object_mut()
+        {
+            obj.insert(
+                "locale".to_string(),
+                serde_json::Value::String(locale.to_string()),
+            );
+        }
         crate::types::adapter::AdapterConfig {
             enabled: Some(self.enabled),
             token: self.token.clone(),
             api_key: self.api_key.clone(),
             base_url: self.base_url.clone(),
-            extra: if self.extra.is_null() {
-                serde_json::Value::Object(serde_json::Map::new())
-            } else {
-                self.extra.clone()
-            },
+            extra,
         }
     }
 
@@ -477,6 +492,14 @@ impl BotsFile {
                     bot.id
                 ));
             }
+            if let Some(locale) = bot.locale.as_deref()
+                && crate::i18n::normalize_locale(locale).is_none()
+            {
+                errors.push(format!(
+                    "bot '{}' has unsupported locale '{}' (use zh-CN or en-US)",
+                    bot.id, locale
+                ));
+            }
             if let Some(dir) = bot.data_dir.as_deref() {
                 let candidate = Path::new(dir);
                 if candidate
@@ -626,6 +649,7 @@ impl BotsFile {
                 base_url: None,
                 extra: serde_json::Value::Null,
                 data_dir: Some(format!("bots/{platform}")),
+                locale: None,
                 tags: Vec::new(),
             });
         }
@@ -817,6 +841,7 @@ mod tests {
             base_url: None,
             extra: serde_json::Value::Null,
             data_dir: None,
+            locale: None,
             tags: Vec::new(),
         }
     }
@@ -833,6 +858,40 @@ mod tests {
         assert_eq!(file.bots.len(), 1);
         assert!(file.bots[0].enabled);
         assert!(file.bots[0].token.is_none());
+    }
+
+    #[test]
+    fn bot_locale_parses_validates_and_flows_into_adapter_extra() {
+        let yaml = "bots:\n  - id: bot-en\n    platform: telegram\n    locale: en-US\n    token: \"${TG_TOKEN}\"\n";
+        let file = BotsFile::parse_resolved(Path::new("bots.yaml"), yaml).unwrap();
+        file.validate().expect("en-US is a valid locale");
+        assert_eq!(file.bots[0].locale.as_deref(), Some("en-US"));
+        let adapter_cfg = file.bots[0].to_adapter_config();
+        assert_eq!(
+            adapter_cfg.extra.get("locale").and_then(|v| v.as_str()),
+            Some("en-US")
+        );
+
+        // 未知 locale 被校验拒绝
+        let bad = "bots:\n  - id: bot-bad\n    platform: telegram\n    locale: fr-FR\n";
+        let file = BotsFile::parse_resolved(Path::new("bots.yaml"), bad).unwrap();
+        let error = file.validate().unwrap_err().to_string();
+        assert!(error.contains("unsupported locale"), "got {error}");
+
+        // 未配置 locale 时 extra 不注入键，适配器回退 zh-CN
+        let default = BotsFile::parse_resolved(
+            Path::new("bots.yaml"),
+            "bots:\n  - id: bot-zh\n    platform: telegram\n",
+        )
+        .unwrap();
+        assert!(default.bots[0].locale.is_none());
+        assert!(
+            default.bots[0]
+                .to_adapter_config()
+                .extra
+                .get("locale")
+                .is_none()
+        );
     }
 
     #[test]
@@ -1047,6 +1106,7 @@ mod token_source_tests {
             base_url: None,
             extra: serde_json::Value::Null,
             data_dir: None,
+            locale: None,
             tags: Vec::new(),
         }
     }
@@ -1111,6 +1171,7 @@ mod token_file_tests {
             base_url: None,
             extra: serde_json::Value::Null,
             data_dir: None,
+            locale: None,
             tags: Vec::new(),
         }
     }

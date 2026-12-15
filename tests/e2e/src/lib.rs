@@ -159,6 +159,7 @@ pub async fn configure_platform_bot(
         base_url,
         extra,
         data_dir: None,
+        locale: None,
         tags: Vec::new(),
     };
     adapter_manager

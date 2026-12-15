@@ -2618,6 +2618,7 @@ async fn deleting_bot_purges_sessions_messages_and_grants() {
         base_url: None,
         extra: Value::Null,
         data_dir: None,
+        locale: None,
         tags: Vec::new(),
     };
     BotsFile::new(vec![bot.clone()]).save(&bots_file).unwrap();

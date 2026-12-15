@@ -148,6 +148,7 @@ pub async fn handle(cmd: BotsCmd, dir: Option<String>) -> anyhow::Result<()> {
                 base_url,
                 extra: serde_json::Value::Null,
                 data_dir,
+                locale: None,
                 tags: Vec::new(),
             };
             if hot {

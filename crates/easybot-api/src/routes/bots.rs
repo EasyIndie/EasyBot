@@ -308,6 +308,7 @@ impl CreateBotRequest {
             base_url: self.base_url,
             extra,
             data_dir: self.data_dir,
+            locale: None,
             tags: self.tags,
         }
     }

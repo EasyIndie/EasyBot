@@ -203,6 +203,14 @@ fn extra_identifier(extra: &serde_json::Value, key: &str) -> Option<String> {
 }
 
 impl QqAdapter {
+    /// 终端用户语言（`bots.yaml` 每 bot `locale` → `extra.locale`；缺省 zh-CN）。
+    fn user_locale(&self) -> &'static str {
+        self.config
+            .as_ref()
+            .map(|config| easybot_core::i18n::locale_from_extra(&config.extra))
+            .unwrap_or("zh-CN")
+    }
+
     pub fn new() -> Self {
         Self {
             platform_name: "qq".to_string(),
@@ -1431,15 +1439,20 @@ impl PlatformAdapter for QqAdapter {
         if let Some(t) = known_type
             && t != ChatType::Channel
         {
+            let locale = self.user_locale();
             let label = match t {
-                ChatType::Group => "群聊",
-                ChatType::Dm => "单聊",
-                _ => "该聊天类型",
+                ChatType::Group => easybot_core::i18n::tr(locale, "群聊"),
+                ChatType::Dm => easybot_core::i18n::tr(locale, "单聊"),
+                _ => easybot_core::i18n::tr(locale, "该聊天类型"),
             };
             return Ok(EditResult {
                 success: false,
                 updated_at: None,
-                error: Some(format!("QQ {}不支持编辑消息（仅支持撤回）", label)),
+                error: Some(easybot_core::i18n::tr_args(
+                    locale,
+                    "QQ {}不支持编辑消息（仅支持撤回）",
+                    &[label.as_str()],
+                )),
             });
         }
         let path = format!(
@@ -1670,6 +1683,73 @@ mod tests {
             ),
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn edit_message_uses_bot_locale() {
+        use easybot_core::types::message::{EditMessageParams, OutboundMessage};
+
+        let mut adapter = QqAdapter::new();
+        let mut config = easybot_adapter_kit::conformance::sample_config_with_extra(
+            serde_json::json!({"app_id": "102000000", "locale": "en-US"}),
+        );
+        config.token = Some("dummy-client-secret".into());
+        adapter.init(config).await.unwrap();
+        adapter
+            .chat_types
+            .lock()
+            .insert("group-1".to_string(), ChatType::Group);
+
+        let params = EditMessageParams {
+            chat_id: "group-1".to_string(),
+            message_id: "msg-1".to_string(),
+            message: OutboundMessage {
+                text: "hi".to_string(),
+                parse_mode: Default::default(),
+            },
+            keyboard: None,
+        };
+        let result = adapter.edit_message(params).await.unwrap();
+        assert!(!result.success);
+        let error = result.error.unwrap_or_default();
+        assert!(
+            error.contains("does not support editing messages"),
+            "expected English error, got: {error}"
+        );
+        assert!(
+            error.contains("group chat"),
+            "expected localized label, got: {error}"
+        );
+
+        // 默认（未配置 locale）走中文
+        let mut zh = QqAdapter::new();
+        let mut zh_config = easybot_adapter_kit::conformance::sample_config_with_extra(
+            serde_json::json!({"app_id": "102000000"}),
+        );
+        zh_config.token = Some("dummy-client-secret".into());
+        zh.init(zh_config).await.unwrap();
+        zh.chat_types
+            .lock()
+            .insert("group-1".to_string(), ChatType::Group);
+        let params = EditMessageParams {
+            chat_id: "group-1".to_string(),
+            message_id: "msg-1".to_string(),
+            message: OutboundMessage {
+                text: "hi".to_string(),
+                parse_mode: Default::default(),
+            },
+            keyboard: None,
+        };
+        let error = zh
+            .edit_message(params)
+            .await
+            .unwrap()
+            .error
+            .unwrap_or_default();
+        assert!(
+            error.contains("群聊"),
+            "default locale should be zh-CN: {error}"
+        );
     }
 
     /// 回归：`bots.yaml` 里 `extra.app_id` 写成**裸数字**（QQ AppID 就是纯数字，

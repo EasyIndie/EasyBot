@@ -844,6 +844,7 @@ impl PluginManager {
                 base_url: None,
                 extra: serde_json::Value::Null,
                 data_dir: None,
+                locale: None,
                 tags: Vec::new(),
             }]
         } else {
