@@ -564,7 +564,13 @@ async fn inspect(manager: &PluginManager, name: &str) -> anyhow::Result<()> {
         (true, Some(false)) => println!("  signature: INVALID"),
         (true, None) => println!("  signature: present (unverified)"),
     }
-    if let Some(plat) = &p.platform {
+    if p.kind == "rules" {
+        // 规则包由 RulesEngine 热加载，不是适配器平台（没有 platform 字段）
+        println!(
+            "  loaded: {} (rules pack; managed by RulesEngine)",
+            if p.enabled { "yes" } else { "no (disabled)" }
+        );
+    } else if let Some(plat) = &p.platform {
         println!("  loaded: yes (as {plat})");
     } else if let Some(e) = &p.load_error {
         println!("  loaded: no — {e}");
