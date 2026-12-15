@@ -232,6 +232,7 @@
   "在线": "Online",
   "在网页上显示登录二维码": "Show the login QR code on this page",
   "填充五个平台示例": "Fill in the five-platform sample",
+  "声明式规则包由规则引擎加载（可在「规则」页启停/查看命中）": "Declarative rule pack loaded by the rules engine (enable/disable and view hits on the Rules tab)",
   "声明式规则包（Guard / Transform / Observe）：在消息管线内执行，支持热加载与命中日志。": "Declarative rule packs (Guard / Transform / Observe) executed in the message pipeline, with hot reload and hit logs.",
   "处理中...": "Processing...",
   "复制": "Copy",

@@ -1204,6 +1204,19 @@ async fn rule_plugin_example_installs_and_engine_discovers_relative_sources() {
         .await
         .expect("install rule example plugin");
     assert_eq!(outcome.name, "easybot-hello-rules");
+    // 仓库自带示例插件已由 EasyIndie 发布者密钥签名（默认受信）：验签状态应为 valid
+    let installed = manager.list_installed().await;
+    let pack = installed
+        .iter()
+        .find(|p| p.name == "easybot-hello-rules")
+        .expect("rule example listed");
+    assert_eq!(pack.kind, "rules");
+    assert_eq!(
+        pack.signature_valid,
+        Some(true),
+        "example signature must verify"
+    );
+    assert_eq!(pack.publisher.as_deref(), Some("EasyIndie"));
 
     let engine = crate::rules::RulesEngine::new(dir.join("rules"));
     let info = engine.load_now();

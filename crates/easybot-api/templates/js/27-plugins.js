@@ -30,6 +30,7 @@ function renderInstalledRow(p) {
   let stateBadge;
   if (p.load_error) stateBadge = th`<span class="badge badge-red" title="${escapeHtml(String(p.load_error))}">加载失败</span>`;
   else if (!p.enabled) stateBadge = thc('<span class="badge badge-gray">已禁用</span>');
+  else if (p.kind === 'rules') stateBadge = thc('<span class="badge badge-green" title="声明式规则包由规则引擎加载（可在「规则」页启停/查看命中）">已加载</span>');
   else if (p.platform) stateBadge = thc('<span class="badge badge-green">已加载</span>');
   else stateBadge = thc('<span class="badge badge-yellow">未加载</span>');
   let sigBadge = thc('<span class="badge badge-gray">未签名</span>');

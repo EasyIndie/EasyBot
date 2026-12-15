@@ -279,7 +279,7 @@ easybot plugin install my-adapter --file my-adapter-0.1.0-bundle.zip
 关键词路由、群欢迎语、审计日志），可作为编写规则包的起点：
 
 ```bash
-# 本地目录安装（非生产允许未签名；生产请用 easybot-plugin-sign rules-pack 签名）
+# 本地目录安装（示例已由 EasyIndie 签名 plugin.sig.json；自建规则包生产环境需用 easybot-plugin-sign rules-pack 签名）
 easybot plugin install easybot-hello-rules --file examples/rule-plugin
 # 安装后在管理后台「规则」页查看/启停/查看命中日志；修改 rules/*.yaml 会热加载
 ```

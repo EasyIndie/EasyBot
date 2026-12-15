@@ -17,6 +17,9 @@
   - API 文档页：移除底部 OpenAPI 原始规格面板；顶部按钮改为「复制 OpenAPI 规格」/
     「下载 OpenAPI 规格」（en-US 同步）
   - CLI：安装规则包（kind: rules）不再误报 "This install is signature-verified."
+  - 插件页：规则包（kind: rules）启用状态下显示「已加载」（不再误显示「未加载」）
+  - 规则示例插件 `examples/rule-plugin` 已由 EasyIndie 发布者密钥签名（`plugin.sig.json`），
+    安装后显示「已验证」
 - **第五类长期缺口推进**：
   - 内置 TLS termination：`server.tls.enabled + certFile/keyFile`（PEM 链+私钥、ALPN h2/http1.1、
     rustls 0.23；`TlsListener` + rate_limit 识别 TLS 连接 IP）；生产门禁/启动校验更新
