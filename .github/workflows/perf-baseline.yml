@@ -1,0 +1,29 @@
+name: Perf baseline
+
+# 消息管线 / 规则引擎性能回归（E11 / #271）：PR 门禁在 ci.yml 里跑一次；
+# 本工作流负责**定时回归**（每周一 03:00 UTC）与手动触发，便于观察长期漂移。
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf-baseline:
+    name: Perf baseline (scheduled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup-rust
+      - name: Run perf baseline (7 scenarios, thresholds asserted)
+        run: cargo test -p easybot-core --features plugin-system --test perf_baseline --locked -- --nocapture

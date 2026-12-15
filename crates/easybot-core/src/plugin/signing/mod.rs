@@ -19,6 +19,7 @@
 
 pub mod revocation;
 pub mod rotation;
+pub mod rulepack;
 pub mod trust;
 pub mod trust_policy;
 

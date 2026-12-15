@@ -2,6 +2,20 @@
 
 ### Added
 
+- **插件生态收尾批次**：
+  - 规则包签名：`easybot-plugin-sign rules-pack` 对 `plugin.yaml + rules/**/*.yaml` 规范化摘要签名
+    （`RulePackSignature` / `plugin.sig.json`）；安装验签 + 撤销 + 信任确认与适配器插件同语义；
+    生产模式要求已签名（`allowUntrusted` 可显式豁免）
+  - 规则包启停生效：`plugin.yaml` 的 `enabled: false` 规则包不再被 RulesEngine 加载；
+    管理后台「规则」页支持规则包启停、命中日志按规则包/条数筛选、安装入口
+  - 规则热加载改为 `notify` 文件事件（~150ms 去抖；watcher 不可用回退 2s 轮询；两者带 10min 兜底对账）
+  - CLI：`plugin list --json`（机读输出，含能力三轴证据/协商/更新/targets）；
+    `plugin inspect` / `plugin info` 展示能力三轴证据与协议协商结果
+  - 官方撤销列表后台刷新：配置 `plugins.revocationListUrl` 时宿主启动即拉取并每 6h 刷新
+  - `easybot-plugin-sign revocations-sign`：签发官方撤销列表（自动填充时间/序号 + ed25519 签名）
+  - CI：新增 `perf-baseline.yml` 定时回归（每周一 03:00 UTC + 手动触发）
+- 文档修正：ADR「批量发送」边界（#278 已让媒体/交互式走出站管线）、v4.2 基线表 Windows 内存上限状态、
+  docs/15/16/18 补充规则包签名与 CLI/UI 新能力
 - **插件生态后续（#276–#279）**：
   - 规则管理页（`#276`）：管理后台「规则」页签——规则包列表/解析错误/快照代次、命中日志、重新加载按钮（`POST /api/v1/rules/reload`）
   - Windows Job Object 超限实测（`#277`）：`ipc-mock-plugin` 支持 `IPC_MOCK_HOG_MB`；`tests/windows_job_object.rs` + CI `windows-job-object` job

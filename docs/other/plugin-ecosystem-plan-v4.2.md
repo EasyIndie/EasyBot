@@ -21,7 +21,7 @@
 | 出站唯一入口 `AdapterManager::send_message`（`manager.rs:641`）无 hook | 代码核对 |
 | 6 个 target 硬编码在 **3 处**（`updater/types.rs:10`、`release.yml`、`plugin-publish.yml`） | 代码核对 |
 | `TrustStore::add()` 覆盖旧条目（无多钥/无轮换）；`is_trusted` 比 16 字符指纹 | `signing/trust.rs:73` |
-| 无沙箱；Windows 内存上限未实现 | `docs/18:72/119/135` |
+| 无沙箱；Windows 内存上限未实现 → **已实现**（Job Object #274 + 超限终止实测 #277） | `docs/18:72/119/135` |
 | 市场 catalog 仅 1 个教学样例插件，第三方 0 | `EasyBot-Indie/EasyBot-Registry/catalog.json` |
 
 ---

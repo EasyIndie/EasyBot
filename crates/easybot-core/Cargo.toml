@@ -41,6 +41,8 @@ easybot-plugin-protocol = { path = "../easybot-plugin-protocol", optional = true
 utoipa = { workspace = true }
 sysinfo.workspace = true
 semver.workspace = true
+# 规则包热加载（文件系统事件；失败时回退轮询）
+notify = "8"
 url.workspace = true
 
 [dev-dependencies]

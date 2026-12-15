@@ -575,8 +575,25 @@ Bundle = store-only ZIP：`bundle.json`（版本化清单）+ `plugin.yaml` + `a
 - `mode`：`guard`（可 `block`，可声明 `failPolicy: closed`，需官方/受信发布者授权）/
   `transform`（`rewrite` / `set_metadata` / `tag` / `reply`）/ `observe`（`log`，异步不影响主流程）；
 - 校验：`easybot-core` 的 `rules::validate`（未知字段拒绝 + 语义白名单 + 范围）；
-- 热加载：文件变更 2s 内自动重载；**坏配置保留上一成功版本**；
-- 管理 API：`GET /api/v1/rules`、`GET /api/v1/rules/hits`、`POST /api/v1/rules/reload`。
+- 热加载：文件系统事件（`notify`）~150ms 去抖自动重载；watcher 不可用时回退 2s 轮询（两者都带 10min 兜底对账）；**坏配置保留上一成功版本**；
+- 启停：`plugin.yaml` 的 `enabled: false` 的规则包不加载（`easybot plugin disable <pack>` 或管理后台「规则」页即时生效）；
+- 管理 API：`GET /api/v1/rules`、`GET /api/v1/rules/hits?pack=&limit=`、`POST /api/v1/rules/reload`；
+  管理后台「规则」页支持规则包列表/启停/解析错误/命中日志筛选与重新加载。
+
+### 规则包签名
+
+规则包是声明式数据（无可执行代码），安装时仍必过 DSL 校验器；在此基础上支持**内容签名**：
+
+```bash
+# 用发布者私钥签名规则包目录（写 plugin.sig.json；覆盖 plugin.yaml + rules/**/*.yaml 的规范化摘要）
+easybot-plugin-sign rules-pack --key "$PRIVATE_KEY" --publisher my-org --dir ./my-rule-pack
+```
+
+- 签名对象是**规范化内容摘要**（按相对路径字典序哈希 `plugin.yaml` 与 `rules/**/*.yaml`），
+  签名 = ed25519(摘要 ASCII 字节)；签名文件与适配器插件同放 `plugin.sig.json`（`RulePackSignature`）。
+- 安装校验语义与适配器插件一致：摘要 + 验签 → 撤销列表 → 发布者信任确认（`--yes` 仅本次生效）。
+- **生产模式**（`--production` / `EASYBOT_ENV=production`）要求规则包已签名（除非 `plugins.allowUntrusted=true`）；
+  非生产模式允许未签名规则包（开发/作者自测）。
 
 ## 平台矩阵与发布门禁（E5 / E7）
 
