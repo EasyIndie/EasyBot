@@ -190,8 +190,12 @@ pub async fn admin_login(
     }
     // SECURITY: Reject empty/default password (admin panel disabled)
     if !state.admin_auth.is_configured() {
-        return Err(ApiError(GatewayError::Unauthorized(
-            "管理后台未配置密码".into(),
+        return Err(ApiError(GatewayError::localized(
+            401,
+            "ADMIN_PASSWORD_NOT_CONFIGURED",
+            "admin_password_not_configured",
+            "Admin password is not configured",
+            serde_json::Value::Null,
         )));
     }
 
@@ -210,7 +214,13 @@ pub async fn admin_login(
         {
             tracing::error!(%error, "failed to persist rejected admin login audit event");
         }
-        return Err(ApiError(GatewayError::Unauthorized("密码错误".into())));
+        return Err(ApiError(GatewayError::localized(
+            401,
+            "ADMIN_PASSWORD_INVALID",
+            "admin_password_invalid",
+            "Invalid password",
+            serde_json::Value::Null,
+        )));
     }
     tracing::info!("AUDIT: Admin login successful");
     if let Err(error) = state
@@ -371,7 +381,13 @@ pub async fn change_admin_password(
                 )
                 .await
                 .ok();
-            return Err(ApiError(GatewayError::Forbidden("当前密码不正确".into())));
+            return Err(ApiError(GatewayError::localized(
+                403,
+                "ADMIN_CURRENT_PASSWORD_INVALID",
+                "admin_current_password_invalid",
+                "Current password is incorrect",
+                serde_json::Value::Null,
+            )));
         }
         Err(crate::admin_auth::ChangePasswordError::Weak(detail)) => {
             return Err(ApiError(GatewayError::InvalidRequest(detail)));
@@ -416,6 +432,8 @@ pub struct ApiKeyResponse {
     pub revoked: bool,
     pub permissions: Vec<String>,
     pub requests_per_minute: Option<u32>,
+    /// 创建时使用的内置角色模板（None = 自定义权限）
+    pub role: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -428,7 +446,12 @@ pub struct ApiKeyListQuery {
 #[derive(Deserialize, ToSchema)]
 pub struct CreateApiKeyRequest {
     pub name: String,
+    /// 权限清单（与 role 二选一；传 role 时可省略）
+    #[serde(default)]
     pub permissions: Vec<String>,
+    /// 内置角色模板名（admin/operator/developer/viewer；与 permissions 互斥）
+    #[serde(default)]
+    pub role: Option<String>,
     /// Optional per-subject quota. Rotated credentials share the same window.
     pub requests_per_minute: Option<u32>,
     /// UTC Unix timestamp in milliseconds. Commercial keys should expire.
@@ -443,6 +466,7 @@ pub struct CreateApiKeyResponse {
     pub key: String,
     pub name: String,
     pub permissions: Vec<String>,
+    pub role: Option<String>,
     pub requests_per_minute: Option<u32>,
     pub created_at: i64,
     pub expires_at: Option<i64>,
@@ -615,6 +639,8 @@ pub struct RevokeResponse {
 pub struct ApiKeyTypesResponse {
     pub event_types: Vec<&'static str>,
     pub permissions: Vec<&'static str>,
+    /// 内置角色模板（RBAC-lite）
+    pub roles: Vec<easybot_core::auth::roles::RoleInfo>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -814,6 +840,7 @@ pub async fn list_api_keys(
                 revoked: k.revoked,
                 permissions: k.permissions,
                 requests_per_minute: k.requests_per_minute,
+                role: k.role,
             })
             .collect(),
     ))
@@ -838,13 +865,21 @@ pub async fn create_api_key(
     // Validate name
     let name = body.name.trim().to_string();
     if name.is_empty() {
-        return Err(ApiError(GatewayError::InvalidRequest(
-            "name 不能为空".into(),
+        return Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_NAME_EMPTY",
+            "api_key_name_empty",
+            "name must not be empty",
+            serde_json::Value::Null,
         )));
     }
     if name.len() > 128 {
-        return Err(ApiError(GatewayError::InvalidRequest(
-            "name 不能超过 128 个字符".into(),
+        return Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_NAME_TOO_LONG",
+            "api_key_name_too_long",
+            "name must not exceed 128 characters",
+            serde_json::json!({ "max": 128 }),
         )));
     }
     if name == "admin-session" {
@@ -857,51 +892,91 @@ pub async fn create_api_key(
         .chars()
         .all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == ' ')
     {
-        return Err(ApiError(GatewayError::InvalidRequest(
-            "name 只能包含字母、数字、横线、下划线和空格".into(),
+        return Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_NAME_INVALID",
+            "api_key_name_invalid",
+            "name may only contain letters, digits, hyphens, underscores and spaces",
+            serde_json::Value::Null,
         )));
     }
 
+    // 角色模板（RBAC-lite）：role 与 permissions 互斥；role 展开为权限集合并记录 role
+    let (permissions, role) = match body
+        .role
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    {
+        Some(role_name) => {
+            if !body.permissions.is_empty() {
+                return Err(ApiError(GatewayError::localized(
+                    400,
+                    "API_KEY_ROLE_CONFLICT",
+                    "api_key_role_conflict",
+                    "role and permissions cannot both be specified",
+                    serde_json::json!({ "role": role_name }),
+                )));
+            }
+            match easybot_core::auth::roles::role_permissions(role_name) {
+                Some(perms) => (perms, Some(role_name.to_ascii_lowercase())),
+                None => {
+                    return Err(ApiError(GatewayError::localized(
+                        400,
+                        "API_KEY_ROLE_UNKNOWN",
+                        "api_key_role_unknown",
+                        format!("Unknown role: {role_name}"),
+                        serde_json::json!({
+                            "role": role_name,
+                            "allowed": easybot_core::auth::roles::role_names()
+                        }),
+                    )));
+                }
+            }
+        }
+        None => (body.permissions, None),
+    };
+
     // SECURITY: Validate permissions against allowlist
-    if body.permissions.len() > 32 {
-        return Err(ApiError(GatewayError::InvalidRequest(
-            "permissions 数量超过上限".into(),
+    if permissions.len() > 32 {
+        return Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_PERMISSIONS_TOO_MANY",
+            "api_key_permissions_too_many",
+            "too many permissions",
+            serde_json::Value::Null,
         )));
     }
-    let unique_permissions: std::collections::HashSet<_> = body.permissions.iter().collect();
-    if unique_permissions.len() != body.permissions.len() {
-        return Err(ApiError(GatewayError::InvalidRequest(
-            "permissions 不得包含重复项".into(),
+    let unique_permissions: std::collections::HashSet<_> = permissions.iter().collect();
+    if unique_permissions.len() != permissions.len() {
+        return Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_PERMISSIONS_DUPLICATE",
+            "api_key_permissions_duplicate",
+            "permissions must not contain duplicates",
+            serde_json::Value::Null,
         )));
     }
-    let valid_permissions: Vec<&str> = vec![
-        "*",
-        "messagesread",
-        "messagessend",
-        "adaptersread",
-        "adaptersmanage",
-        "configread",
-        "configwrite",
-        "sessionsread",
-        "sessionsmanage",
-        "websocketconnect",
-        "apikeysmanage",
-        "metricsread",
-        "auditread",
-        "billingread",
-        "billingwrite",
-        "logsread",
-        "systemread",
-    ];
-    for perm in &body.permissions {
+    let valid_permissions: Vec<String> = {
+        let mut names: Vec<String> = easybot_core::auth::permissions::all_permission_names()
+            .into_iter()
+            .map(String::from)
+            .collect();
+        names.push("*".to_string());
+        names
+    };
+    for perm in &permissions {
         if perm == "*" {
             continue; // wildcard is always valid
         }
-        if !valid_permissions.contains(&perm.as_str()) {
-            return Err(ApiError(GatewayError::InvalidRequest(format!(
-                "无效的权限: {}",
-                perm
-            ))));
+        if !valid_permissions.contains(perm) {
+            return Err(ApiError(GatewayError::localized(
+                400,
+                "API_KEY_PERMISSION_UNKNOWN",
+                "api_key_permission_unknown",
+                format!("Invalid permission: {perm}"),
+                serde_json::json!({ "permission": perm }),
+            )));
         }
     }
 
@@ -912,16 +987,24 @@ pub async fn create_api_key(
         .await
         .map_err(|error| ApiError(GatewayError::StorageError(error)))?;
     if active_key_count >= 100 {
-        return Err(ApiError(GatewayError::InvalidRequest(
-            "API Key 数量已达到上限 (100)".into(),
+        return Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_LIMIT_REACHED",
+            "api_key_limit_reached",
+            "API key limit reached (100)",
+            serde_json::json!({ "max": 100 }),
         )));
     }
     if body
         .requests_per_minute
         .is_some_and(|limit| limit == 0 || limit > 1_000_000)
     {
-        return Err(ApiError(GatewayError::InvalidRequest(
-            "requests_per_minute 必须在 1 到 1000000 之间".into(),
+        return Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_RPM_OUT_OF_RANGE",
+            "api_key_rpm_out_of_range",
+            "requests_per_minute must be between 1 and 1000000",
+            serde_json::Value::Null,
         )));
     }
     validate_key_expiry(body.expires_at)?;
@@ -930,7 +1013,7 @@ pub async fn create_api_key(
     let expires_at = body.expires_at;
     let (id, raw_key) = state
         .auth_manager
-        .create_key_with_quota(&name, body.permissions, expires_at, quota)
+        .create_key_with_role(&name, permissions, expires_at, quota, role.clone())
         .await
         .map_err(|e| ApiError(GatewayError::InvalidRequest(e)))?;
 
@@ -941,7 +1024,7 @@ pub async fn create_api_key(
             &actor.id,
             "api_key.created",
             &format!("api_key:{id}"),
-            serde_json::json!({"name":name,"requests_per_minute":quota,"expires_at":expires_at}),
+            serde_json::json!({"name":name,"requests_per_minute":quota,"expires_at":expires_at,"role":role}),
         )
         .await
     {
@@ -955,7 +1038,11 @@ pub async fn create_api_key(
         .find_key_info(&id)
         .await
         .map_err(|error| ApiError(GatewayError::StorageError(error)))?
-        .ok_or_else(|| ApiError(GatewayError::Internal("Key 创建后未找到".into())))?;
+        .ok_or_else(|| {
+            ApiError(GatewayError::Internal(
+                "API key not found after creation".into(),
+            ))
+        })?;
 
     Ok(Json(CreateApiKeyResponse {
         id,
@@ -963,6 +1050,7 @@ pub async fn create_api_key(
         key: raw_key,
         name: info.name,
         permissions: info.permissions,
+        role: info.role,
         requests_per_minute: info.requests_per_minute,
         created_at: info.created_at,
         expires_at: info.expires_at,
@@ -1014,7 +1102,15 @@ pub async fn rotate_api_key(
         .find_key_info(&id)
         .await
         .map_err(|error| ApiError(GatewayError::StorageError(error)))?
-        .ok_or_else(|| ApiError(GatewayError::InvalidRequest("API Key 未找到".into())))?;
+        .ok_or_else(|| {
+            ApiError(GatewayError::localized(
+                400,
+                "API_KEY_NOT_FOUND",
+                "api_key_not_found",
+                "API key not found",
+                serde_json::Value::Null,
+            ))
+        })?;
     if source.revoked {
         return Err(ApiError(GatewayError::InvalidRequest(
             "cannot rotate a revoked API Key".into(),
@@ -1128,6 +1224,7 @@ pub async fn rotate_api_key(
         key: raw_key,
         name: replacement.name,
         permissions: replacement.permissions,
+        role: replacement.role,
         requests_per_minute: replacement.requests_per_minute,
         created_at: replacement.created_at,
         expires_at: replacement.expires_at,
@@ -1284,8 +1381,12 @@ pub async fn revoke_api_key(
             message: "API Key 已吊销".into(),
         }))
     } else {
-        Err(ApiError(GatewayError::InvalidRequest(
-            "API Key 未找到".into(),
+        Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_NOT_FOUND",
+            "api_key_not_found",
+            "API key not found",
+            serde_json::Value::Null,
         )))
     }
 }
@@ -1339,8 +1440,12 @@ pub async fn purge_api_key(
             message: "API Key 已永久删除".into(),
         }))
     } else {
-        Err(ApiError(GatewayError::InvalidRequest(
-            "只能删除已吊销的 Key，且 Key 必须存在".into(),
+        Err(ApiError(GatewayError::localized(
+            400,
+            "API_KEY_PURGE_NOT_REVOKED",
+            "api_key_purge_not_revoked",
+            "Only revoked keys can be permanently deleted",
+            serde_json::Value::Null,
         )))
     }
 }
@@ -1356,6 +1461,7 @@ pub async fn purge_api_key(
 )]
 pub async fn list_api_key_types() -> Json<ApiKeyTypesResponse> {
     Json(ApiKeyTypesResponse {
+        roles: easybot_core::auth::roles::list_roles(),
         event_types: easybot_core::types::event::event_types::all().to_vec(),
         permissions: vec![
             "*",

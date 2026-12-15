@@ -290,7 +290,7 @@ init(config) → connect() → send()/... → disconnect()
 | **P1 MVP** | Core types, PlatformAdapter trait, Telegram adapter, REST API, config, paths | ✅ |
 | **P2 Bidirectional** | Event bus, WebSocket push, inbound handling, session persistence, edit/delete | ✅ |
 | **P3 Multi-platform** | Telegram, Discord, 飞书, QQ, 微信 — 五平台全部完成 | ✅ |
-| **P4 Production** | Argon2 auth, rate limit, PostgreSQL, Docker, Prometheus, TTL, auto-reconnect, streaming, uptime | 95% (暂缓: RBAC, TLS；配置变更需审阅后重启，PUT /config 返回 409) |
+| **P4 Production** | Argon2 auth, rate limit, PostgreSQL, Docker, Prometheus, TTL, auto-reconnect, streaming, uptime | 98%（内置 TLS 已支持；RBAC 提供内置角色模板（RBAC-lite），完整多用户 RBAC 暂缓；配置变更需审阅后重启，PUT /config 返回 409） |
 | **P5 Plugin System** | SDK, dynamic loading, registry, docs | ✅ |
 | **P6 Plugin Market** | GitHub Releases 分发、ed25519 签名、多注册表 Taps、信任语义、脚手架/DX、plugin-publish.yml | ✅ |
 
@@ -390,8 +390,9 @@ Full checklist: `docs/other/todo-list.md`. P4 deferred items:
 
 | Gap | File | Description |
 |---|---|---|
-| RBAC | `crates/easybot-core/src/auth/permissions.rs` | Role-based access control (暂缓) |
-| TLS termination | `crates/easybot-api/src/server.rs` | Cert loading/serving not wired (暂缓) |
+| RBAC（完整多用户/资源级） | `crates/easybot-core/src/auth/roles.rs` | 已落地内置角色模板（admin/operator/developer/viewer，`api_keys.role` schema v6）+ API/CLI/UI；完整 users/角色绑定/OIDC 暂缓 |
+| TLS termination | `crates/easybot-api/src/server.rs` | 已支持内置 TLS（`server.tls.enabled` + certFile/keyFile，rustls/ALPN；e2e 测试）；ACME 不内建（由反代承担续期） |
+| i18n（第五类收尾） | `bin/src/i18n.rs`、`crates/easybot-core/src/i18n.rs`、`docs/<locale>/` | 后端错误结构化 code+details、CLI `--lang`、适配器 bot 级 locale、文档分语言目录已落地；`--help` 静态帮助/日志仍未翻（有意） |
 
 ## 资源管理指南 (Resource Management)
 

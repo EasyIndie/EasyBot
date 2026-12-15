@@ -19,7 +19,12 @@ server:
   adminPassword: ""
   # Windows NSSM 服务名（easybot update/rollback 的回滚保护检测用）。
   serviceName: "EasyBot"
-  # TLS 不由本监听器终止：请用受信反向代理；EASYBOT_ALLOW_PLAINTEXT=true 仅用于容器内网。
+  # TLS：默认由受信反向代理终止（Caddy/nginx）。可选内置 TLS（HTTPS 监听）：
+  #   tls:
+  #     enabled: true
+  #     certFile: "certs/fullchain.pem"   # PEM 证书链
+  #     keyFile: "certs/privkey.pem"      # PEM 私钥（建议 0600）
+  # 未启用内置 TLS 时，生产环境仍需 EASYBOT_ALLOW_PLAINTEXT=true 确认 HTTP 仅用于反代后的内网跳转。
 
 api:
   basePath: "/api/v1"

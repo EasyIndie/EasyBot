@@ -19,7 +19,62 @@ const ALL_PERMISSIONS = [
   "pluginsread", "pluginsmanage",
 ];
 
-// 创建模板（函数：文案按当前语言取）
+// 服务端角色模板 → 卡片（RBAC-lite；失败时回退本地场景模板 keyTemplates()）
+function roleIcon(role) {
+  switch (role) {
+    case 'admin': return 'shield';
+    case 'operator': return 'tool';
+    case 'developer': return 'code';
+    case 'viewer': return 'search';
+    default: return 'key';
+  }
+}
+
+function roleLabel(role) {
+  switch (role) {
+    case 'admin': return t('管理员');
+    case 'operator': return t('运维');
+    case 'developer': return t('开发者');
+    case 'viewer': return t('只读');
+    default: return String(role || '');
+  }
+}
+
+function roleDescription(role) {
+  switch (role) {
+    case 'admin': return t('全部权限（等价于 *）');
+    case 'operator': return t('日常运维：消息、会话、bot 与只读插件/系统信息');
+    case 'developer': return t('集成开发：读写消息、读取会话与平台信息');
+    case 'viewer': return t('只读访问：消息、会话、平台与系统信息');
+    default: return '';
+  }
+}
+
+async function loadKeyRoleTemplates() {
+  try {
+    const data = await api('/api/v1/api-keys/types');
+    if (Array.isArray(data?.roles) && data.roles.length) {
+      return data.roles.map(role => ({
+        name: roleLabel(role.name),
+        desc: roleDescription(role.name) || String(role.description || ''),
+        icon: roleIcon(role.name),
+        permissions: Array.isArray(role.permissions) ? role.permissions : [],
+        role: role.name,
+      })).concat([{
+        name: t('自定义'),
+        desc: t('自由组合需要的权限'),
+        icon: 'edit',
+        permissions: [],
+        role: null,
+      }]);
+    }
+  } catch (_) {
+    // 回退本地模板（保持可用性）
+  }
+  return keyTemplates();
+}
+
+// 创建模板（函数：文案按当前语言取；服务端角色不可用时的回退）
 function keyTemplates() {
   return [
   {
@@ -182,9 +237,12 @@ async function loadApiKeys() {
         const statusHtml = k.revoked
           ? thc('<span class="badge badge-red">已吊销</span>')
           : thc('<span class="badge badge-green">正常</span>');
-        const permHtml = k.permissions.includes('*')
+        const roleHtml = k.role
+          ? '<span class="badge badge-blue" style="margin-right:4px">' + escapeHtml(roleLabel(k.role)) + '</span>'
+          : '';
+        const permHtml = roleHtml + (k.permissions.includes('*')
           ? thc('<span class="badge badge-blue">全部</span>')
-          : k.permissions.map(p => '<span class="badge badge-gray" style="margin:1px">' + escapeHtml(String(p)) + '</span>').join('');
+          : k.permissions.map(p => '<span class="badge badge-gray" style="margin:1px">' + escapeHtml(String(p)) + '</span>').join(''));
         const created = new Date(k.created_at).toLocaleString();
         // 图标在所有状态都保留（含 disabled），否则同一列按钮宽度会跳变
         const debugBtn = k.revoked

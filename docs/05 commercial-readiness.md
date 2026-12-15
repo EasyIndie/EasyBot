@@ -10,18 +10,18 @@ EASYBOT_ENV=production easybot --dir /var/lib/easybot
 
 生产模式会一次性检查并报告所有错误：
 
-- 必须在可信 TLS 反向代理后运行，并显式设置 `EASYBOT_ALLOW_PLAINTEXT=true` 确认代理到应用的私网 HTTP 跳转；
+- 必须由可信 TLS 反向代理终止（并显式设置 `EASYBOT_ALLOW_PLAINTEXT=true` 确认私网 HTTP 跳转），或启用内置 TLS（`server.tls.enabled` + `certFile`/`keyFile`）；
 - 管理密码不少于 12 个字符；
 - API 限流已启用且配额大于零；
 - 禁止透传平台原始 payload；
 - CORS 必须使用明确的 origin，禁止 `*`、`null` 和非本地 HTTP origin；
 - 所有 Webhook 必须使用 HTTPS；
-- 拒绝无实际终止能力的 `server.tls.enabled` 配置；
+- 校验 TLS 配置：内置 TLS 缺失 `certFile`/`keyFile` 拒绝启动；未启用内置 TLS 时必须显式确认反代；
 - 禁止 `EASYBOT_DEBUG_CORS`、`--debug` 和非空动态插件目录。
 
 ## 推荐生产拓扑
 
-公网流量必须先进入支持自动证书续期的反向代理或云负载均衡，再转发到仅在私网监听的 EasyBot。`server.tls.enabled` 当前不实现 TLS 终止，不能替代反向代理，也不得据此把 EasyBot 端口直接暴露公网。PostgreSQL 和 Prometheus 不应直接暴露公网。每个客户应使用独立 EasyBot 实例与独立数据库；当前版本尚未提供进程内租户级数据隔离，不能把多个互不信任客户放在同一实例中。
+公网流量必须经过 TLS 终止：推荐进入支持自动证书续期的反向代理或云负载均衡，再转发到仅在私网监听的 EasyBot；或在 `server.tls` 中配置证书由应用自身终止 HTTPS（证书续期由运维负责）。任何情况下都不得把明文 HTTP 端口直接暴露公网。PostgreSQL 和 Prometheus 不应直接暴露公网。PostgreSQL 和 Prometheus 不应直接暴露公网。每个客户应使用独立 EasyBot 实例与独立数据库；当前版本尚未提供进程内租户级数据隔离，不能把多个互不信任客户放在同一实例中。
 
 参考 `docker-compose.yml` 默认将 EasyBot 和 Prometheus 绑定到宿主机 `127.0.0.1`。宿主机反向代理可转发到 `127.0.0.1:8080`；若反向代理也是 Compose 服务，应加入 `frontend` 网络并直接转发到 `http://easybot:8080`，同时删除 EasyBot 的 `ports` 映射。不要把 `EASYBOT_BIND_ADDRESS` 改为 `0.0.0.0` 来代替正确的代理或防火墙配置。
 

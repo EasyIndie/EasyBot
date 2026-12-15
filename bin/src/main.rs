@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 mod bots_cli;
 mod doctor;
+mod i18n;
 mod logging;
 
 #[cfg(feature = "plugin-system")]
@@ -52,6 +53,10 @@ struct Cli {
     /// 强制执行生产环境安全门禁（也可设置 EASYBOT_ENV=production）
     #[arg(long)]
     production: bool,
+
+    /// 输出语言（zh-CN | en-US；也可用 EASYBOT_LANG；默认 zh-CN）
+    #[arg(long, global = true)]
+    lang: Option<String>,
 }
 
 /// EasyBot 子命令
@@ -179,6 +184,7 @@ fn cleanup_old_logs(
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    i18n::init(cli.lang.as_deref());
 
     // ── 处理更新相关子命令（独立运行，不启动网关）──
     match &cli.command {
@@ -930,9 +936,10 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("Metrics event listener started");
     }
 
-    // ── 生产环境安全检查：release 构建必须显式确认前置 TLS 代理 ──
-    // The application listener is HTTP-only; server.tls does not terminate TLS.
-    if !cfg!(debug_assertions) {
+    // ── 生产环境安全检查：内置 TLS 或显式确认前置 TLS 代理 ──
+    if server_config.tls.enabled {
+        tracing::info!("内置 TLS 已启用：应用监听器将终止 HTTPS（server.tls.certFile/keyFile）");
+    } else if !cfg!(debug_assertions) {
         tracing::warn!(
             "EasyBot 应用监听器仅支持 HTTP。必须由可信反向代理终止 TLS，\n\
              并设置 EASYBOT_ALLOW_PLAINTEXT=true 确认仅私网代理到应用的 HTTP 跳转"
@@ -1273,6 +1280,7 @@ async fn init_wizard(paths: &easybot_core::config::EasyBotPaths) -> anyhow::Resu
         base_url: None,
         extra: serde_json::Value::Null,
         data_dir: None,
+        locale: None,
         tags: Vec::new(),
     };
 
@@ -1862,6 +1870,9 @@ enum ApiKeyCmd {
         /// 每分钟请求配额（可选）
         #[arg(long)]
         requests_per_minute: Option<u32>,
+        /// 内置角色模板（admin/operator/developer/viewer）；指定后忽略 --permissions
+        #[arg(long)]
+        role: Option<String>,
     },
 }
 
@@ -1896,6 +1907,7 @@ async fn handle_api_key(cmd: ApiKeyCmd, dir: Option<String>) -> anyhow::Result<(
         permissions,
         expires,
         requests_per_minute,
+        role,
     } = cmd;
 
     let home = easybot_core::config::resolve_home(dir.map(std::path::PathBuf::from));
@@ -1904,12 +1916,28 @@ async fn handle_api_key(cmd: ApiKeyCmd, dir: Option<String>) -> anyhow::Result<(
     // 确保配置文件存在且可解析（存储路径/连接串的其它校验交给网关启动）
     let _config = easybot_core::config::load_config(&paths.config_file).await?;
 
-    // 解析权限（接受 `messages:send` / `MessagesSend` / `messagessend`）
-    let permissions: Vec<String> = permissions
-        .split(',')
-        .map(|p| easybot_core::auth::permissions::parse_permission_name(p.trim()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| anyhow::anyhow!(e))?;
+    // 角色模板（RBAC-lite）：指定 --role 时展开为权限集合（忽略 --permissions）
+    let (permissions, role) = match role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(role_name) => {
+            let perms =
+                easybot_core::auth::roles::role_permissions(role_name).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "unknown role '{role_name}' (valid: {})",
+                        easybot_core::auth::roles::role_names().join(", ")
+                    )
+                })?;
+            (perms, Some(role_name.to_ascii_lowercase()))
+        }
+        None => {
+            // 解析权限（接受 `messages:send` / `MessagesSend` / `messagessend`）
+            let perms: Vec<String> = permissions
+                .split(',')
+                .map(|p| easybot_core::auth::permissions::parse_permission_name(p.trim()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| anyhow::anyhow!(e))?;
+            (perms, None)
+        }
+    };
     let expires_at = parse_expiry(&expires)?;
 
     // API Key 存在**独立**的 SQLite 库（{data}/auth.db），与网关启动逻辑一致：
@@ -1920,12 +1948,21 @@ async fn handle_api_key(cmd: ApiKeyCmd, dir: Option<String>) -> anyhow::Result<(
     let manager = easybot_core::auth::ApiKeyManager::new(Some(pool));
 
     let (id, raw_key) = manager
-        .create_key_with_quota(&name, permissions.clone(), expires_at, requests_per_minute)
+        .create_key_with_role(
+            &name,
+            permissions.clone(),
+            expires_at,
+            requests_per_minute,
+            role.clone(),
+        )
         .await
         .map_err(|e| anyhow::anyhow!("create key failed: {e}"))?;
 
     println!("✓ API Key 已创建（明文只显示这一次）");
     println!("  id:          {id}");
+    if let Some(role) = &role {
+        println!("  role:        {role}");
+    }
     println!("  permissions: {}", permissions.join(","));
     match expires_at {
         Some(ts) => println!("  expires_at:  {ts}"),

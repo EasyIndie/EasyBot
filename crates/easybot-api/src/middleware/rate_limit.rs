@@ -233,11 +233,16 @@ pub async fn rate_limit_middleware(
     req: Request<axum::body::Body>,
     next: Next,
 ) -> Response {
-    // Get direct connection IP
+    // Get direct connection IP（HTTP 为 ConnectInfo<SocketAddr>；内置 TLS 分支为 TlsConnectInfo）
     let direct_ip = req
         .extensions()
         .get::<ConnectInfo<std::net::SocketAddr>>()
-        .map(|addr| addr.0.ip());
+        .map(|addr| addr.0.ip())
+        .or_else(|| {
+            req.extensions()
+                .get::<ConnectInfo<crate::server::TlsConnectInfo>>()
+                .map(|addr| addr.0.0.ip())
+        });
 
     let forwarded = req
         .headers()

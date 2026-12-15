@@ -141,7 +141,13 @@ pub fn require_permission(
     {
         Ok(())
     } else {
-        Err(GatewayError::Forbidden(format!("需要权限 {perm_name}")))
+        Err(GatewayError::localized(
+            403,
+            "FORBIDDEN",
+            "permission_required",
+            format!("Forbidden: missing permission {perm_name}"),
+            serde_json::json!({ "perm": perm_name }),
+        ))
     }
 }
 

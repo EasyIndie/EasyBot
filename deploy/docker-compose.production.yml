@@ -51,9 +51,12 @@ services:
       - ./gateway.production.local.yaml:/var/lib/easybot/gateway.local.yaml:ro
       - ${EASYBOT_SECRETS_DIR:?Absolute secrets directory is required}:/run/secrets:ro
       - ${EASYBOT_DATA_DIR:?Absolute EasyBot data directory is required}:/var/lib/easybot/data
+    # 非 root 运行（镜像默认 UID/GID 10001；显式声明避免构建参数漂移）
+    user: "10001:10001"
     cap_drop: [ALL]
     security_opt: !override [no-new-privileges:true]
     read_only: true
+    ipc: private
     tmpfs:
       - /tmp:size=128M
       - /var/lib/easybot/logs:size=64M
@@ -63,6 +66,10 @@ services:
     pids_limit: 512
     mem_limit: 512m
     cpus: 2.0
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     stop_grace_period: 45s
     logging:
       driver: json-file

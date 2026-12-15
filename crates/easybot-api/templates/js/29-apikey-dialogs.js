@@ -3,6 +3,10 @@
 
 // ─── 创建对话框（单页布局，模板 + 配置同一页面） ──
 
+// 服务端角色模板与当前选中角色（仅本文件读写，避免跨文件赋值触发 CodeQL 未声明告警）
+let activeKeyTemplates = [];
+let selectedRole = null;
+
 function buildPermHtml() {
   const permGroups = [
     { id: 'all', title: t('全部权限'), items: ['*'] },
@@ -26,19 +30,21 @@ function buildPermHtml() {
   return html;
 }
 
-function showCreateDialog() {
+async function showCreateDialog() {
   const modalKey = 'create-api-key';
   if (!beginModal(modalKey)) return;
+  selectedRole = null;
+  activeKeyTemplates = await loadKeyRoleTemplates();
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.dataset.modalKey = modalKey;
   overlay.style.display = 'flex';
 
-  let templateCards = keyTemplates().map((tpl, i) => `
+  let templateCards = activeKeyTemplates.map((tpl, i) => `
     <div class="template-card" data-idx="${i}" data-action="select-template">
       <div class="tpl-icon">${icon(tpl.icon, { size: 18 })}</div>
-      <div class="tpl-name">${tpl.name}</div>
-      <div class="tpl-desc">${tpl.desc}</div>
+      <div class="tpl-name">${escapeHtml(tpl.name)}</div>
+      <div class="tpl-desc">${escapeHtml(tpl.desc)}</div>
     </div>
   `).join('');
 
@@ -99,8 +105,9 @@ function showCreateDialog() {
   document.body.appendChild(overlay);
   document.body.style.overflow = 'hidden';
 
-  // 默认选中"自定义"模板（索引 5）
-  selectTemplate(5);
+  // 默认选中"自定义"（服务端角色列表里自定义在最后；回退模板是索引 5）
+  const customIdx = activeKeyTemplates.findIndex(tpl => !tpl.role && tpl.name === t('自定义'));
+  selectTemplate(customIdx >= 0 ? customIdx : activeKeyTemplates.length - 1);
   finishModal(modalKey);
 }
 
@@ -109,7 +116,8 @@ let selectedTemplateIdx = -1;
 
 function selectTemplate(idx) {
   selectedTemplateIdx = idx;
-  const tpl = keyTemplates()[idx];
+  const tpl = activeKeyTemplates[idx] || { name: '', desc: '', icon: 'key', permissions: [], role: null };
+  selectedRole = tpl.role || null;
 
   // 高亮选中
   document.querySelectorAll('.template-card').forEach((c, i) => {
@@ -122,13 +130,20 @@ function selectTemplate(idx) {
   if (resultArea) resultArea.style.display = 'none';
   if (formArea) formArea.style.display = 'block';
 
-  // 填充名称
+  // 填充名称（角色卡片不预填名称）
   const nameInput = document.getElementById('create-key-name');
-  if (nameInput) nameInput.value = tpl.name !== t('自定义') ? tpl.name : '';
+  if (nameInput) nameInput.value = (!tpl.role && tpl.name !== t('自定义')) ? tpl.name : '';
 
   // 应用权限预设
   document.querySelectorAll('.perm-item').forEach(cb => {
     cb.checked = tpl.permissions.includes(cb.value);
+    // 手动修改权限 → 退化为自定义（提交时走 permissions）
+    cb.onchange = () => {
+      if (selectedRole) {
+        selectedRole = null;
+        document.querySelectorAll('.template-card').forEach(c => c.classList.remove('selected'));
+      }
+    };
   });
   onStarPermissionChange(); // 同步 * 的禁用状态
 
@@ -140,7 +155,8 @@ function selectTemplate(idx) {
 function resetCreateForm() {
   document.getElementById('create-result').style.display = 'none';
   document.getElementById('create-form-area').style.display = 'block';
-  selectTemplate(5); // 重置为"自定义"
+  const customIdx = activeKeyTemplates.findIndex(tpl => !tpl.role && tpl.name === t('自定义'));
+  selectTemplate(customIdx >= 0 ? customIdx : activeKeyTemplates.length - 1);
 }
 
 function onStarPermissionChange() {
@@ -202,9 +218,12 @@ async function submitCreateKey() {
   if (!beginAction('api-key-create', btn, t('创建中...'))) return;
 
   try {
+    const payload = { name, requests_per_minute };
+    if (selectedRole) payload.role = selectedRole;
+    else payload.permissions = permissions;
     const result = await api('/api/v1/api-keys', {
       method: 'POST',
-      body: { name, permissions, requests_per_minute },
+      body: payload,
     });
     lastCreatedKeyId = result.id || '';
     lastCreatedKey = result.key || '';

@@ -290,10 +290,13 @@ pub async fn send_message(
     if let Some(ref meta) = req.metadata {
         let meta_json = serde_json::to_string(meta).unwrap_or_default();
         if meta_json.len() > MAX_METADATA_SIZE {
-            return Err(api_error(GatewayError::InvalidRequest(format!(
-                "metadata 超过最大大小 {} 字节",
-                MAX_METADATA_SIZE
-            ))));
+            return Err(api_error(GatewayError::localized(
+                400,
+                "MESSAGE_METADATA_TOO_LARGE",
+                "message_metadata_too_large",
+                format!("metadata exceeds max size {MAX_METADATA_SIZE} bytes"),
+                serde_json::json!({ "max": MAX_METADATA_SIZE }),
+            )));
         }
     }
 
@@ -473,10 +476,13 @@ pub async fn send_message(
                 return Err(api_error(e));
             }
             Err(_) => {
-                return Err(api_error(GatewayError::RequestTimeout(format!(
-                    "send_message 超时 ({}s)",
-                    SEND_TIMEOUT_SECS
-                ))));
+                return Err(api_error(GatewayError::localized(
+                    504,
+                    "SEND_TIMEOUT",
+                    "send_timeout",
+                    format!("send_message timed out ({}s)", SEND_TIMEOUT_SECS),
+                    serde_json::json!({ "seconds": SEND_TIMEOUT_SECS }),
+                )));
             }
         };
 
@@ -654,11 +660,17 @@ pub async fn batch_send(
         )));
     }
     if req.targets.len() > MAX_BATCH_TARGETS {
-        return Err(api_error(GatewayError::InvalidRequest(format!(
-            "最多支持 {} 个目标，当前 {} 个",
-            MAX_BATCH_TARGETS,
-            req.targets.len()
-        ))));
+        return Err(api_error(GatewayError::localized(
+            400,
+            "BATCH_TARGETS_EXCEEDED",
+            "batch_targets_exceeded",
+            format!(
+                "at most {} targets supported, got {}",
+                MAX_BATCH_TARGETS,
+                req.targets.len()
+            ),
+            serde_json::json!({ "max": MAX_BATCH_TARGETS, "count": req.targets.len() }),
+        )));
     }
     if req.text.len() > MAX_MESSAGE_LENGTH {
         return Err(api_error(GatewayError::MessageTooLong {

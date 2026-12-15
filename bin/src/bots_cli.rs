@@ -9,6 +9,7 @@
 //! - `list` —— 打印已配置 bot（凭据脱敏）。
 //! - `path` —— 打印 `bots.yaml` 路径（脚本/容器 init 用）。
 
+use crate::tr;
 use anyhow::Context;
 use easybot_core::config::{BOTS_FILE_NAME, BotsFile, EasyBotPaths};
 
@@ -147,6 +148,7 @@ pub async fn handle(cmd: BotsCmd, dir: Option<String>) -> anyhow::Result<()> {
                 base_url,
                 extra: serde_json::Value::Null,
                 data_dir,
+                locale: None,
                 tags: Vec::new(),
             };
             if hot {
@@ -159,8 +161,11 @@ pub async fn handle(cmd: BotsCmd, dir: Option<String>) -> anyhow::Result<()> {
                 }
                 model.bots.push(bot);
                 model.save(&paths.bots_file)?;
-                println!("✓ 已写入 {}", paths.bots_file.display());
-                println!("  运行中的实例需重启，或在管理后台 Bots 页热生效（也可加 --hot）。");
+                println!("{}", tr!("✓ 已写入 {}", paths.bots_file.display()));
+                println!(
+                    "{}",
+                    tr!("  运行中的实例需重启，或在管理后台 Bots 页热生效（也可加 --hot）。")
+                );
                 Ok(())
             }
         }
@@ -223,8 +228,14 @@ pub async fn handle(cmd: BotsCmd, dir: Option<String>) -> anyhow::Result<()> {
                     bot.data_dir = Some(dir);
                 }
                 model.save(&paths.bots_file)?;
-                println!("✓ 已更新 {id}（写入 {}）", paths.bots_file.display());
-                println!("  运行中的实例需重启，或加 --hot / 用 Bots 页热生效。");
+                println!(
+                    "{}",
+                    tr!("✓ 已更新 {}（写入 {}）", id, paths.bots_file.display())
+                );
+                println!(
+                    "{}",
+                    tr!("  运行中的实例需重启，或加 --hot / 用 Bots 页热生效。")
+                );
                 Ok(())
             }
         }
@@ -248,8 +259,17 @@ pub async fn handle(cmd: BotsCmd, dir: Option<String>) -> anyhow::Result<()> {
                 }
                 model.bots.retain(|bot| bot.id != id);
                 model.save(&paths.bots_file)?;
-                println!("✓ 已从 {} 移除 {id}", paths.bots_file.display());
-                println!("  运行中的实例请先 `easybot bots set {id} --disable`（或重启网关）。");
+                println!(
+                    "{}",
+                    tr!("✓ 已从 {} 移除 {}", paths.bots_file.display(), id)
+                );
+                println!(
+                    "{}",
+                    tr!(
+                        "  运行中的实例请先 `easybot bots set {} --disable`（或重启网关）。",
+                        id
+                    )
+                );
                 Ok(())
             }
         }
@@ -434,10 +454,9 @@ impl ApiClient {
             .or_else(|| std::env::var("EASYBOT_API_KEY").ok())
             .filter(|key| !key.is_empty())
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "--hot 需要管理 API Key：--api-key <KEY> 或环境变量 EASYBOT_API_KEY\n\
-                     （可在管理后台 API Key 页创建，或 `easybot api-key create`）"
-                )
+                anyhow::anyhow!(tr!(
+                    "--hot 需要管理 API Key：--api-key <KEY> 或环境变量 EASYBOT_API_KEY\n（可在管理后台 API Key 页创建，或 `easybot api-key create`）"
+                ))
             })?;
 
         let base = match api_url {
@@ -483,7 +502,7 @@ impl ApiClient {
             .json(&body)
             .send()
             .await?;
-        self.expect_ok(resp, &format!("bot '{}' 已创建（热生效）", bot.id))
+        self.expect_ok(resp, &tr!("bot '{}' 已创建（热生效）", bot.id))
             .await
     }
 
@@ -495,7 +514,7 @@ impl ApiClient {
             .json(&patch)
             .send()
             .await?;
-        self.expect_ok(resp, &format!("bot '{id}' 已更新（热生效）"))
+        self.expect_ok(resp, &tr!("bot '{}' 已更新（热生效）", id))
             .await
     }
 
@@ -506,7 +525,7 @@ impl ApiClient {
             .bearer_auth(&self.key)
             .send()
             .await?;
-        self.expect_ok(resp, &format!("bot '{id}' 已删除（热生效）"))
+        self.expect_ok(resp, &tr!("bot '{}' 已删除（热生效）", id))
             .await
     }
 
@@ -518,12 +537,15 @@ impl ApiClient {
         }
         let body: serde_json::Value = resp.json().await.unwrap_or_default();
         anyhow::bail!(
-            "管理 API 返回 {}: {}",
-            status,
-            body.get("error")
-                .and_then(|e| e.get("message"))
-                .and_then(|m| m.as_str())
-                .unwrap_or("unknown error")
+            "{}",
+            tr!(
+                "管理 API 返回 {}: {}",
+                status,
+                body.get("error")
+                    .and_then(|e| e.get("message"))
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("unknown error")
+            )
         )
     }
 }

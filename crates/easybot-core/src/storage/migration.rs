@@ -30,7 +30,7 @@ use sqlx::{PgPool, Sqlite, SqlitePool, Transaction};
 /// 当前二进制所期望的数据库 schema 版本。
 ///
 /// 每次新增/修改表结构时 +1，并追加 `MIGRATIONS` 条目。
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// 版本追踪表（两种后端通用）
 const VERSION_TABLE_SQL: &str = "
@@ -115,6 +115,14 @@ pub static MIGRATIONS: &[Migration] = &[
         sql_postgres: V5_POSTGRES,
         rollback_sqlite: Some(V5_ROLLBACK_SQLITE),
         rollback_postgres: Some(V5_ROLLBACK_POSTGRES),
+    },
+    Migration {
+        version: 6,
+        description: "API key role template (RBAC-lite): api_keys.role",
+        sql_sqlite: V6_SQLITE,
+        sql_postgres: V6_POSTGRES,
+        rollback_sqlite: Some(V6_ROLLBACK_SQLITE),
+        rollback_postgres: Some(V6_ROLLBACK_POSTGRES),
     },
     // ── 后续版本在此追加 ──
     // Migration { version: 2, description: "Add webhook_url to sessions", ... }
@@ -1194,6 +1202,15 @@ async fn has_existing_tables_pg(pool: &PgPool) -> Result<bool, StoreError> {
     Ok(count > 0)
 }
 
+/// v6: API Key 角色模板（RBAC-lite）：记录创建时使用的内置角色（可空 = 自定义权限）
+const V6_SQLITE: &str = "ALTER TABLE api_keys ADD COLUMN role TEXT;";
+
+const V6_POSTGRES: &str = "ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS role TEXT;";
+
+const V6_ROLLBACK_SQLITE: &str = "ALTER TABLE api_keys DROP COLUMN role;";
+
+const V6_ROLLBACK_POSTGRES: &str = "ALTER TABLE api_keys DROP COLUMN IF EXISTS role;";
+
 // ══════════════════════════════════════════════════════════════════
 // 测试
 // ══════════════════════════════════════════════════════════════════
@@ -1207,6 +1224,28 @@ mod tests {
         SqlitePool::connect(":memory:")
             .await
             .expect("Failed to create in-memory SQLite pool")
+    }
+
+    #[tokio::test]
+    async fn test_v6_adds_and_rolls_back_api_key_role_column() {
+        let pool = create_test_pool().await;
+        run_migrations(&pool).await.unwrap();
+        let has_role: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('api_keys') WHERE name = 'role'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(has_role, 1, "v6 must add api_keys.role");
+
+        rollback_to(&pool, 5).await.unwrap();
+        let after: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('api_keys') WHERE name = 'role'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(after, 0, "rollback v6 must drop api_keys.role");
     }
 
     #[tokio::test]

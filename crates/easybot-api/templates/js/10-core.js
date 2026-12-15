@@ -195,12 +195,15 @@ async function api(path, opts = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch (_) { data = { message: text }; }
   if (!res.ok) {
-    const raw = data?.error?.message || data?.message || res.statusText;
-    // 服务端文案暂为单语言（后端 i18n 是独立议题，见 docs/21）：
-    // 能整句命中目录就按当前语言显示，否则原样展示（不会吞掉服务端的信息）。
-    const err = new Error(tServer(raw));
+    const info = data?.error;
+    const raw = info?.message || data?.message || res.statusText;
+    // 服务端结构化错误（code + details.messageKey/params）优先按当前语言翻译；
+    // 旧版/无 details 时整句命中目录则翻译，否则原样展示（不吞掉服务端信息）。
+    const err = new Error(tServer(raw, info?.details));
     err.status = res.status;
-    err.code = data?.error?.code;
+    err.code = info?.code;
+    err.details = info?.details;
+    err.rawMessage = raw;
     throw err;
   }
   return data;

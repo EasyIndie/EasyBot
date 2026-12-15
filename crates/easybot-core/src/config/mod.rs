@@ -31,19 +31,19 @@ pub fn validate_production_config(
 ) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
 
-    // The Axum listener is HTTP-only today. `server.tls` documents certificate
-    // locations but does not terminate TLS, so it must never satisfy the
-    // production transport-security gate.
-    if !allow_plaintext {
-        errors.push(
-            "the application listener is HTTP-only; terminate TLS at a trusted reverse proxy \
-             and set EASYBOT_ALLOW_PLAINTEXT=true to acknowledge the private HTTP hop"
-                .to_string(),
-        );
-    }
+    // 传输安全门禁：内置 TLS（server.tls.enabled + certFile/keyFile）满足要求；
+    // 否则必须显式确认 HTTP 仅用于可信反代后的内部跳转（EASYBOT_ALLOW_PLAINTEXT=true）。
     if config.server.tls.enabled {
+        if config.server.tls.cert_file.trim().is_empty()
+            || config.server.tls.key_file.trim().is_empty()
+        {
+            errors.push("server.tls.enabled requires non-empty certFile and keyFile".to_string());
+        }
+    } else if !allow_plaintext {
         errors.push(
-            "server.tls.enabled is not supported by the HTTP listener; configure TLS on a trusted reverse proxy"
+            "the application listener is HTTP-only unless server.tls.enabled; terminate TLS at a \
+             trusted reverse proxy or configure server.tls, and set EASYBOT_ALLOW_PLAINTEXT=true \
+             to acknowledge the private HTTP hop"
                 .to_string(),
         );
     }
@@ -641,7 +641,12 @@ server:
   adminPassword: ""
   # Windows NSSM 服务名（easybot update/rollback 的回滚保护检测用）。
   serviceName: "EasyBot"
-  # TLS 不由本监听器终止：请用受信反向代理；EASYBOT_ALLOW_PLAINTEXT=true 仅用于容器内网。
+  # TLS：默认由受信反向代理终止（Caddy/nginx）。可选内置 TLS（HTTPS 监听）：
+  #   tls:
+  #     enabled: true
+  #     certFile: "certs/fullchain.pem"   # PEM 证书链
+  #     keyFile: "certs/privkey.pem"      # PEM 私钥（建议 0600）
+  # 未启用内置 TLS 时，生产环境仍需 EASYBOT_ALLOW_PLAINTEXT=true 确认 HTTP 仅用于反代后的内网跳转。
 
 api:
   basePath: "/api/v1"
@@ -1313,14 +1318,28 @@ server:
     }
 
     #[test]
-    fn production_config_rejects_unsupported_application_tls() {
-        let mut config = GatewayConfig::default();
-        config.server.tls.enabled = true;
-        config.server.cors_allowed_origins = vec!["https://console.example.com".into()];
+    fn production_config_native_tls_gate() {
+        let mut base = GatewayConfig::default();
+        base.server.cors_allowed_origins = vec!["https://console.example.com".into()];
 
+        // 1) 未启用内置 TLS 且未确认给反代 → 拒绝
+        let errors =
+            validate_production_config(&base, "a-strong-admin-password", false, false, false)
+                .unwrap_err();
+        assert!(errors.iter().any(|e| e.contains("HTTP-only")));
+
+        // 2) 启用内置 TLS 但缺 certFile/keyFile → 拒绝
+        let mut config = base.clone();
+        config.server.tls.enabled = true;
         let errors =
             validate_production_config(&config, "a-strong-admin-password", true, false, false)
                 .unwrap_err();
-        assert!(errors.iter().any(|e| e.contains("not supported")));
+        assert!(errors.iter().any(|e| e.contains("certFile")));
+
+        // 3) 启用内置 TLS 且配置了 certFile/keyFile（无需 ALLOW_PLAINTEXT）→ 通过
+        config.server.tls.cert_file = "/etc/easybot/certs/fullchain.pem".into();
+        config.server.tls.key_file = "/etc/easybot/certs/privkey.pem".into();
+        validate_production_config(&config, "a-strong-admin-password", false, false, false)
+            .expect("native TLS satisfies the production transport gate");
     }
 }

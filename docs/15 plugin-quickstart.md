@@ -245,7 +245,7 @@ easybot plugin install my-adapter            # 首次装第三方发布者需确
 easybot plugin install EasyIndie/my-adapter    # 支持 publisher/name 限定（发布者为 GitHub 组织/用户）
 easybot plugin check-update                  # 刷新更新缓存并列出可更新插件（也可 POST /api/v1/plugins/check-update）
 easybot plugin update my-adapter             # 更新默认 pin 当前版本；--latest 才跨版本
-easybot plugin list                          # 展示 update/targets/changelog
+easybot plugin list                          # 展示 update/targets/changelog（--lang en-US 切英文输出）
 easybot plugin list --json                   # 机读 JSON（含能力三轴证据/协商/更新/targets）
 easybot plugin inspect my-adapter            # 清单/签名/加载状态 + 能力三轴证据与协议协商
 easybot plugin conformance my-adapter --write  # 对已装插件复跑契约测试（写 conformance.json 证据）
