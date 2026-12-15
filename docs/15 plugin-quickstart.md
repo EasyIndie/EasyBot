@@ -107,7 +107,7 @@ my-adapter/
 
 > **要点**：`Cargo.toml` 的 SDK 依赖是 `git` + `tag`：
 > ```toml
-> easybot-plugin-sdk = { git = "https://github.com/EasyIndie/EasyBot.git", tag = "v0.0.56", package = "easybot-plugin-sdk", features = ["testing"] }
+> easybot-plugin-sdk = { git = "https://github.com/EasyIndie/EasyBot.git", tag = "v0.0.57", package = "easybot-plugin-sdk", features = ["testing"] }
 > ```
 > 构建时自动拉取主仓为依赖，**不需要本地有 EasyBot**。首次拉取后由 cargo 缓存，之后只重编插件 crate，秒级迭代。
 >
