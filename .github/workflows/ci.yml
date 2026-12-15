@@ -142,6 +142,23 @@ jobs:
         if: matrix.label == 'minimal'
         run: bash scripts/ci-step.sh "core feature check" cargo check -p easybot-core --no-default-features --locked
 
+  # ── Windows Job Object 插件内存上限实测（#277）──
+  windows-job-object:
+    name: Windows Job Object memory limit
+    if: github.event_name != 'push'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup-rust
+      - name: Build ipc-mock-plugin
+        run: cargo build -p ipc-mock-plugin --locked
+      - name: Run Windows Job Object memory limit test
+        env:
+          EASYBOT_PLUGIN_MEMORY_LIMIT_MB: "64"
+          IPC_MOCK_HOG_MB: "256"
+        run: cargo test -p easybot-core --features plugin-system --test windows_job_object --locked -- --nocapture
+
   # ── Disaster recovery: backup integrity and restore drill ──────────
   disaster-recovery:
     runs-on: ubuntu-latest

@@ -57,6 +57,26 @@ fn main() {
             }
             methods::INIT => {
                 write_msg(&mut out, &Response::ok(id, json!({ "ok": true })));
+                // 测试用（#277 Windows Job Object 内存上限）：分配并持续占用 IPC_MOCK_HOG_MB 内存。
+                // 宿主设 EASYBOT_PLUGIN_MEMORY_LIMIT_MB=64 时进程会被 Job Object 终止。
+                if let Ok(mb) = std::env::var("IPC_MOCK_HOG_MB") {
+                    if let Ok(mb) = mb.parse::<usize>() {
+                        std::thread::spawn(move || {
+                            let chunk = 8 * 1024 * 1024usize;
+                            let mut held: Vec<Vec<u8>> = Vec::new();
+                            for _ in 0..(mb * 1024 * 1024 / chunk + 1) {
+                                let mut v = vec![0u8; chunk];
+                                for b in v.iter_mut().step_by(4096) {
+                                    *b = 1;
+                                }
+                                held.push(v);
+                            }
+                            loop {
+                                std::thread::sleep(std::time::Duration::from_secs(60));
+                            }
+                        });
+                    }
+                }
                 // 上报宿主注入的环境（P1-4：EASYBOT_HOME / EASYBOT_PLUGIN_DIR）
                 write_msg(
                     &mut out,
