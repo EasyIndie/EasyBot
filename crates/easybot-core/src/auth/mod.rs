@@ -4,4 +4,5 @@
 
 mod api_key;
 pub mod permissions;
+pub mod roles;
 pub use api_key::*;

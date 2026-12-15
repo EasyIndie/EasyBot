@@ -35,6 +35,29 @@ impl ApiKeyManager {
             true,
             None,
             None,
+            None,
+        )
+        .await
+    }
+
+    /// 创建带角色模板记录的 API Key（RBAC-lite：role 作为回显/轮换保留，权限已展开）
+    pub async fn create_key_with_role(
+        &self,
+        name: &str,
+        permissions: Vec<String>,
+        expires_at: Option<i64>,
+        requests_per_minute: Option<u32>,
+        role: Option<String>,
+    ) -> Result<(String, String), String> {
+        self.create_key_internal(
+            name,
+            permissions,
+            expires_at,
+            requests_per_minute,
+            true,
+            None,
+            None,
+            role,
         )
         .await
     }
@@ -53,6 +76,7 @@ impl ApiKeyManager {
             true,
             Some(source.subject_id.clone()),
             Some(source.id.clone()),
+            source.role.clone(),
         )
         .await
     }
@@ -72,7 +96,16 @@ impl ApiKeyManager {
             .await
             .retain(|_, stored| stored.info.expires_at.is_none_or(|expires| expires > now));
         let created = self
-            .create_key_internal(name, permissions, Some(expires_at), None, false, None, None)
+            .create_key_internal(
+                name,
+                permissions,
+                Some(expires_at),
+                None,
+                false,
+                None,
+                None,
+                None,
+            )
             .await?;
         let created_index = sha256_index(&created.1);
         // Browser reloads and repeated logins must not create an unbounded set of
@@ -107,6 +140,7 @@ impl ApiKeyManager {
         persist: bool,
         subject_id: Option<String>,
         rotation_source_id: Option<String>,
+        role: Option<String>,
     ) -> Result<(String, String), String> {
         let is_rotation = rotation_source_id.is_some();
         if permissions.len() > 32 {
@@ -135,6 +169,7 @@ impl ApiKeyManager {
         .map_err(|e| format!("Task join error: {}", e))??;
 
         let now = chrono::Utc::now().timestamp_millis();
+        let role_for_db = role.clone();
         let info = ApiKeyInfo {
             id: key_id.clone(),
             subject_id: subject_id.clone(),
@@ -146,6 +181,7 @@ impl ApiKeyManager {
             revoked: false,
             permissions: permissions.clone(),
             requests_per_minute,
+            role,
         };
 
         let stored = StoredKey {
@@ -200,9 +236,9 @@ impl ApiKeyManager {
                 Ok(_) => {}
             }
             if let Err(error) = sqlx::query(
-                    "INSERT INTO api_keys (id, subject_id, name, prefix, created_at, expires_at, last_used_at, revoked, permissions, requests_per_minute, hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                    "INSERT INTO api_keys (id, subject_id, name, prefix, created_at, expires_at, last_used_at, revoked, permissions, requests_per_minute, role, hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
                 )
-                .bind(&key_id).bind(&subject_id).bind(name).bind(&prefix).bind(now).bind(expires_at).bind(None::<i64>).bind(0).bind(&perms_json).bind(requests_per_minute.map(i64::from)).bind(&phc_hash)
+                .bind(&key_id).bind(&subject_id).bind(name).bind(&prefix).bind(now).bind(expires_at).bind(None::<i64>).bind(0).bind(&perms_json).bind(requests_per_minute.map(i64::from)).bind(&role_for_db).bind(&phc_hash)
                 .execute(&mut *connection)
                 .await
             {
@@ -938,7 +974,7 @@ impl ApiKeyManager {
         if let Some(pool) = &self.pool {
             use sqlx::Row as _;
             let rows = sqlx::query(
-                "SELECT id, subject_id, name, prefix, created_at, expires_at, last_used_at, revoked, permissions, requests_per_minute FROM api_keys ORDER BY created_at DESC, id LIMIT ?1 OFFSET ?2",
+                "SELECT id, subject_id, name, prefix, created_at, expires_at, last_used_at, revoked, permissions, requests_per_minute, role FROM api_keys ORDER BY created_at DESC, id LIMIT ?1 OFFSET ?2",
             )
             .bind(limit.min(10_000) as i64)
             .bind(offset as i64)
@@ -962,6 +998,7 @@ impl ApiKeyManager {
                         requests_per_minute: row
                             .get::<Option<i64>, _>("requests_per_minute")
                             .map(|value| value as u32),
+                        role: row.get("role"),
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
@@ -999,7 +1036,7 @@ impl ApiKeyManager {
         if let Some(pool) = &self.pool {
             use sqlx::Row as _;
             let row = sqlx::query(
-                "SELECT id, subject_id, name, prefix, created_at, expires_at, last_used_at, revoked, permissions, requests_per_minute FROM api_keys WHERE id = ?1",
+                "SELECT id, subject_id, name, prefix, created_at, expires_at, last_used_at, revoked, permissions, requests_per_minute, role FROM api_keys WHERE id = ?1",
             )
             .bind(key_id)
             .fetch_optional(pool)
@@ -1021,6 +1058,7 @@ impl ApiKeyManager {
                         requests_per_minute: row
                             .get::<Option<i64>, _>("requests_per_minute")
                             .map(|value| value as u32),
+                        role: row.get("role"),
                     })
                 })
                 .transpose();

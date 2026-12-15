@@ -34,6 +34,8 @@ pub struct ApiKeyInfo {
     pub permissions: Vec<String>,
     /// Per-subject request quota. Rotated credentials inherit the same window.
     pub requests_per_minute: Option<u32>,
+    /// 创建时使用的内置角色模板名（None = 自定义权限；旋转保留）
+    pub role: Option<String>,
 }
 
 /// 认证信息（验证成功后返回）
@@ -247,7 +249,7 @@ impl ApiKeyManager {
         };
         let now = chrono::Utc::now().timestamp_millis();
         let rows = sqlx::query(
-                "SELECT id, subject_id, name, prefix, created_at, expires_at, last_used_at, revoked, permissions, requests_per_minute, hash FROM api_keys WHERE revoked = 0 AND (expires_at IS NULL OR expires_at > ?1)"
+                "SELECT id, subject_id, name, prefix, created_at, expires_at, last_used_at, revoked, permissions, requests_per_minute, role, hash FROM api_keys WHERE revoked = 0 AND (expires_at IS NULL OR expires_at > ?1)"
             )
             .bind(now)
             .fetch_all(pool)
@@ -283,6 +285,7 @@ impl ApiKeyManager {
                     requests_per_minute: row
                         .get::<Option<i64>, _>("requests_per_minute")
                         .map(|v| v as u32),
+                    role: row.get("role"),
                 },
                 hash: row.get("hash"),
                 manageable: true,

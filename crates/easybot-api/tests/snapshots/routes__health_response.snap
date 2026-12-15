@@ -7,7 +7,7 @@ expression: json
     "connected": 0,
     "total": 0
   },
-  "schema_version": 5,
+  "schema_version": 6,
   "sessions": {
     "active": 0
   },

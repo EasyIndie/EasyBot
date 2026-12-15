@@ -19,6 +19,8 @@ function serverErrorMessage(key, params) {
     case 'api_key_rpm_out_of_range': return t('requests_per_minute 必须在 1 到 1000000 之间', params);
     case 'api_key_not_found': return t('API Key 未找到', params);
     case 'api_key_purge_not_revoked': return t('只能删除已吊销的 Key，且 Key 必须存在', params);
+    case 'api_key_role_conflict': return t('role 与 permissions 不能同时指定', params);
+    case 'api_key_role_unknown': return t('未知角色: {role}', params);
     case 'message_metadata_too_large': return t('metadata 超过最大大小 {max} 字节', params);
     case 'send_timeout': return t('send_message 超时 ({seconds}s)', params);
     case 'batch_targets_exceeded': return t('最多支持 {max} 个目标，当前 {count} 个', params);

@@ -555,3 +555,103 @@ async fn test_structured_api_error_exposes_code_message_key_and_params() {
     );
     assert_eq!(json["error"]["details"]["params"]["permission"], "bogus");
 }
+
+#[tokio::test]
+async fn test_api_key_role_template_create_list_rotate_and_errors() {
+    let (state, key) = common::test_app_state().await;
+
+    // 1) /api-key-types 暴露内置角色模板
+    let (status, types) = get(state.clone(), "/api/v1/api-keys/types", Some(&key)).await;
+    assert_eq!(status, StatusCode::OK, "{types}");
+    let roles = types["roles"].as_array().expect("roles array");
+    assert!(roles.iter().any(|r| r["name"] == "viewer"));
+    assert!(roles.iter().any(|r| r["name"] == "admin"));
+
+    // 2) role 创建：权限按角色展开，role 持久化并可回显
+    let (status, created) = send_request(
+        state.clone(),
+        "POST",
+        "/api/v1/api-keys",
+        Some(&key),
+        Some(r#"{"name":"viewer-key","role":"viewer"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let expected = easybot_core::auth::roles::role_permissions("viewer").unwrap();
+    let got: Vec<String> = created["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(got, expected);
+    assert_eq!(created["role"], "viewer");
+
+    let (_, list) = get(state.clone(), "/api/v1/api-keys?limit=1000", Some(&key)).await;
+    let listed = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["id"] == created["id"])
+        .expect("created key listed");
+    assert_eq!(listed["role"], "viewer");
+
+    // 3) 轮换保留 role / subject_id
+    let expires = chrono::Utc::now().timestamp_millis() + 86_400_000;
+    let (status, rotated) = send_request(
+        state.clone(),
+        "POST",
+        &format!(
+            "/api/v1/api-keys/{}/rotate",
+            created["id"].as_str().unwrap()
+        ),
+        Some(&key),
+        Some(&format!(r#"{{"expires_at":{expires}}}"#)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rotated}");
+    assert_eq!(rotated["role"], "viewer");
+    assert_eq!(rotated["subject_id"], created["subject_id"]);
+    assert_eq!(rotated["permissions"], created["permissions"]);
+
+    // 4) role 与 permissions 互斥 → 400 + details
+    let (status, json) = send_request(
+        state.clone(),
+        "POST",
+        "/api/v1/api-keys",
+        Some(&key),
+        Some(r#"{"name":"conflict","role":"viewer","permissions":["messagesread"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["error"]["code"], "API_KEY_ROLE_CONFLICT");
+    assert_eq!(
+        json["error"]["details"]["messageKey"],
+        "api_key_role_conflict"
+    );
+    assert_eq!(json["error"]["details"]["params"]["role"], "viewer");
+
+    // 5) 未知角色 → 400 + allowed 列表
+    let (status, json) = send_request(
+        state,
+        "POST",
+        "/api/v1/api-keys",
+        Some(&key),
+        Some(r#"{"name":"bad-role","role":"root"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["error"]["code"], "API_KEY_ROLE_UNKNOWN");
+    assert_eq!(
+        json["error"]["details"]["messageKey"],
+        "api_key_role_unknown"
+    );
+    assert_eq!(json["error"]["details"]["params"]["role"], "root");
+    assert!(
+        json["error"]["details"]["params"]["allowed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "admin")
+    );
+}

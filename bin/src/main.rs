@@ -1868,6 +1868,9 @@ enum ApiKeyCmd {
         /// 每分钟请求配额（可选）
         #[arg(long)]
         requests_per_minute: Option<u32>,
+        /// 内置角色模板（admin/operator/developer/viewer）；指定后忽略 --permissions
+        #[arg(long)]
+        role: Option<String>,
     },
 }
 
@@ -1902,6 +1905,7 @@ async fn handle_api_key(cmd: ApiKeyCmd, dir: Option<String>) -> anyhow::Result<(
         permissions,
         expires,
         requests_per_minute,
+        role,
     } = cmd;
 
     let home = easybot_core::config::resolve_home(dir.map(std::path::PathBuf::from));
@@ -1910,12 +1914,28 @@ async fn handle_api_key(cmd: ApiKeyCmd, dir: Option<String>) -> anyhow::Result<(
     // 确保配置文件存在且可解析（存储路径/连接串的其它校验交给网关启动）
     let _config = easybot_core::config::load_config(&paths.config_file).await?;
 
-    // 解析权限（接受 `messages:send` / `MessagesSend` / `messagessend`）
-    let permissions: Vec<String> = permissions
-        .split(',')
-        .map(|p| easybot_core::auth::permissions::parse_permission_name(p.trim()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| anyhow::anyhow!(e))?;
+    // 角色模板（RBAC-lite）：指定 --role 时展开为权限集合（忽略 --permissions）
+    let (permissions, role) = match role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(role_name) => {
+            let perms =
+                easybot_core::auth::roles::role_permissions(role_name).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "unknown role '{role_name}' (valid: {})",
+                        easybot_core::auth::roles::role_names().join(", ")
+                    )
+                })?;
+            (perms, Some(role_name.to_ascii_lowercase()))
+        }
+        None => {
+            // 解析权限（接受 `messages:send` / `MessagesSend` / `messagessend`）
+            let perms: Vec<String> = permissions
+                .split(',')
+                .map(|p| easybot_core::auth::permissions::parse_permission_name(p.trim()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| anyhow::anyhow!(e))?;
+            (perms, None)
+        }
+    };
     let expires_at = parse_expiry(&expires)?;
 
     // API Key 存在**独立**的 SQLite 库（{data}/auth.db），与网关启动逻辑一致：
@@ -1926,12 +1946,21 @@ async fn handle_api_key(cmd: ApiKeyCmd, dir: Option<String>) -> anyhow::Result<(
     let manager = easybot_core::auth::ApiKeyManager::new(Some(pool));
 
     let (id, raw_key) = manager
-        .create_key_with_quota(&name, permissions.clone(), expires_at, requests_per_minute)
+        .create_key_with_role(
+            &name,
+            permissions.clone(),
+            expires_at,
+            requests_per_minute,
+            role.clone(),
+        )
         .await
         .map_err(|e| anyhow::anyhow!("create key failed: {e}"))?;
 
     println!("✓ API Key 已创建（明文只显示这一次）");
     println!("  id:          {id}");
+    if let Some(role) = &role {
+        println!("  role:        {role}");
+    }
     println!("  permissions: {}", permissions.join(","));
     match expires_at {
         Some(ts) => println!("  expires_at:  {ts}"),

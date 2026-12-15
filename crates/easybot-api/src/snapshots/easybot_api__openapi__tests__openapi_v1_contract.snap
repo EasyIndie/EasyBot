@@ -6123,6 +6123,13 @@ expression: "ApiDoc::openapi()"
           "revoked": {
             "type": "boolean"
           },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "创建时使用的内置角色模板（None = 自定义权限）"
+          },
           "subject_id": {
             "type": "string"
           }
@@ -6165,7 +6172,8 @@ expression: "ApiDoc::openapi()"
         "description": "可用事件类型和权限列表",
         "required": [
           "event_types",
-          "permissions"
+          "permissions",
+          "roles"
         ],
         "properties": {
           "event_types": {
@@ -6179,6 +6187,13 @@ expression: "ApiDoc::openapi()"
             "items": {
               "type": "string"
             }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleInfo"
+            },
+            "description": "内置角色模板（RBAC-lite）"
           }
         }
       },
@@ -7274,8 +7289,7 @@ expression: "ApiDoc::openapi()"
         "type": "object",
         "description": "创建 API Key 请求体",
         "required": [
-          "name",
-          "permissions"
+          "name"
         ],
         "properties": {
           "expires_at": {
@@ -7293,7 +7307,8 @@ expression: "ApiDoc::openapi()"
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "权限清单（与 role 二选一；传 role 时可省略）"
           },
           "requests_per_minute": {
             "type": [
@@ -7303,6 +7318,13 @@ expression: "ApiDoc::openapi()"
             "format": "int32",
             "description": "Optional per-subject quota. Rotated credentials share the same window.",
             "minimum": 0
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "内置角色模板名（admin/operator/developer/viewer；与 permissions 互斥）"
           }
         }
       },
@@ -7351,6 +7373,12 @@ expression: "ApiDoc::openapi()"
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "subject_id": {
             "type": "string"
@@ -9242,6 +9270,32 @@ expression: "ApiDoc::openapi()"
           },
           "success": {
             "type": "boolean"
+          }
+        }
+      },
+      "RoleInfo": {
+        "type": "object",
+        "description": "角色定义（名称 + 说明 + 权限集合）",
+        "required": [
+          "name",
+          "description",
+          "permissions"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "说明（ASCII，供 API/CLI/UI 展示）"
+          },
+          "name": {
+            "type": "string",
+            "description": "角色名（小写 ASCII，如 `admin` / `operator` / `developer` / `viewer`）"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "展开后的权限名列表（`[\"*\"]` 表示全部权限）"
           }
         }
       },
