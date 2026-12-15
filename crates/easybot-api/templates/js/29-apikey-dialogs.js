@@ -3,6 +3,10 @@
 
 // ─── 创建对话框（单页布局，模板 + 配置同一页面） ──
 
+// 服务端角色模板与当前选中角色（仅本文件读写，避免跨文件赋值触发 CodeQL 未声明告警）
+let activeKeyTemplates = [];
+let selectedRole = null;
+
 function buildPermHtml() {
   const permGroups = [
     { id: 'all', title: t('全部权限'), items: ['*'] },

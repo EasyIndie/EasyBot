@@ -20,9 +20,6 @@ const ALL_PERMISSIONS = [
 ];
 
 // 服务端角色模板 → 卡片（RBAC-lite；失败时回退本地场景模板 keyTemplates()）
-let activeKeyTemplates = [];
-let selectedRole = null;
-
 function roleIcon(role) {
   switch (role) {
     case 'admin': return 'shield';
