@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.0.56] - 2026-12-16
+
 ### Added
 
 - **示例目录统一整理**：示例集中到 `examples/`（`examples/adapters/example-slack-plugin/`、`examples/rules/{rule-plugin,rule-pack,scenarios}/`），
