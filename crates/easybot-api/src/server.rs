@@ -213,8 +213,7 @@ impl Server {
             .map_err(|e| invalid(format!("cannot read TLS certFile {}: {e}", tls.cert_file)))?;
         let key_bytes = std::fs::read(&tls.key_file)
             .map_err(|e| invalid(format!("cannot read TLS keyFile {}: {e}", tls.key_file)))?;
-        let certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cert_bytes.as_slice())
-            .collect::<Result<Vec<_>, _>>()
+        let certs: Vec<CertificateDer<'static>> = parse_pem_certs(&cert_bytes)
             .map_err(|e| invalid(format!("invalid PEM certificate {}: {e}", tls.cert_file)))?;
         if certs.is_empty() {
             return Err(invalid(format!(
@@ -222,9 +221,8 @@ impl Server {
                 tls.cert_file
             )));
         }
-        let key: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut key_bytes.as_slice())
-            .map_err(|e| invalid(format!("invalid PEM private key {}: {e}", tls.key_file)))?
-            .ok_or_else(|| invalid(format!("no private key found in {}", tls.key_file)))?;
+        let key: PrivateKeyDer<'static> = parse_pem_private_key(&key_bytes)
+            .map_err(|e| invalid(format!("invalid PEM private key {}: {e}", tls.key_file)))?;
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -294,6 +292,62 @@ impl Server {
 
         Ok(handle)
     }
+}
+
+/// 解析 PEM 文本中的指定标签块为原始 DER 字节（最小实现，避免引入已停止维护的
+/// `rustls-pemfile`——cargo-deny 会拦截其 unmaintained advisory）。
+fn pem_blocks(input: &[u8], label: &str) -> Result<Vec<Vec<u8>>, String> {
+    use base64::Engine as _;
+    let text = std::str::from_utf8(input).map_err(|_| "PEM is not valid UTF-8".to_string())?;
+    let begin = format!("-----BEGIN {label}-----");
+    let end = format!("-----END {label}-----");
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(&begin) {
+        let after = &rest[start + begin.len()..];
+        let Some(stop) = after.find(&end) else {
+            break;
+        };
+        let body: String = after[..stop]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(body.as_bytes())
+            .map_err(|e| format!("invalid base64 in PEM block: {e}"))?;
+        out.push(bytes);
+        rest = &after[stop + end.len()..];
+    }
+    Ok(out)
+}
+
+/// 解析 PEM 证书链（一个或多个 CERTIFICATE 块）
+fn parse_pem_certs(
+    input: &[u8],
+) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, String> {
+    Ok(pem_blocks(input, "CERTIFICATE")?
+        .into_iter()
+        .map(rustls::pki_types::CertificateDer::from)
+        .collect())
+}
+
+/// 解析 PEM 私钥（支持 PKCS#8 / PKCS#1 RSA / SEC1 EC）
+fn parse_pem_private_key(
+    input: &[u8],
+) -> Result<rustls::pki_types::PrivateKeyDer<'static>, String> {
+    use rustls::pki_types::{
+        PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer,
+    };
+    if let Some(bytes) = pem_blocks(input, "PRIVATE KEY")?.into_iter().next() {
+        return Ok(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(bytes)));
+    }
+    if let Some(bytes) = pem_blocks(input, "RSA PRIVATE KEY")?.into_iter().next() {
+        return Ok(PrivateKeyDer::Pkcs1(PrivatePkcs1KeyDer::from(bytes)));
+    }
+    if let Some(bytes) = pem_blocks(input, "EC PRIVATE KEY")?.into_iter().next() {
+        return Ok(PrivateKeyDer::Sec1(PrivateSec1KeyDer::from(bytes)));
+    }
+    Err("no supported PEM private key block found".to_string())
 }
 
 /// TLS 监听器：在 TCP accept 后完成 rustls 握手，交给 axum 统一处理（REST/WS/管理后台）。

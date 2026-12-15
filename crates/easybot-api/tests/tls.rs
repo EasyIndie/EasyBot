@@ -44,10 +44,24 @@ async fn https_listener_serves_api_and_websocket_upgrade() {
 
     // 3) 用 rustls 客户端（信任 fixture 自签证书）走真实 TLS 校验
     let cert_pem = std::fs::read(fixture("localhost.pem")).unwrap();
+    // 最小 PEM 证书解析（复用与 server 相同的思路；测试侧避免引入 rustls-pemfile）
+    let pem_text = String::from_utf8(cert_pem).unwrap();
+    let body: String = pem_text
+        .split("-----BEGIN CERTIFICATE-----")
+        .nth(1)
+        .unwrap()
+        .split("-----END CERTIFICATE-----")
+        .next()
+        .unwrap()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    use base64::Engine as _;
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(body.as_bytes())
+        .unwrap();
     let certs: Vec<rustls::pki_types::CertificateDer<'static>> =
-        rustls_pemfile::certs(&mut cert_pem.as_slice())
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
+        vec![rustls::pki_types::CertificateDer::from(der)];
     let mut roots = rustls::RootCertStore::empty();
     for cert in certs {
         roots.add(cert).unwrap();
