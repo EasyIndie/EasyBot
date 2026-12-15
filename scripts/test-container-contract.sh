@@ -74,6 +74,32 @@ for expected_proxy_setting in \
     exit 1
   }
 done
+# ── 容器沙箱加固（第五类 Phase 4/W0）：生产 compose 必须显式声明 ──
+for expected_hardening in \
+  'user: "10001:10001"' \
+  'cap_drop: [ALL]' \
+  'no-new-privileges:true' \
+  'read_only: true' \
+  'ipc: private' \
+  'pids_limit: 512' \
+  'mem_limit: 512m' \
+  'cpus: 2.0' \
+  'soft: 65536' \
+  'internal: true'; do
+  grep -Fq "$expected_hardening" deploy/docker-compose.production.yml || {
+    echo "deploy/docker-compose.production.yml is missing container hardening: $expected_hardening" >&2
+    exit 1
+  }
+done
+grep -Fq -- '- /var/lib/easybot/plugins:size=' deploy/docker-compose.production.yml || {
+  echo "production compose must keep plugins/ on a bounded tmpfs" >&2
+  exit 1
+}
+grep -Fq 'USER easybot' Dockerfile.release || {
+  echo "Dockerfile.release must run as the non-root easybot user" >&2
+  exit 1
+}
+
 grep -Fq 'production-tls' docker-compose.yml
 grep -Fq 'EASYBOT_DOMAIN=' docker-compose.yml
 grep -Fq 'pids: 512' docker-compose.yml || {

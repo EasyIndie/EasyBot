@@ -71,15 +71,25 @@ panic / 退出不会拖垮宿主，宿主可重连（重新 spawn）。但 **进
 
 ## 容器化兜底（推荐部署）
 
-因为**进程外 v1 只做崩溃隔离、不做安全沙箱**（无 seccomp/降权），生产部署建议把 EasyBot（含插件）跑在容器里，配合 Docker 的安全能力：
+因为**进程外 v1 只做崩溃隔离、不做安全沙箱**（无 seccomp/降权），生产部署建议把 EasyBot（含插件）跑在容器里，配合 Docker 的安全能力。`deploy/docker-compose.production.yml` 已内置以下加固（`scripts/test-container-contract.sh` 守门）：
 
-- **最小文件系统**：只挂载 `data/`、`plugins/` 与配置文件；`configs/`、`secrets/` 按需。
-- **只读 rootfs**：`read_only: true` + 需要的目录单独 tmpfs。
-- **非 root 用户**：容器内跑非 root UID。
-- **cap_drop**：`cap_drop: [ALL]`。
-- **网络**：仅出网访问平台 API 与市场（GitHub Releases），入站只开 API 端口。
+| 加固项 | 配置 | 作用 |
+|---|---|---|
+| 非 root 用户 | `user: "10001:10001"`（镜像内 `USER easybot`） | 插件子进程继承非 root UID，无法写系统目录/绑定特权端口 |
+| 能力丢弃 | `cap_drop: [ALL]` | 去掉所有 Linux capabilities（含 NET_RAW/CHOWN/SETUID） |
+| 禁止提权 | `security_opt: [no-new-privileges:true]` | setuid/file capabilities 无法提权 |
+| 只读 rootfs | `read_only: true` + 有界 `tmpfs`（`/tmp`、`logs`、`plugins`、`secrets`、`certs`） | 插件无法持久化篡改系统文件；tmpfs 有大小上限 |
+| 独立 IPC | `ipc: private` | 不与宿主/其它容器共享 IPC 命名空间 |
+| 资源上限 | `pids_limit: 512` / `mem_limit: 512m` / `cpus: 2.0` | 含插件子进程在内整组受限，超限由 cgroup 终止 |
+| 文件描述符 | `ulimits.nofile: 65536` | 覆盖 doctor `check_nofile` 对多 bot 的建议值 |
+| 网络 | 仅 `frontend` + `backend(internal: true)` | 只允许经 Caddy 入站与出站访问平台 API / 市场（GitHub Releases） |
+| 最小挂载 | 只挂 `data/`（可写）与配置/密钥（只读） | 插件无法读取宿主其它路径；secrets 只读 |
+| Docker 默认 seccomp | 不关闭（默认启用） | 拒绝 mount/ptrace/reboot/内核模块等约 44 个危险系统调用 |
 
 Dev 循环示例见 `docs/docker-compose.plugin-dev.yml`（该示例偏开发，生产请收紧上述项）。
+
+> 说明：容器加固是**进程外架构的兜底**，不替代 WASM/独立沙箱（后者仍未排期，见上）。
+> 校验：`bash scripts/test-container-contract.sh`（CI 与 release preflight 均执行）。
 
 ---
 
