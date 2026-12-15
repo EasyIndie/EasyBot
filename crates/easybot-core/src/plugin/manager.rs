@@ -630,13 +630,16 @@ impl PluginManager {
         opts: UpdateOptions,
     ) -> Result<InstallOutcome, PluginManagerError> {
         let _guard = self.op_lock.lock().await;
+        // 支持 `publisher/name` 限定名（与 install / info 一致；已安装校验用裸名）
+        let (publisher, name) = split_qualified(name);
+        validate_name(&name)?;
         let installed = self
-            .read_installed_manifest(name)
+            .read_installed_manifest(&name)
             .await?
-            .ok_or_else(|| PluginManagerError::NotFound(name.to_string()))?;
+            .ok_or_else(|| PluginManagerError::NotFound(name.clone()))?;
 
         let regs = self.registries.read().await.clone();
-        let (registry, source) = resolve_source(&regs, None, name).await?;
+        let (registry, source) = resolve_source(&regs, publisher.as_deref(), &name).await?;
         let versions = registry.versions_for(&source, 50).await?;
         let channel = opts.channel.unwrap_or(PluginChannel::Stable);
 
@@ -649,7 +652,7 @@ impl PluginManager {
                 ))
             })?;
             if m.version == installed.version {
-                return Err(PluginManagerError::AlreadyInstalled(name.to_string()));
+                return Err(PluginManagerError::AlreadyInstalled(name.clone()));
             }
             m
         } else {
@@ -658,7 +661,7 @@ impl PluginManager {
                 .iter()
                 .find(|v| v.version == installed.version)
                 .ok_or_else(|| PluginManagerError::VersionNotFound {
-                    name: name.to_string(),
+                    name: name.clone(),
                     version: installed.version.clone(),
                 })?
         };

@@ -382,6 +382,14 @@ impl PlatformAdapter for MyAdapter {
 }
 ```
 
+插件生态要点（v0.0.53+ 新模板，样例仓库 [`EasyIndie/easybot-hello-adapter`](https://github.com/EasyIndie/easybot-hello-adapter)）：
+
+- **发布门禁**：`tests/conformance.rs`（`easybot-adapter-kit::conformance`）+ `targets.json`（平台矩阵单一真值，默认 6 target 可裁剪）
+- **协议与能力**：协议 v2 区间/能力协商、能力三轴证据（Declared / Conformance / Runtime）
+- **信任**：发布者多钥/轮换双重证明/撤销防回滚；`plugin revoke|rotate|revocations-import`
+- **分发**：6 平台产物 + 全平台离线 `{name}-{version}-bundle.zip`（`plugin pack` / `install --file`）、`plugin check-update`
+- **声明式规则包**：`plugins/rules/<pack>/rules/*.yaml`（Guard/Transform/Observe，六类场景示例见 `examples/rules/`），API `/api/v1/rules*`
+
 详见 [插件快速上手](docs/15 plugin-quickstart.md)、[插件开发完整指南](docs/16 plugin-guide.md) 与 [插件方法论](docs/17 plugin-methodology.md)。
 
 ---

@@ -94,6 +94,8 @@ my-adapter/
 ├── plugin.yaml                 # 清单（name / display_name / sdk_version / author）
 ├── tests/unit.rs               # 单元测试：身份 / 能力 / 状态
 ├── tests/host_test.rs          # PluginTestHost 集成测试（离线）
+├── tests/conformance.rs        # 共享契约测试（adapter-kit::conformance；发布门禁）
+├── targets.json                # 平台矩阵单一真值（默认 6 个 target，可删条目裁剪）
 ├── README.md
 ├── .gitignore
 ├── LICENSE                     # MIT（占位，按需替换）
@@ -105,7 +107,7 @@ my-adapter/
 
 > **要点**：`Cargo.toml` 的 SDK 依赖是 `git` + `tag`：
 > ```toml
-> easybot-plugin-sdk = { git = "https://github.com/EasyIndie/EasyBot.git", tag = "v0.0.34", package = "easybot-plugin-sdk", features = ["testing"] }
+> easybot-plugin-sdk = { git = "https://github.com/EasyIndie/EasyBot.git", tag = "v0.0.54", package = "easybot-plugin-sdk", features = ["testing"] }
 > ```
 > 构建时自动拉取主仓为依赖，**不需要本地有 EasyBot**。首次拉取后由 cargo 缓存，之后只重编插件 crate，秒级迭代。
 >
@@ -121,7 +123,9 @@ cargo test
 ```
 
 - `cargo build --release` 产物：`target/release/my-adapter`（Linux/macOS）/ `my-adapter.exe`（Windows）。
-- `cargo test` 跑两类测试：`tests/unit.rs`（纯逻辑）+ `tests/host_test.rs`（内存宿主 `PluginTestHost` 模拟 `attach → init → connect → send → 事件流`），**无需启动真实网关**。
+- `cargo test` 跑三类测试：`tests/unit.rs`（纯逻辑）+ `tests/host_test.rs`（内存宿主 `PluginTestHost` 模拟 `attach → init → connect → send → 事件流`）+ `tests/conformance.rs`（`easybot-adapter-kit::conformance` 共享契约断言，**发布门禁**）；全部**无需启动真实网关**。
+
+> `tests/conformance.rs` 会检查 `init` 前 `runtime_config().enabled == false`、`status_summary().health == Some(Down)`、init 幂等、disconnect 幂等、`retry_transport` 安全等；单独跑：`cargo test --test conformance`。
 
 此时生成的骨架 `send()` 会把收到的文本回显为 `message.inbound` 事件——这就是一个能编译、能测、能装入宿主的「最小适配器」。
 
@@ -193,14 +197,14 @@ cp target/release/my-adapter ~/.easybot/plugins/my-adapter/     # Windows: my-ad
 cp plugin.yaml ~/.easybot/plugins/my-adapter/
 ```
 
-在宿主配置 `~/.easybot/gateway.yaml` 的 `adapters:` 段启用（如需凭据）：
+在宿主里为它创建一个 **bot 实例**（唯一真值 `bots.yaml`；管理后台「Bots」页或 CLI 均可）：
 
-```yaml
-adapters:
-  my-adapter:
-    enabled: true
-    token: "${MY_PLATFORM_TOKEN}"     # 凭据优先走 export / Docker env > .env
+```bash
+easybot bots add --id my-bot --platform my-adapter \
+  --token-file ~/.easybot/secrets/my-adapter.token   # 凭据：tokenFile（0600）或 token 字段
 ```
+
+> 旧版的 `gateway.yaml` `adapters:` 段已取消（RFC-0002）；出现该段宿主会拒绝启动，升级用 `easybot bots import`。
 
 启动宿主并观察：
 
@@ -219,7 +223,7 @@ easybot plugin inspect my-adapter     # 清单 / 签名状态 / 加载错误
 
 ## 第 5 步：发布（3 分钟）
 
-发布走 `plugin-publish.yml`（脚手架已生成），交叉编译 6 个 target + gitleaks 扫描 + ed25519 签名 + GitHub Releases：
+发布走 `plugin-publish.yml`（脚手架已生成）：**conformance 契约门禁** → 交叉编译 6 个 target（矩阵与 `targets.json` 对齐；删 `matrix.include` 条目即可裁剪平台）→ 4 个原生 runner 的 **native smoke** → gitleaks 扫描 → ed25519 签名 → 组装 `easybot-plugin.json` → 产出全平台离线 Bundle（`{name}-{version}-bundle.zip`）→ GitHub Releases：
 
 ```bash
 # 1. 生成发布者密钥对（私钥只存 GitHub Actions secret）
@@ -239,28 +243,32 @@ git push origin v0.1.0
 ```bash
 easybot plugin install my-adapter            # 首次装第三方发布者需确认信任
 easybot plugin install EasyIndie/my-adapter    # 支持 publisher/name 限定（发布者为 GitHub 组织/用户）
-easybot plugin update my-adapter             # 更新默认 pin 当前版本
+easybot plugin check-update                  # 刷新更新缓存并列出可更新插件（也可 POST /api/v1/plugins/check-update）
+easybot plugin update my-adapter             # 更新默认 pin 当前版本；--latest 才跨版本
+easybot plugin list                          # 展示 update/targets/changelog
+easybot plugin conformance my-adapter --write  # 对已装插件复跑契约测试（写 conformance.json 证据）
 easybot plugin trust <publisher> --public-key <PUBLIC_KEY>   # 显式信任发布者
 ```
 
-> **签名 ≠ 安全**：签名只证明「代码来自该发布者、未被篡改」，不证明代码无害。插件以宿主权限进程内运行，无沙箱。安装第三方发布者插件前请自行评估；生产环境建议把 EasyBot 跑在容器里（见 `docs/docker-compose.plugin-dev.yml` 与 `docs/18 plugin-security.md`）。
+> 信任体系还支持密钥轮换与撤销：`easybot plugin rotate <pub> --statement … --old-key … --new-key …`（双重证明）、`easybot plugin revoke <pub> --public-key <k>`（本地撤销）、`easybot plugin revocations-import <file> --official-key <k>`（官方签名撤销列表，防回滚）。
+
+> **签名 ≠ 安全**：签名只证明「代码来自该发布者、未被篡改」，不证明代码无害。插件是**独立子进程**（stdio JSON 协议，非 dlopen），有调用超时/输出上限/事件限速/内存上限（Unix RLIMIT_AS / Windows Job Object），但 v1 只做崩溃隔离、无完整沙箱。安装第三方发布者插件前请自行评估；生产环境建议把 EasyBot 跑在容器里（见 `docs/18 plugin-security.md`）。
 
 ### 离线分发（`install --file`，空气隔离环境）
 
-不走 GitHub Releases 时，直接给用户一个**带签名**的插件目录即可——`sign` 的 `--sig-json`
-额外写出 `install --file` 读取的 `plugin.sig.json`：
+不走 GitHub Releases 时有两种离线产物：
+
+**① 推荐：全平台 Bundle（发布流水线已自动产出 `{name}-{version}-bundle.zip`）**
 
 ```bash
-# 1. 签名产物：--name 必须传 plugin.yaml 的 name（签名对象 = 入口可执行文件字节）
-easybot-plugin-sign sign --key "$PRIVATE_KEY" \
-  --publisher my-org --version 0.1.0 --triple x86_64-apple-darwin \
-  --artifact ./target/release/my-adapter --name my-adapter \
-  --sig-json ./plugin.sig.json
+# 本地打包（有已安装插件时；--artifact 追加其它平台；私钥走 --key 或 EASYBOT_BUNDLE_SIGNING_KEY）
+easybot plugin pack my-adapter --out my-adapter-0.1.0-bundle.zip
 
-# 2. 把 { plugin.yaml, my-adapter, plugin.sig.json } 组成一个目录交给用户
-# 用户侧（与市场安装同一流水线：ABI 预检 + 信任确认 + 验签 + 原子落位，仅跳过下载）：
-easybot plugin install my-adapter --file ./my-adapter-dist/
+# 用户侧（只解当前平台产物；校验清单签名 + 发布者信任 + 逐平台 sha256/签名；zip-slip 防护）
+easybot plugin install my-adapter --file my-adapter-0.1.0-bundle.zip
 ```
+
+**② 单平台目录（`plugin install --file <dir>`）**：目录含 `plugin.yaml` + 入口可执行文件 + `plugin.sig.json`（`easybot-plugin-sign sign --sig-json` 产出）；与市场安装同一流水线（ABI 预检 + 信任确认 + 验签 + 原子落位），仅跳过下载。
 
 ---
 

@@ -277,6 +277,39 @@ async fn test_update_pins_current_version_by_default() {
 }
 
 #[tokio::test]
+async fn test_update_accepts_qualified_name() {
+    let home = temp_home("update-qualified");
+    let plugins = home.join("plugins");
+    let (_, registry, pk_b64) = signed_meta("slack", "1.0.0", "easybot", true);
+    let manager = manager_with(plugins.clone(), registry).await;
+    manager
+        .install(InstallRequest {
+            qualified: "slack".into(),
+            trust: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    manager.trust_publisher("easybot", &pk_b64).await.unwrap();
+
+    // 与 install/info 一致：update 也接受 `publisher/name`
+    let outcome = manager
+        .update("easybot/slack", UpdateOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(outcome.version, "1.0.0");
+    // publisher 不匹配 → 明确 NotFound，不会误更新
+    assert!(
+        manager
+            .update("other/slack", UpdateOptions::default())
+            .await
+            .is_err()
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
 async fn test_update_key_rotation_requires_re_trust() {
     let home = temp_home("update-key-rotation");
     let plugins = home.join("plugins");
