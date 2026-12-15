@@ -467,6 +467,7 @@
   "正在建立连接": "Establishing connection",
   "正在检查…": "Checking…",
   "正常": "Healthy",
+  "此文档暂无当前语言版本，显示中文原文。": "This document is not yet available in your language; showing the Chinese original.",
   "每分钟请求配额必须是 1 到 1000000 之间的整数": "Requests per minute must be an integer between 1 and 1000000",
   "每分钟请求配额（留空表示不设置 Key 级配额）": "Requests per minute (leave blank for no key-level quota)",
   "永久删除": "Delete permanently",

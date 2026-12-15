@@ -87,6 +87,16 @@ footer { text-align: center; padding: 24px; color: var(--text-faint); font-size:
 .nav-link-icon .ico { width: 14px; height: 14px; }
 .locale-select { padding: 4px 6px; font-size: 12px; color: var(--text-muted); background: transparent; border: 1px solid var(--border-default); border-radius: 6px; cursor: pointer; }
 .locale-select:hover { color: var(--text-primary); border-color: var(--accent); }
+.doc-locale[hidden] { display: none; }
+.doc-fallback-notice {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border: 1px solid rgba(210, 153, 34, 0.4);
+  border-radius: 6px;
+  background: rgba(210, 153, 34, 0.1);
+  color: var(--text-secondary, #c9d1d9);
+  font-size: 13px;
+}
 /* 搜索框：放大镜内嵌（与管理后台 .search-input 同一观感） */
 .sidebar-search input[type="search"] {
   padding-left: 30px;
@@ -119,6 +129,7 @@ footer { text-align: center; padding: 24px; color: var(--text-faint); font-size:
     __DOCS_CONTENT__
   </main>
 </div>
+<div id="doc-fallback-notice" hidden data-i18n="此文档暂无当前语言版本，显示中文原文。">此文档暂无当前语言版本，显示中文原文。</div>
 <button id="back-to-top" title="回到顶部" data-i18n-title="回到顶部" aria-label="回到顶部" data-i18n-aria-label="回到顶部"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
 <footer>
   <p><span data-i18n="EasyBot · IM Gateway — 统一多平台即时通讯网关">EasyBot · IM Gateway — 统一多平台即时通讯网关</span></p>
@@ -131,6 +142,33 @@ footer { text-align: center; padding: 24px; color: var(--text-faint); font-size:
 // 静态标记本地化（data-i18n*）+ 语言下拉
 applyStaticI18n();
 initLocaleSwitcher();
+
+// 文档正文多语言：每个 section 内按 data-doc-locale 切换；缺失译文回退中文并提示
+function applyDocsLocale(locale) {
+  const noticeTpl = document.getElementById('doc-fallback-notice');
+  document.querySelectorAll('.content section[data-doc]').forEach(section => {
+    const variants = [...section.querySelectorAll(':scope > .doc-locale')];
+    if (!variants.length) return;
+    const hasTranslation = variants.some(v => v.dataset.docLocale === locale);
+    const activeLocale = hasTranslation ? locale : 'zh-CN';
+    variants.forEach(v => { v.hidden = v.dataset.docLocale !== activeLocale; });
+    section.querySelectorAll('.doc-fallback-notice').forEach(n => n.remove());
+    if (!hasTranslation && locale !== 'zh-CN' && noticeTpl) {
+      const div = document.createElement('div');
+      div.className = 'doc-fallback-notice';
+      div.textContent = noticeTpl.textContent;
+      section.prepend(div);
+    }
+    const activeHeading = variants
+      .find(v => v.dataset.docLocale === activeLocale)
+      ?.querySelector('h2');
+    if (activeHeading) {
+      const link = document.querySelector(`.sidebar a[href="#${section.id}"]`);
+      if (link) link.textContent = activeHeading.textContent;
+    }
+  });
+}
+applyDocsLocale(currentLocale);
 
 const docSearch = document.getElementById('doc-search');
 if (docSearch) {

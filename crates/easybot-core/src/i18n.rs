@@ -43,10 +43,10 @@ fn catalog() -> &'static serde_json::Map<String, serde_json::Value> {
 
 /// 翻译一条 msgid（缺译回退中文原文）。
 pub fn tr(locale: &str, key: &str) -> String {
-    if normalize_locale(locale) == Some("en-US") {
-        if let Some(value) = catalog().get(key).and_then(|v| v.as_str()) {
-            return value.to_string();
-        }
+    if normalize_locale(locale) == Some("en-US")
+        && let Some(value) = catalog().get(key).and_then(|v| v.as_str())
+    {
+        return value.to_string();
     }
     key.to_string()
 }

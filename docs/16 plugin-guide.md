@@ -607,3 +607,6 @@ easybot-plugin-sign rules-pack --key "$PRIVATE_KEY" --publisher my-org --dir ./m
   本地可用 `easybot plugin pack <name> --out <zip>` 打当前平台（`--artifact <triple>=<path>` 追加平台）。
 - **已装插件复跑契约**：`easybot plugin conformance <name> [--write]`（`--write` 写 `conformance.json` 证据，
   默认 `source: author`；`official` 仅官方 CI 用）。
+- **终端用户语言（locale）**：`bots.yaml` 每个 bot 可配 `locale: zh-CN | en-US`（缺省 zh-CN），
+  宿主经 `AdapterConfig.extra.locale` 传入（插件适配器在 `InitParams.config.extra.locale` 收到）。
+  用于**发给终端用户的消息**，与管理界面语言独立；缺译回退中文（见 `docs/21 i18n.md`）。

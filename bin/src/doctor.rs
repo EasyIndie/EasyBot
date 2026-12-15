@@ -459,8 +459,8 @@ fn check_tls(tls: &easybot_core::types::config::TlsConfig) -> Check {
             tr!("在 gateway.yaml 配置 server.tls.certFile / keyFile"),
         );
     }
-    let cert_ok = std::path::Path::new(&tls.cert_file).is_file();
-    let key_ok = std::path::Path::new(&tls.key_file).is_file();
+    let cert_ok = Path::new(&tls.cert_file).is_file();
+    let key_ok = Path::new(&tls.key_file).is_file();
     if cert_ok && key_ok {
         Check::ok("tls", tr!("HTTPS 监听（证书 {}）", tls.cert_file))
     } else {

@@ -158,7 +158,7 @@ docker compose -f compose.quickstart.yml up -d
 curl http://127.0.0.1:8080/api/v1/live
 ```
 
-> **关于 `EASYBOT_ALLOW_PLAINTEXT=true`：** 应用监听器仅支持 HTTP，release 构建启动时硬性校验该变量，确认你接受"应用须置于可信 TLS 反向代理后或私网内"的前提。镜像内置配置绑定容器内 `0.0.0.0`（`deploy/gateway.container.yaml`），宿主机侧 `-p` 请映射到 `127.0.0.1` 或置于防火墙后。
+> **关于 TLS：** 默认由可信 TLS 反向代理终止（Caddy/nginx），此时 release 构建要求显式 `EASYBOT_ALLOW_PLAINTEXT=true` 确认仅私网 HTTP 跳转。也可配置**内置 TLS**（`server.tls.enabled: true` + `certFile`/`keyFile`，PEM 证书链 + 私钥），此时应用直接监听 HTTPS（ALPN h2/http1.1），无需 `EASYBOT_ALLOW_PLAINTEXT`。镜像内置配置绑定容器内 `0.0.0.0`（`deploy/gateway.container.yaml`），宿主机侧 `-p` 请映射到 `127.0.0.1` 或置于防火墙后。
 > **数据持久化：** `-v easybot_data:/var/lib/easybot` 保存 SQLite 数据库与日志。令牌只需设置要启用的平台，未设令牌的平台自动跳过。
 > **生产加固**（TLS 反向代理、固定镜像 digest、Docker secrets、资源限制）请使用 `deploy/docker-compose.production.yml`，见[商用上线门禁](05%20commercial-readiness.md)。
 
@@ -202,7 +202,7 @@ docker run -d \
 | `QQ_CLIENT_SECRET` | QQ 机器人 Client Secret |
 | `EASYBOT_HOME` | 数据目录（默认 `/var/lib/easybot`） |
 | `EASYBOT_ADMIN_PASSWORD` | 管理后台密码（**必设**） |
-| `EASYBOT_ALLOW_PLAINTEXT` | release 构建启动硬性要求：确认应用置于可信 TLS 反代后/私网内（设为 `true`） |
+| `EASYBOT_ALLOW_PLAINTEXT` | 未启用内置 TLS 时 release 构建启动硬性要求：确认应用置于可信 TLS 反代后/私网内（设为 `true`） |
 | `EASYBOT_LOG_TIMEZONE` | 日志时间戳时区：`local`（默认）/ `utc`，覆盖 `logging.timezone` |
 | `EASYBOT_RAW_PAYLOAD_ENABLED` | WebSocket 事件透传平台原始 payload（调试用，默认 `false`） |
 | `EASYBOT_ALLOW_PRIVATE_MEDIA_URLS` | 允许**内网/回环**媒体 URL（默认拒绝，见 §4.8） |
@@ -577,7 +577,7 @@ plugins:
 | `adapters:` | v0.0.48 起 bot 定义只在 `bots.yaml`；出现即**拒绝启动** |
 | `storage.sslMode` | 从未被读取（PostgreSQL TLS 由连接串参数控制） |
 | `api.websocket.enabled` | 从未被读取；要限制实时事件请用 API Key 的 `websocket:connect` 权限 |
-| `server.tls.*` | 本监听器不终止 TLS（只告警）；请用受信反向代理 |
+| `server.tls.*` | 可选内置 TLS：`enabled` / `certFile`（PEM 证书链）/ `keyFile`（PEM 私钥，建议 0600）；启用后监听 HTTPS；未启用则由受信反向代理终止 |
 
 ### 4.5 本地覆盖（gateway.local.yaml）
 
@@ -1605,7 +1605,7 @@ deploy:
 | `401 Unauthorized` | API Key 无效或已过期 | 在管理后台检查对应业务 Key状态并按需轮换 |
 | `PrivilegedGatewayIntent` | Discord 未启用 Gateway Intents | 开发者后台开启 MESSAGE CONTENT INTENT |
 | bot 启动失败 | 平台凭据无效 | 在管理后台「编辑」重新填凭据，或检查 `secrets/` 下的密钥文件 |
-| 生产环境 TLS 检查失败 | Release build 未配置 TLS | 设置 `EASYBOT_ALLOW_PLAINTEXT=true` 或配置反向代理 |
+| 生产环境 TLS 检查失败 | Release build 未配置 TLS | 配置反向代理并设置 `EASYBOT_ALLOW_PLAINTEXT=true`，或启用 `server.tls` 内置 TLS（certFile/keyFile） |
 | 生产拒绝未签名插件 | 手放的插件未验签 | `easybot plugin install` 重装（带签名），或设 `plugins.allowUntrusted: true` |
 | `Signature verification failed` | 插件签名不匹配/发布者不受信任 | `plugin trust <publisher>` 或走市场重装 |
 | `ABI version mismatch` | 插件用旧版 SDK 编译 | 用当前 SDK 重编插件 |

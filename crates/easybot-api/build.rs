@@ -51,6 +51,31 @@ fn main() {
     println!("cargo::rerun-if-changed={}", tokens_css_path.display());
     let tokens_css = std::fs::read_to_string(&tokens_css_path).unwrap_or_default();
 
+    // 文档正文多语言：默认语言 zh-CN 来自 docs/*.md；其它语言放在 docs/<locale>/*.md。
+    // 语言列表来自 templates/i18n/*.json（新增语言 = 放一个目录文件 + 翻译文档，零代码改动）。
+    let i18n_dir_for_docs = manifest_dir.join("templates/i18n");
+    let mut doc_locales: Vec<String> = std::fs::read_dir(&i18n_dir_for_docs)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+                .filter_map(|e| {
+                    e.path()
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(str::to_string)
+                })
+                .filter(|locale| locale != "zh-CN")
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    doc_locales.sort();
+    for locale in &doc_locales {
+        let dir = docs_dir.join(locale);
+        if dir.exists() {
+            println!("cargo::rerun-if-changed={}", dir.display());
+        }
+    }
+
     // 收集并排序 .md 文件
     let docs_dir = docs_dir.canonicalize().unwrap_or(docs_dir);
     if !docs_dir.exists() || std::fs::read_dir(&docs_dir).map_or(true, |mut d| d.next().is_none()) {
@@ -86,10 +111,32 @@ fn main() {
                 let content_without_h1 = strip_first_h1(&content);
                 let html_content = md_to_html(&content_without_h1);
 
-                sidebar_items.push_str(&format!("<a href=\"#{}\">{}</a>\n", id, title));
+                sidebar_items.push_str(&format!(
+                    "<a href=\"#{id}\" data-doc-link=\"{id}\">{}</a>\n",
+                    escape_html(&title)
+                ));
+                // 默认语言（zh-CN）+ 各翻译语言变体；JS 按当前界面语言切换并回退中文
+                let mut variants = format!(
+                    "<div class=\"doc-locale\" data-doc-locale=\"zh-CN\"><h2>{}</h2>{}</div>",
+                    escape_html(&title),
+                    html_content
+                );
+                for locale in &doc_locales {
+                    let translated_path = entries_dir_join(&path, locale, &file_name);
+                    if let Some(translated) = translated_path
+                        && let Ok(t_content) = std::fs::read_to_string(&translated)
+                    {
+                        let t_title = extract_title(&t_content, &file_name);
+                        let t_html = md_to_html(&strip_first_h1(&t_content));
+                        variants.push_str(&format!(
+                            "<div class=\"doc-locale\" data-doc-locale=\"{locale}\" hidden><h2>{}</h2>{}</div>",
+                            escape_html(&t_title),
+                            t_html
+                        ));
+                    }
+                }
                 doc_sections.push_str(&format!(
-                    "<section id=\"{}\"><h2>{}</h2>{}</section>\n",
-                    id, title, html_content
+                    "<section id=\"{id}\" data-doc=\"{id}\">{variants}</section>\n"
                 ));
             }
 
@@ -298,6 +345,26 @@ fn extract_title(content: &str, file_name: &str) -> String {
         .join(" ")
         .trim()
         .to_string()
+}
+
+/// 返回翻译文档路径：`docs/<locale>/<file_name>`（不存在返回 None）
+fn entries_dir_join(
+    default_doc_path: &Path,
+    locale: &str,
+    file_name: &str,
+) -> Option<std::path::PathBuf> {
+    let docs_root = default_doc_path.parent()?;
+    let candidate = docs_root.join(locale).join(file_name);
+    candidate.is_file().then_some(candidate)
+}
+
+/// 最小 HTML 转义（标题进入属性/标签文本）
+fn escape_html(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// 处理 {% include "filename" %} 模板指令

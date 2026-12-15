@@ -1,5 +1,31 @@
 ## [Unreleased]
 
+### Added
+
+- **第五类长期缺口推进**：
+  - 内置 TLS termination：`server.tls.enabled + certFile/keyFile`（PEM 链+私钥、ALPN h2/http1.1、
+    rustls 0.23；`TlsListener` + rate_limit 识别 TLS 连接 IP）；生产门禁/启动校验更新
+    （启用内置 TLS 不再要求 `EASYBOT_ALLOW_PLAINTEXT`）；`doctor` TLS 检查；HTTPS e2e 测试
+  - API 错误结构化：`GatewayError::localized`（status/code/messageKey/params）→
+    `error.details = { messageKey, params }`；转换 admin/api-keys、messages、plugins 超时、
+    permission_required 等用户可见错误；前端 `js/00b-server-errors.js` 按 ASCII key 映射译文
+    （并修复 `api()` 中 `tServer` 未定义）
+  - CLI 国际化：`plugin`/`doctor`/`bots` 输出与错误支持 `--lang` / `EASYBOT_LANG`
+    （en-US 目录 `bin/i18n/en-US.json`，`tr!` 宏；单测守门覆盖率/僵尸键/未包裹中文）
+  - RBAC-lite 角色模板：内置 `admin/operator/developer/viewer`（`core/auth/roles.rs`）；
+    `api_keys.role` **schema v6**（前向+回滚迁移）；`POST /api-keys` 支持 `role`（与 permissions
+    互斥，`API_KEY_ROLE_CONFLICT/UNKNOWN` 结构化错误）；列表/创建/轮换回显 role；
+    `GET /api-keys/types` 返回 roles；CLI `api-key create --role`；管理后台创建弹窗改用服务端角色卡片
+    （失败回退本地模板）、列表显示角色徽标；`valid_permissions` 从 Permission 枚举派生
+  - 容器沙箱加固：生产 compose 显式 non-root(10001:10001)、`ipc: private`、`ulimits.nofile 65536`；
+    `test-container-contract.sh` 增加加固断言；docs/18 加固项对照表
+  - 适配器终端消息 locale：`bots.yaml` 每 bot `locale`（zh-CN/en-US，校验未知值）→
+    `AdapterConfig.extra.locale`（插件适配器经 InitParams.config 自动获得）；core i18n 与
+    适配器 en-US 目录；QQ edit_message 按 locale 输出
+  - 文档正文多语言：`docs/<locale>/`（`docs/en-US/` 示例：06 隐私手册、21 i18n）；
+    `build.rs` 合并变体、docs 页 `applyDocsLocale` 按语言切换、缺译回退中文并提示；
+    docs/21 更新覆盖范围
+
 ## [0.0.55] - 2026-12-15
 
 ### Added
