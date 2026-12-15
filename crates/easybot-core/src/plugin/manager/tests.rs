@@ -810,3 +810,212 @@ async fn rules_pack_installed_through_plugin_manager() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn revocation_list_refresh_verifies_signature_and_applies_anti_rollback() {
+    use crate::plugin::signing::revocation::{RevocationList, RevocationRecord};
+    use wiremock::matchers::{method as m_method, path as m_path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let mock = MockServer::start().await;
+    let (sk, vk) = generate_keypair();
+    let pk = encode_public_key(&vk);
+    let mut list = RevocationList {
+        schema_version: 1,
+        generated_at: "2026-12-01T00:00:00Z".into(),
+        expires_at: "2099-01-01T00:00:00Z".into(),
+        sequence_number: 7,
+        records: vec![RevocationRecord {
+            publisher: "pub-x".into(),
+            key_fingerprint: crate::plugin::signing::public_key_fingerprint(&pk),
+            revoked_at: "2026-12-01T00:00:00Z".into(),
+            reason: "leak".into(),
+        }],
+        signature: String::new(),
+    };
+    list.sign(&sk);
+    Mock::given(m_method("GET"))
+        .and(m_path("/revocations.json"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(serde_json::to_string(&list).unwrap()),
+        )
+        .mount(&mock)
+        .await;
+
+    let home = temp_home("revocations");
+    let plugins = home.join("plugins");
+    let mut cfg = PluginConfig::default();
+    cfg.trusted_publishers.insert("official".into(), pk.clone());
+    cfg.revocation_list_url = Some(format!("{}/revocations.json", mock.uri()));
+    cfg.revocation_publisher = "official".into();
+    let manager = Arc::new(
+        PluginManager::new(
+            plugins.clone(),
+            Arc::new(RwLock::new(cfg)),
+            Arc::new(AdapterManager::new()),
+            Arc::new(EventBus::new()),
+            false,
+        )
+        .await,
+    );
+
+    let outcome = manager.refresh_revocations().await.unwrap();
+    assert_eq!(outcome.accepted_sequence, 7);
+    assert_eq!(outcome.added, 1);
+    assert!(!outcome.stale);
+    assert!(manager.is_key_revoked("pub-x", &pk));
+    let status = manager.revocation_status();
+    assert_eq!(status.accepted_sequence, 7);
+    assert_eq!(status.revoked_count, 1);
+    assert!(!status.stale);
+    // 宽松信任：is_publisher_trusted 先判撤销 → 永不信任
+    assert!(manager.is_key_revoked("pub-x", &pk));
+
+    // 篡改后未重签 → 验签失败拒绝
+    let mut tampered = list.clone();
+    tampered.sequence_number = 9;
+    let mock2 = MockServer::start().await;
+    Mock::given(m_method("GET"))
+        .and(m_path("/revocations.json"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(serde_json::to_string(&tampered).unwrap()),
+        )
+        .mount(&mock2)
+        .await;
+    let mut cfg2 = PluginConfig::default();
+    cfg2.trusted_publishers
+        .insert("official".into(), pk.clone());
+    cfg2.revocation_list_url = Some(format!("{}/revocations.json", mock2.uri()));
+    cfg2.revocation_publisher = "official".into();
+    let manager2 = Arc::new(
+        PluginManager::new(
+            plugins.clone(),
+            Arc::new(RwLock::new(cfg2)),
+            Arc::new(AdapterManager::new()),
+            Arc::new(EventBus::new()),
+            false,
+        )
+        .await,
+    );
+    assert!(
+        manager2.refresh_revocations().await.is_err(),
+        "tampered list must be rejected"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn stale_revocation_list_blocks_install_by_mode() {
+    use crate::plugin::signing::revocation::{RevocationList, RevocationRecord};
+    use wiremock::matchers::{method as m_method, path as m_path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    // 过期列表（seq=1, expires 2000）
+    let mock = MockServer::start().await;
+    let (sk, vk) = generate_keypair();
+    let pk = encode_public_key(&vk);
+    let mut list = RevocationList {
+        schema_version: 1,
+        generated_at: "1999-01-01T00:00:00Z".into(),
+        expires_at: "2000-01-01T00:00:00Z".into(),
+        sequence_number: 1,
+        records: vec![RevocationRecord {
+            publisher: "other".into(),
+            key_fingerprint: "fp".into(),
+            revoked_at: "1999-01-01T00:00:00Z".into(),
+            reason: "old".into(),
+        }],
+        signature: String::new(),
+    };
+    list.sign(&sk);
+    Mock::given(m_method("GET"))
+        .and(m_path("/revocations.json"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(serde_json::to_string(&list).unwrap()),
+        )
+        .mount(&mock)
+        .await;
+
+    // 构造一个合法的离线插件目录（签名用同一把受信任密钥）
+    let home = temp_home("stale-revocations");
+    let plugins = home.join("plugins");
+    let dist = home.join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::write(
+        dist.join("plugin.yaml"),
+        "name: demo\nversion: 1.0.0\nsdk_version: 1\nauthor: official\ncommand: demo\n",
+    )
+    .unwrap();
+    std::fs::write(dist.join("demo"), b"demo-binary").unwrap();
+    let sig = PluginSignature {
+        schema_version: SIGNATURE_SCHEMA_VERSION,
+        name: "demo".into(),
+        version: "1.0.0".into(),
+        publisher: "official".into(),
+        artifact: "demo".into(),
+        signature: sign_artifact(b"demo-binary", &sk),
+        public_key: pk.clone(),
+    };
+    sig.write_to(&dist.join("plugin.sig.json")).unwrap();
+
+    let make_cfg = |allow_stale: bool| {
+        let mut cfg = PluginConfig::default();
+        cfg.trusted_publishers.insert("official".into(), pk.clone());
+        cfg.revocation_list_url = Some(format!("{}/revocations.json", mock.uri()));
+        cfg.revocation_publisher = "official".into();
+        cfg.allow_stale_revocations = allow_stale;
+        cfg
+    };
+
+    // 生产模式：本已过期 → 拒绝（即使 allowStaleRevocations=true 也不能绕过）
+    for allow_stale in [false, true] {
+        let mgr = Arc::new(
+            PluginManager::new(
+                plugins.clone(),
+                Arc::new(RwLock::new(make_cfg(allow_stale))),
+                Arc::new(AdapterManager::new()),
+                Arc::new(EventBus::new()),
+                true,
+            )
+            .await,
+        );
+        mgr.refresh_revocations().await.unwrap();
+        assert!(mgr.revocation_status().stale);
+        let err = mgr
+            .install(InstallRequest {
+                qualified: "demo".into(),
+                file: Some(dist.clone()),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, PluginManagerError::StaleRevocationList),
+            "production must refuse stale list: {err:?}"
+        );
+    }
+
+    // 非生产 + allowStaleRevocations=true → 放行
+    let mgr = Arc::new(
+        PluginManager::new(
+            plugins.clone(),
+            Arc::new(RwLock::new(make_cfg(true))),
+            Arc::new(AdapterManager::new()),
+            Arc::new(EventBus::new()),
+            false,
+        )
+        .await,
+    );
+    mgr.refresh_revocations().await.unwrap();
+    let outcome = mgr
+        .install(InstallRequest {
+            qualified: "demo".into(),
+            file: Some(dist.clone()),
+            ..Default::default()
+        })
+        .await
+        .expect("non-production + allowStaleRevocations=true allows stale list");
+    assert_eq!(outcome.version, "1.0.0");
+
+    let _ = std::fs::remove_dir_all(&home);
+}

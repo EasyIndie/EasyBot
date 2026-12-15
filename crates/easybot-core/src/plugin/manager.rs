@@ -76,6 +76,36 @@ pub struct InstalledPlugin {
     pub targets: Vec<String>,
 }
 
+/// 撤销列表状态（#279；API/CLI 展示）
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RevocationStatus {
+    /// 已接受最高序号
+    pub accepted_sequence: u64,
+    /// 已接受列表生成时间（RFC 3339）
+    pub generated_at: Option<String>,
+    /// 已接受列表过期时间（RFC 3339）
+    pub expires_at: Option<String>,
+    /// 当前是否过期
+    pub stale: bool,
+    /// 已生效撤销记录数（本地 + 远端并集）
+    pub revoked_count: usize,
+}
+
+/// 撤销列表刷新结果（#279）
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RevocationRefreshOutcome {
+    /// 已接受最高序号
+    pub accepted_sequence: u64,
+    /// 本次新增撤销记录数
+    pub added: usize,
+    /// 列表生成时间
+    pub generated_at: Option<String>,
+    /// 列表过期时间
+    pub expires_at: Option<String>,
+    /// 刷新后是否过期
+    pub stale: bool,
+}
+
 /// 安装请求
 #[derive(Debug, Clone)]
 pub struct InstallRequest {
@@ -150,6 +180,8 @@ pub struct PluginManager {
     loader: Arc<PluginLoader>,
     adapter_manager: Arc<AdapterManager>,
     event_bus: Arc<EventBus>,
+    /// 生产模式（严格门禁：签名 / 发布者信任 / 撤销列表过期策略）
+    production: bool,
     /// 插件名 → 平台名（`load_all` 时记录，供 disable/uninstall 停止适配器）
     platforms: RwLock<HashMap<String, String>>,
     /// 插件名 → 加载失败原因
@@ -217,6 +249,7 @@ impl PluginManager {
             loader,
             adapter_manager,
             event_bus,
+            production,
             platforms: RwLock::new(HashMap::new()),
             load_failures: RwLock::new(HashMap::new()),
             op_lock: Arc::new(Mutex::new(())),
@@ -1011,6 +1044,127 @@ impl PluginManager {
             .unwrap_or(false)
     }
 
+    /// 撤销列表当前状态（#279；API/CLI 展示）
+    pub fn revocation_status(&self) -> RevocationStatus {
+        let r = self.revocations.read().unwrap();
+        RevocationStatus {
+            accepted_sequence: r.accepted_sequence,
+            generated_at: r.generated_at.clone(),
+            expires_at: r.expires_at.clone(),
+            stale: r.is_stale(chrono::Utc::now()),
+            revoked_count: r.records.len(),
+        }
+    }
+
+    /// 刷新官方签名撤销列表（#279）：HTTP 拉取 → 验签 → 防回滚应用 → 落盘
+    pub async fn refresh_revocations(
+        &self,
+    ) -> Result<RevocationRefreshOutcome, PluginManagerError> {
+        let cfg = self.config.read().await.clone();
+        let url = cfg.revocation_list_url.clone().ok_or_else(|| {
+            PluginManagerError::Other("plugins.revocationListUrl is not configured".into())
+        })?;
+        let lowered = url.to_ascii_lowercase();
+        let allowed = lowered.starts_with("https://")
+            || lowered.starts_with("http://127.0.0.1")
+            || lowered.starts_with("http://localhost");
+        if !allowed {
+            return Err(PluginManagerError::InvalidArtifactUrl(url));
+        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .map_err(|e| PluginManagerError::Other(format!("http client: {e}")))?;
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| PluginManagerError::Other(format!("fetch revocation list: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(PluginManagerError::Other(format!(
+                "fetch revocation list: HTTP {}",
+                resp.status()
+            )));
+        }
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| PluginManagerError::Other(format!("read revocation list: {e}")))?;
+        let list: super::signing::revocation::RevocationList = serde_json::from_str(&text)
+            .map_err(|e| PluginManagerError::Other(format!("invalid revocation list: {e}")))?;
+        let keys = self.revocation_verifier_keys(&cfg);
+        if keys.is_empty() {
+            return Err(PluginManagerError::Other(format!(
+                "no trusted public key for revocation publisher '{}' (plugins.trustedPublishers)",
+                cfg.revocation_publisher
+            )));
+        }
+        if !keys.iter().any(|k| list.verify(k).is_ok()) {
+            return Err(PluginManagerError::Other(
+                "revocation list signature verification failed".into(),
+            ));
+        }
+        let mut rev = self.revocations.write().unwrap();
+        let outcome = rev
+            .apply_remote(&list)
+            .map_err(|e| PluginManagerError::Other(format!("revocation list: {e}")))?;
+        std::fs::create_dir_all(&self.plugins_dir)?;
+        rev.save(&self.revocations_path)
+            .map_err(|e| PluginManagerError::Other(e.to_string()))?;
+        let stale = rev.is_stale(chrono::Utc::now());
+        Ok(RevocationRefreshOutcome {
+            accepted_sequence: outcome.accepted_sequence,
+            added: outcome.added,
+            generated_at: rev.generated_at.clone(),
+            expires_at: rev.expires_at.clone(),
+            stale,
+        })
+    }
+
+    /// 撤销列表验签公钥候选：配置 `trustedPublishers[revocationPublisher]` + 本地 `.trust` 中
+    /// 该发布者的活动公钥。
+    fn revocation_verifier_keys(&self, cfg: &PluginConfig) -> Vec<String> {
+        let mut keys = Vec::new();
+        if let Some(k) = cfg.trusted_publishers.get(&cfg.revocation_publisher) {
+            keys.push(k.clone());
+        }
+        if let Ok(store) = self.trust_store.read() {
+            for e in &store.publishers {
+                if e.publisher == cfg.revocation_publisher
+                    && e.status == super::signing::trust::KeyStatus::Active
+                    && let Some(k) = &e.public_key
+                    && !keys.contains(k)
+                {
+                    keys.push(k.clone());
+                }
+            }
+        }
+        keys
+    }
+
+    /// 撤销列表过期策略（#279）：生产模式始终拒绝；非生产默认拒绝，可由
+    /// `plugins.allowStaleRevocations=true` 放行（带告警）；本地已确认撤销记录永不受影响。
+    fn ensure_revocations_fresh(&self, cfg: &PluginConfig) -> Result<(), PluginManagerError> {
+        let stale = self
+            .revocations
+            .read()
+            .map(|r| r.is_stale(chrono::Utc::now()))
+            .unwrap_or(false);
+        if !stale {
+            return Ok(());
+        }
+        if self.production {
+            return Err(PluginManagerError::StaleRevocationList);
+        }
+        if cfg.allow_stale_revocations {
+            tracing::warn!(
+                "revocation list is stale; proceeding because plugins.allowStaleRevocations=true"
+            );
+            return Ok(());
+        }
+        Err(PluginManagerError::StaleRevocationList)
+    }
+
     /// 读取已安装插件的清单（未安装返回 `None`）
     pub async fn read_installed_manifest(
         &self,
@@ -1137,6 +1291,7 @@ impl PluginManager {
                 manifest.publisher.clone(),
             ));
         }
+        self.ensure_revocations_fresh(&cfg)?;
 
         // 只解压当前平台产物
         let triple = current_target_triple()?;
@@ -1277,6 +1432,12 @@ impl PluginManager {
             signature = Some(sig);
         } else if !self.config.read().await.allow_untrusted {
             return Err(PluginManagerError::SignatureRequired(manifest.name));
+        }
+
+        // 撤销列表过期策略（#279）
+        {
+            let cfg = self.config.read().await.clone();
+            self.ensure_revocations_fresh(&cfg)?;
         }
 
         // 已安装 → 降级/同版本保护
@@ -1470,6 +1631,12 @@ impl PluginManager {
                 name = %name,
                 "installing unsigned plugin (plugins.allowUntrusted)"
             );
+        }
+
+        // 撤销列表过期策略（#279）
+        {
+            let cfg = self.config.read().await.clone();
+            self.ensure_revocations_fresh(&cfg)?;
         }
 
         // 进程外插件：落位前补执行位（Unix）

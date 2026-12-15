@@ -363,7 +363,9 @@ openapi_attrs! {
         routes::plugins::uninstall_plugin,
         routes::plugins::enable_plugin,
         routes::plugins::disable_plugin,
-        routes::plugins::check_update
+        routes::plugins::check_update,
+        routes::plugins::get_revocations,
+        routes::plugins::refresh_revocations
     )
     schemas(
         routes::plugins::PluginsListResponse,
@@ -376,7 +378,9 @@ openapi_attrs! {
         routes::plugins::CapabilityEvidenceItem,
         routes::plugins::NegotiationItem,
         routes::plugins::CheckUpdateItem,
-        routes::plugins::CheckUpdateResponse
+        routes::plugins::CheckUpdateResponse,
+        routes::plugins::RevocationStatusResponse,
+        routes::plugins::RevocationRefreshResponse
     )
 }
 

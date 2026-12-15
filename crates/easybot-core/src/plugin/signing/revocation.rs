@@ -117,6 +117,16 @@ pub struct RevocationStore {
         skip_serializing_if = "Option::is_none"
     )]
     pub accepted_digest: Option<String>,
+    /// 已接受列表的生成时间（RFC 3339；#279）
+    #[serde(
+        rename = "generatedAt",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub generated_at: Option<String>,
+    /// 已接受列表的过期时间（RFC 3339；#279 过期策略）
+    #[serde(rename = "expiresAt", default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
     /// 已生效的撤销记录（本地 + 远端，单调并集）
     #[serde(default)]
     pub records: Vec<RevocationRecord>,
@@ -178,6 +188,8 @@ impl RevocationStore {
             std::cmp::Ordering::Greater => {
                 self.accepted_sequence = list.sequence_number;
                 self.accepted_digest = Some(digest.clone());
+                self.generated_at = Some(list.generated_at.clone());
+                self.expires_at = Some(list.expires_at.clone());
             }
         }
         let before = self.records.len();
@@ -197,6 +209,16 @@ impl RevocationStore {
         self.records
             .iter()
             .any(|r| r.publisher == publisher && r.key_fingerprint == key_fingerprint)
+    }
+
+    /// 当前已接受列表是否过期（无列表 → 不算过期；解析失败按过期处理，保守）
+    pub fn is_stale(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        match &self.expires_at {
+            None => false,
+            Some(exp) => chrono::DateTime::parse_from_rfc3339(exp)
+                .map(|t| now > t.with_timezone(&chrono::Utc))
+                .unwrap_or(true),
+        }
     }
 
     /// 是否已过 `expires_at`（RFC 3339 解析失败按过期处理，保守）
@@ -319,6 +341,26 @@ mod tests {
             .unwrap();
         assert!(store.is_revoked("pub-a", "local-fp"));
         assert!(store.is_revoked("pub-b", "fp2"));
+    }
+
+    #[test]
+    fn store_tracks_expiry_and_stale() {
+        let mut store = RevocationStore::default();
+        assert!(!store.is_stale(chrono::Utc::now()), "no list → not stale");
+        store.apply_remote(&list(1, vec![])).unwrap();
+        assert!(!store.is_stale(chrono::Utc::now()), "expires 2027 → fresh");
+        assert_eq!(store.accepted_sequence, 1);
+        let mut stale = list(2, vec![]);
+        stale.expires_at = "2000-01-01T00:00:00Z".into();
+        store.apply_remote(&stale).unwrap();
+        assert!(store.is_stale(chrono::Utc::now()), "expired list → stale");
+        // 同序号不同内容仍拒绝（防回滚不受 stale 影响）
+        let mut same_seq_diff = list(2, vec![rec("p", "f")]);
+        same_seq_diff.expires_at = "2000-01-01T00:00:00Z".into();
+        assert_eq!(
+            store.apply_remote(&same_seq_diff),
+            Err(RevocationError::SameSequenceDifferentContent)
+        );
     }
 
     #[test]

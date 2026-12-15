@@ -706,6 +706,11 @@ plugins:
   autoLoad: true
   verifySignatures: true
   allowUntrusted: false
+  # 官方撤销列表（#279）：签名 JSON（generatedAt/expiresAt/sequenceNumber/records/signature）；
+  # 刷新：easybot plugin revocations-refresh
+  # revocationListUrl: "https://raw.githubusercontent.com/EasyIndie/EasyBot-Registry/main/revocations.json"
+  revocationPublisher: "EasyIndie"
+  allowStaleRevocations: false   # 非生产模式下允许过期列表继续安装（生产模式始终拒绝）
   # 受信任发布者公钥（发布者标识 → base64 ed25519 公钥）。
   # 官方发布者公钥随版本内置；社区发布者通过 PR 登记，或用户显式信任：
   #   easybot plugin trust <publisher> --public-key "<base64 公钥>"
