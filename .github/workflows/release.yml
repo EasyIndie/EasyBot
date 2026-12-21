@@ -158,7 +158,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-deny
 
@@ -463,7 +463,7 @@ jobs:
           path: .
 
       - name: Create Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           tag_name: v${{ needs.prepare-release.outputs.version }}
           name: EasyBot v${{ needs.prepare-release.outputs.version }}
